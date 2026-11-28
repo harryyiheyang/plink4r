@@ -4,8 +4,9 @@
 // Model: beta_j = sum_k beta_j^(k), beta_j^(k) independent with variance A_jk sigma2_k (A_jk >= 0; k = 0 is the
 // intercept, A_j0 = 1 for every SNP), so h2_j = E[beta_j^2] = sigma2_0 + sum_k A_jk sigma2_k. Prior on beta_j: VIPRS
 // spike and slab, one pi (chosen on the grid); the slab N(0, h2_j / pi) (default; mix_prop / mix_var allow a fixed
-// mixture of C classes with shares p_c and variances kap_c h2_j / pi, sum_c p_c kap_c = 1). Coordinate update
-// (D_j = n_j r_j / sigma; tau_j = pi / h2_j):
+// mixture of C classes with shares p_c and variances kap_c h2_j / pi, sum_c p_c kap_c = 1). Likelihood
+// b ~ N(R beta, R / n): residual variance sigma fixed at 1 throughout (not identified from summary statistics; as VIPRS
+// with sigma fixed). Coordinate update (D_j = n_j r_j / sigma; tau_j = pi / h2_j):
 //   vt_jc = n_j d_j / sigma + tau_j / kap_c,  u_c = log p_c + .5 D_j^2 / vt_jc + .5 (log tau_j - log kap_c - log vt_jc)
 //   gamma_j = sigmoid(logit(pi) + logsumexp_c u_c), psi_jc = softmax(u)_c, eta_j = gamma_j sum_c psi_jc D_j / vt_jc.
 // M-step (Research Design D.1.2): sigma2_k <- S_k / sum_j A_jk, S_k = sum_j [w_jk^2 E[beta_j^2] + w_jk (1 - w_jk) h2_j],
@@ -517,7 +518,7 @@ struct VarModel {
 struct RunResult {
   double pi, sigma, h2, elbo;
   int iters;
-  bool converged, sigma_fixed;
+  bool converged;
   std::string message;
 };
 
@@ -584,7 +585,8 @@ struct Fitter {
     std::fill(st.active.begin(), st.active.end(), 1);
     double prev_elbo = -INFINITY, prev_sg = NAN, elbo = NAN, sigma_g = 0;
     int sg_count = 0, it = 0;
-    bool have_prev_sg = false, force_full = true, fixed_sigma = false, ok = false;
+    bool have_prev_sg = false, force_full = true, ok = false;
+    sigma = 1.;  // residual variance fixed: b ~ N(R beta, R / n)
     std::string msg = "max_iter reached";
     for (it = 1; it <= max_iter; ++it) {
       const bool full = !c.use_active || force_full || (it % c.full_every == 0);
@@ -610,14 +612,8 @@ struct Fitter {
       }
       const double prior = .5 * (sg_sum - glvt + glt) - .5 * tz;
       sigma_g = sdz + (ss - sde2);
-      // sigma M-step and the likelihood part of the ELBO (VIPRS.elbo: y'y / N = 1)
-      if (!fixed_sigma) {
-        const double ns = 1. - 2. * eb + sigma_g;
-        if (ns <= 0. || !std::isfinite(ns)) { fixed_sigma = true; sigma = c.sigma_fixed; }
-        else sigma = ns;
-      }
-      const double lik = !fixed_sigma ? -std::log(2 * M_PI * sigma) - 1.
-                                      : -std::log(2 * M_PI * sigma) - (1. / sigma) * (1. - 2. * eb + sigma_g);
+      // likelihood part of the ELBO with the residual variance fixed at 1 (y'y / N = 1)
+      const double lik = -std::log(2 * M_PI) - (1. - 2. * eb + sigma_g);
       elbo = .5 * n_max * lik;
       elbo += -glg + sg_sum * std::log(pi) - g1lg1 + (n_free - sg_sum) * std::log1p(-pi);
       elbo += prior;
@@ -638,7 +634,7 @@ struct Fitter {
     }
     if (it > max_iter) it = max_iter;
     vtx(P, st.eta.data(), st.s.data(), threads);
-    return RunResult{pi, sigma, sigma_g / (sigma_g + sigma), elbo, it, ok, fixed_sigma, msg};
+    return RunResult{pi, sigma, sigma_g, elbo, it, ok, msg};  // h2 = E[beta'R beta]
   }
 
   // PUMAS split (magenpy / VIPRS): training half bt + sqrt(c) V xi, xi ~ N(0, I_S), c = 1/(prop_train N) - 1/N.
@@ -715,9 +711,9 @@ Rcpp::List pack(const Fitter<T>& F, const State& st, const RunResult& res, const
   if (gib) for (int k = 0; k < K; ++k) hsh[k] = G.phi[k];
   else for (int64_t j = 0; j < M; ++j) for (int k = 0; k < K; ++k) hsh[k] += part(j, k) * q[j];
   Rcpp::List hyp = Rcpp::List::create(
-      Rcpp::_["pi"] = res.pi, Rcpp::_["sigma"] = gib ? G.sigma : res.sigma, Rcpp::_["h2"] = gib ? G.h2 : res.h2,
+      Rcpp::_["pi"] = res.pi, Rcpp::_["sigma"] = 1., Rcpp::_["h2"] = gib ? G.h2 : res.h2,
       Rcpp::_["elbo"] = res.elbo, Rcpp::_["iters"] = res.iters,
-      Rcpp::_["converged"] = res.converged, Rcpp::_["message"] = res.message, Rcpp::_["sigma_fixed"] = res.sigma_fixed,
+      Rcpp::_["converged"] = res.converged, Rcpp::_["message"] = res.message,
       Rcpp::_["gibbs_draws"] = G.draws,
       Rcpp::_["h2_ldsc_init"] = h2_0, Rcpp::_["n_snps"] = (double)M, Rcpp::_["sum_k"] = (double)F.P.S,
       Rcpp::_["sweeps_full"] = (double)F.sweeps_full, Rcpp::_["sweeps_partial"] = (double)F.sweeps_part,
@@ -762,7 +758,7 @@ Inputs read_inputs(Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVec
 }
 
 // variance model start: sigma2_init (intercept > 0) or all sigma2_k equal with sum_j h2_j = the LDSC h2; returns the
-// start h2 (sigma = 1 - it)
+// start h2
 double start_model(VarModel& vm, const std::vector<double>& s2_init, double h2_0, double pi, const ViprsControl& c) {
   if (!s2_init.empty()) {
     const double tot = vm.start_at(s2_init, pi, h2_0, c.start_scale, c.start_zero_share);
@@ -847,7 +843,8 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<double>& A, int K, const
       sigma = init->sigma;
     } else {
       for (int64_t j = 0; j < P.M; ++j) if (sup[j]) st.gamma[j] = 0.f;
-      sigma = 1. - start_model(vm, s2_init, h0, grid[0], c);
+      start_model(vm, s2_init, h0, grid[0], c);
+      sigma = 1.;
     }
     Best bb, bn;  // bn: the best point when none converged (stage 2 falls back on it with a warning)
     for (double pi : grid) {
@@ -924,7 +921,7 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<double>& A, int K, const
   RunResult res = F.run(bst, in.n.data(), P.bt.data(), best.pi, bvm, best.sigma, c.max_iter, nullptr);
   const std::vector<double> qvi = bvm.q, cbvi = bvm.cbar, envi = bvm.enr, sevi = bvm.enr_se;
   GibbsOut G;
-  if (c.gibbs_draws > 0) G = gibbs_fit(P, in.n, c, bst, bvm, res.sigma, c.gibbs_burn, c.gibbs_draws, threads);
+  if (c.gibbs_draws > 0) G = gibbs_fit(P, in.n, c, bst, bvm, c.gibbs_burn, c.gibbs_draws, threads);
   // q(a_k) of the VI refit (rows: annotations, intercept row 0 unused; columns: the atoms)
   const int na = (int)c.mash_grid.size();
   Rcpp::NumericMatrix qmat(K, na);

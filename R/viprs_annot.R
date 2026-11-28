@@ -26,8 +26,9 @@
 #' full convergence. The output sigma2_k of the Gibbs fit is its mean over the draws.
 #' `sigma2_init` sets the sigma2_k of the first fit (stage 1, lowest cutoff; later fits are warm-started), e.g. the stratified LDSC estimates of [ldsc_strat()].
 #' Final fit at the chosen pi, started from the VI refit: a short Gibbs sampler (`gibbs_burn` + `gibbs_draws` sweeps)
-#' with Rao-Blackwell means; sigma2_0 and the atoms a_k from stochastic-approximation averages of E[beta_j^2], sigma by
-#' stochastic approximation. BETA is the mean of the conditional posterior means m_j over the draws and
+#' with Rao-Blackwell means; sigma2_0 and the atoms a_k from stochastic-approximation averages of E[beta_j^2]. The
+#' likelihood is b ~ N(R beta, R / n): the residual variance is fixed at 1 in VI and Gibbs (not identified from summary
+#' statistics), and h2 is reported as beta' R beta. BETA is the mean of the conditional posterior means m_j over the draws and
 #' BETA_k the mean of w_jk m_j (w_jk of each sweep), so the columns still sum to BETA.
 #'
 #' LD-bin suppression (as [sbayesrc()]): inside an LD bin of the list `bin_file` (bins of r2 > `bin_r2`, default 0.98,

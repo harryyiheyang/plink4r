@@ -1,13 +1,12 @@
 // Final fit of viprs_annot() by a short Gibbs sampler with Rao-Blackwell means (PartitionPRS). Included by
 // viprs_annot.cpp inside its anonymous namespace, after the VI parts it reuses (EigenPanel, State, VarModel, mix_post,
-// ViprsControl). The VI path chooses pi (grid, warm start) and gives the start (effects, sigma2_0, q(a_k), sigma); here,
+// ViprsControl). The VI path chooses pi (grid, warm start) and gives the start (effects, sigma2_0, q(a_k)); here,
 // at that pi:
 //   per sweep and SNP j (blocks in parallel, own random stream per block and sweep): the conditional posterior of
 //   beta_j given the others (spike + slab, mix_post), its mean m_j (Rao-Blackwell), then a draw of beta_j and the
 //   update of s = V' beta; after the sweep the M-step (VarModel::mstep: MM steps on sigma2_0, then the MASH atoms a_k
-//   drawn from q(a_k)) on the stochastic-approximation average of the RB second moments E[beta_j^2 | others] (VI
-//   second moments are too small under LD), and sigma = 1 - 2 beta'bt + beta'R beta by stochastic approximation (step 1 during burn-in,
-//   1 / (t - burn + 1) after, as sbayesrc()).
+//   drawn from q(a_k)) on the stochastic-approximation average of the RB second moments E[beta_j^2 | others] (step 1
+//   during burn-in, 1 / (t - burn + 1) after). Residual variance fixed at 1 (b ~ N(R beta, R / n)), as in VI.
 // After burn-in, per sweep: m_j, w_jk m_j (w_jk = A_jk sigma2_k / h2_j of that sweep; the columns sum to m_j in every
 // sweep, so their means sum to the mean of m_j) and the Shapley value of column k in beta' R beta,
 // phi_k = beta^(k)' R beta = sum_j w_jk beta_j (V_j . s) (sum_k phi_k = beta' R beta exactly; the cross terms
@@ -20,13 +19,13 @@ struct GibbsOut {
   std::vector<double> part;        // M x K row-major: mean of w_jk m_j
   std::vector<double> phi;         // per column: mean of phi_k over the draws
   std::vector<double> pzero;       // MASH: mean over the draws of q(a_k = 0)
-  double sigma = 0, h2 = 0;        // mean of sigma and of beta'R beta / (beta'R beta + sigma) over the draws
+  double sigma = 1, h2 = 0;        // residual variance (fixed at 1) and the mean of beta'R beta over the draws
   int draws = 0;
 };
 
 template <typename T>
 GibbsOut gibbs_fit(const EigenPanel<T>& P, const std::vector<float>& n, const ViprsControl& c, const State& st0,
-                   VarModel& vm, double sigma, int burn, int draws, int threads) {
+                   VarModel& vm, int burn, int draws, int threads) {
   const int64_t M = P.M;
   const int K = vm.K, C = (int)c.kap.size();
   const char* sup = vm.sup.data();
@@ -41,7 +40,7 @@ GibbsOut gibbs_fit(const EigenPanel<T>& P, const std::vector<float>& n, const Vi
   std::vector<double> psum(K, 0.);  // sigma2_k summed over the draws (reported: the posterior mean)
   std::vector<double> q(M, 0.);
   for (int it = 1; it <= burn + draws; ++it) {
-    const float sg = (float)sigma;
+    const float sg = 1.f;  // residual variance
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
 #endif
@@ -76,11 +75,10 @@ GibbsOut gibbs_fit(const EigenPanel<T>& P, const std::vector<float>& n, const Vi
     }
     // stochastic-approximation M-steps
     const double a = it <= burn ? 1. : 1. / (it - burn + 1);
-    double eb = 0, ss = 0;
-    for (int64_t j = 0; j < M; ++j) eb += (double)beta[j] * P.bt[j];
+    double ss = 0;
     for (int64_t i = 0; i < P.S; ++i) ss += (double)s[i] * s[i];
     if (it > burn) {
-      // draws: quantities with the variance model and sigma of this sweep
+      // draws: quantities with the variance model of this sweep
       const int t = it - burn;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
@@ -101,7 +99,7 @@ GibbsOut gibbs_fit(const EigenPanel<T>& P, const std::vector<float>& n, const Vi
         }
       }
       for (int kk = 0; kk < K; ++kk) o.phi[kk] += ph[kk];
-      o.sigma += sigma; o.h2 += ss / (ss + sigma);
+      o.h2 += ss;
       (void)t;
     }
     // the M-step on the stochastic-approximation average of the RB second moments: sigma2_0 by MM, the atoms drawn
@@ -114,8 +112,6 @@ GibbsOut gibbs_fit(const EigenPanel<T>& P, const std::vector<float>& n, const Vi
       if (it > burn) for (int kk = 1; kk < K; ++kk) o.pzero[kk] += vm.q[(size_t)kk * vm.grid.size()];
     }
     vm.set_all();
-    const double ns = 1. - 2. * eb + ss;
-    if (ns > 0. && std::isfinite(ns)) sigma = (1. - a) * sigma + a * ns;
   }
   if (draws > 0) {
     const double inv = 1. / draws;
@@ -124,7 +120,7 @@ GibbsOut gibbs_fit(const EigenPanel<T>& P, const std::vector<float>& n, const Vi
     for (auto& x : o.part) x *= inv;
     for (auto& x : o.pzero) x *= inv;
     for (int kk = 0; kk < K; ++kk) o.phi[kk] *= inv;
-    o.sigma *= inv; o.h2 *= inv;
+    o.h2 *= inv;
     if (!c.fix_sigma2) { for (int kk = 0; kk < K; ++kk) vm.par[kk] = psum[kk] * inv; vm.set_all(); }
   }
   return o;
