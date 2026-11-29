@@ -879,6 +879,73 @@ void xtx_grid_into(const Geno& g, double* o, int threads) {
     }
 }
 
+// The dense product loop of xty_grid_into, into o (Pa x Pb): dense_tiles for two objects over the same rows. Per
+// block of RB rows, every column of a and of b is decoded once into its shared buffer of T (column j at X[j * LD],
+// LD = RB + pad); then all output tiles of TS x TS are shared out by OpenMP (disjoint outputs), each adding its
+// block product to o through tile(Xa, Xb, LD, r0, R, a0, na, b0, nb) of the thread's own worker from make().
+// grid: the columns are decoded as centred 0.01 steps (decode_rows).
+template <class T, class Make>
+void dense_tiles_xy(const Geno& a, const Geno& b, std::size_t RB, std::size_t pad, std::size_t TS, double* o,
+                    int threads, Make make, bool grid = false) {
+  const std::size_t n = a.n, Pa = a.p, Pb = b.p, LD = RB + pad;
+  const std::size_t na_t = (Pa + TS - 1) / TS, nb_t = (Pb + TS - 1) / TS;
+  std::vector<T> Xa(LD * Pa), Xb(LD * Pb);
+  std::fill(o, o + Pa * Pb, 0.0);
+  #pragma omp parallel num_threads(threads)
+  {
+    auto tile = make();
+    for (std::size_t r0 = 0; r0 < n; r0 += RB) {
+      const std::size_t R = std::min(RB, n - r0);
+      #pragma omp for schedule(static)
+      for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(Pa + Pb); ++jj) {
+        const std::size_t j = static_cast<std::size_t>(jj);
+        if (j < Pa) decode_rows(a, j, r0, R, &Xa[j * LD], grid);
+        else decode_rows(b, j - Pa, r0, R, &Xb[(j - Pa) * LD], grid);
+      }
+      #pragma omp for schedule(dynamic, 1)
+      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(na_t * nb_t); ++tt) {
+        const std::size_t a0 = (static_cast<std::size_t>(tt) % na_t) * TS, b0 = (static_cast<std::size_t>(tt) / na_t) * TS;
+        tile(Xa.data(), Xb.data(), LD, r0, R, a0, std::min(TS, Pa - a0), b0, std::min(TS, Pb - b0));
+      }  // implicit barrier: the buffers are rewritten for the next block after every tile of this one
+    }
+  }
+}
+
+// A'B into o (p_a x p_b) for two objects over the same rows with every column on the 0.01 grid (on_grid), exact:
+// xtx_grid_into for two objects (dense_tiles_xy, tiles of kFTile, blocks of kGRows rows). A column is decoded as the
+// integer c = 100 x - 100 in -100..100; within a block every product and partial sum is an integer below 2^24, so the
+// serial sgemm is exact in any order; the blocks are summed in double and
+// A'B = (Ca'Cb + 100 (s_a + s_b) - 1e4 n) / 1e4, s the column sums of 100 x.
+void xty_grid_into(const Geno& a, const Geno& b, double* o, int threads) {
+  const std::size_t Pa = a.p, Pb = b.p, RB = std::min(kGRows, a.n);
+  const plink4r::LaFns& LA = plink4r::la();
+  dense_tiles_xy<float>(a, b, RB, kFPad, kFTile, o, threads, [&] {
+    return [&, At = std::vector<float>(kFTile * RB), Pt = std::vector<float>(kFTile * kFTile)](
+               const float* Xa, const float* Xb, std::size_t LD, std::size_t, std::size_t R, std::size_t a0,
+               std::size_t na, std::size_t b0, std::size_t nb) mutable {
+      const float* xa = &Xa[a0 * LD];
+      for (std::size_t r = 0; r < R; ++r)  // A' : na x R, ld kFTile
+        for (std::size_t c = 0; c < na; ++c) At[c + r * kFTile] = xa[c * LD + r];
+      LA.sgemm_nn(At.data(), static_cast<int>(na), static_cast<int>(R), static_cast<int>(kFTile), &Xb[b0 * LD],
+                  static_cast<int>(nb), static_cast<int>(LD), Pt.data(), static_cast<int>(kFTile));
+      for (std::size_t y = 0; y < nb; ++y)
+        for (std::size_t x = 0; x < na; ++x) o[(a0 + x) + (b0 + y) * Pa] += Pt[x + y * kFTile];
+    };
+  }, true);
+  std::vector<double> sa(Pa), sb(Pb);
+  for (std::size_t i = 0; i < Pa; ++i) sa[i] = static_cast<double>(step_sum_col(a, i, kDosSteps));
+  for (std::size_t j = 0; j < Pb; ++j) sb[j] = static_cast<double>(step_sum_col(b, j, kDosSteps));
+  const double k = kDosSteps, nk2 = k * k * static_cast<double>(a.n);
+  #pragma omp parallel for num_threads(threads) schedule(static)
+  for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(Pb); ++jj) {
+    const std::size_t j = static_cast<std::size_t>(jj);
+    for (std::size_t i = 0; i < Pa; ++i) {
+      double& v = o[i + j * Pa];
+      v = (v + k * (sa[i] + sb[j]) - nk2) / (k * k);
+    }
+  }
+}
+
 constexpr double kDDenseFracXtx = 0.07;  // D nonzero fraction above which xtx_into uses a dense kernel
 
 // Whether more than frac of the cells have a nonzero D.
@@ -897,6 +964,23 @@ void xtx_into(const Geno& g, double* o, int threads) {
   }
   dot_block(g.G, 0, g.p, g.G, 0, g.p, true, o, g.p, threads, select_kernel());
   add_d_xtx(g, o, threads);
+}
+
+constexpr double kDDenseFracXty = 0.02;  // sum of the D nonzero fractions of A and B above which xty_into uses the grid kernel
+
+// A'B of the stored matrices of two objects over the same rows into o (p_a x p_b): exact popcounts of Ha'Hb plus
+// add_d_cross, or, when every column of both is on the 0.01 grid and the D nonzero fractions of A and B sum to more
+// than kDDenseFracXty (dosages; the D terms cost that sum per cell), xty_grid_into.
+void xty_into(const Geno& a, const Geno& b, double* o, int threads) {
+  const double n = static_cast<double>(a.n);
+  const double fa = static_cast<double>(a.dnnz()) / (n * static_cast<double>(a.p)),
+               fb = static_cast<double>(b.dnnz()) / (n * static_cast<double>(b.p));
+  if (fa + fb > kDDenseFracXty && on_grid(a) && on_grid(b)) {
+    xty_grid_into(a, b, o, threads);
+    return;
+  }
+  dot_block(a.G, 0, a.p, b.G, 0, b.p, false, o, a.p, threads, select_kernel());
+  add_d_cross(a, b, o, threads);
 }
 
 constexpr std::size_t kBinRows = 64;     // rows per weight bin: one 64-bit word of the gathered planes
@@ -1328,8 +1412,7 @@ Rcpp::NumericMatrix geno_cor_cpp(SEXP ptr_a, SEXP ptr_b, int threads) {
   if (self) {
     xtx_into(*a, out.begin(), threads);
   } else {
-    dot_block(a->G, 0, pa, b->G, 0, pb, false, out.begin(), pa, threads, select_kernel());
-    add_d_cross(*a, *b, out.begin(), threads);
+    xty_into(*a, *b, out.begin(), threads);
   }
   const double n = static_cast<double>(a->n);
   std::vector<double> da(pa);
