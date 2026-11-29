@@ -1,0 +1,132 @@
+// Genome-wide simulator for gcorreml: draws per-SNP effects in SNP space under the stratified
+// model and emits per-trait .ma summary statistics through the blockwise eigen LD.
+// Per SNP j: beta_j ~ N(0, d_j(tau) Omega / m_tot), d_j = 1 + sum_c tau_c (a_jc - abar_c).
+// Per block (R = U Lam U', the stored truncated basis):
+//   z_t = sqrt(n_t) R beta_t + U Lam^{1/2} g_t,  g rows iid N(0, E).
+// Truth (Omega, E, tau, n) is fixed inside and written next to the .ma files.
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "../src/eigen_bin.hpp"
+#include "../src/io.hpp"
+#include "../src/linalg.hpp"
+
+using namespace gcorreml;
+
+int main(int argc, char** argv) try {
+  std::string eigen_dir, snps, out = "sim";
+  int seed = 1, threads = 4;
+  for (int i = 1; i < argc; ++i) {
+    const std::string k = argv[i];
+    auto need = [&]() -> std::string {
+      if (++i >= argc) throw std::runtime_error("missing value after " + k);
+      return argv[i];
+    };
+    if (k == "--eigen") eigen_dir = need();
+    else if (k == "--snps") snps = need();
+    else if (k == "--out") out = need();
+    else if (k == "--seed") seed = std::stoi(need());
+    else if (k == "--threads") threads = std::stoi(need());
+    else throw std::runtime_error("unknown option " + k);
+  }
+  if (eigen_dir.empty() || snps.empty())
+    throw std::runtime_error("usage: simz --eigen DIR --snps snp_table.tsv --out prefix [--seed s] [--threads n]");
+
+  // the truth  [my call]
+  const int T = 10, C = 3;
+  VectorXd n(T), h2(T), ediag(T), tau(C);
+  n << 5e4, 8e4, 1.2e5, 1.5e5, 2e5, 2.5e5, 3e5, 3.5e5, 4e5, 5e5;
+  h2 << 0.50, 0.45, 0.40, 0.35, 0.30, 0.25, 0.20, 0.15, 0.12, 0.10;
+  ediag << 1.05, 1.10, 1.15, 1.00, 1.08, 1.12, 1.00, 1.05, 1.10, 1.02;
+  tau << 1.5, 0.8, 0.0;
+  MatrixXd Rg = MatrixXd::Constant(T, T, 0.1);
+  for (int s = 0; s < 5; ++s) for (int t = 0; t < 5; ++t) Rg(s, t) = 0.5;
+  for (int s = 5; s < T; ++s) for (int t = 5; t < T; ++t) Rg(s, t) = 0.3;
+  for (int t = 0; t < T; ++t) Rg(t, t) = 1.0;
+  MatrixXd Om(T, T), E = MatrixXd::Zero(T, T);
+  for (int s = 0; s < T; ++s)
+    for (int t = 0; t < T; ++t) Om(s, t) = Rg(s, t) * std::sqrt(h2[s] * h2[t]);
+  for (int t = 0; t < T; ++t) E(t, t) = ediag[t];
+  for (int s = 0; s < 4; ++s) for (int t = 0; t < 4; ++t) if (s != t) E(s, t) = 0.3;
+  for (int s = 5; s < 8; ++s) for (int t = 5; t < 8; ++t) if (s != t) E(s, t) = 0.2;
+
+  Panel panel = read_panel(snps, {"coding", "score", "nullbin"});
+  const int B = static_cast<int>(panel.blocks.size());
+  double m_tot = 0;
+  for (int b = 0; b < B; ++b) m_tot += panel.snp[b].size();
+  VectorXd abar = VectorXd::Zero(C);
+  for (int b = 0; b < B; ++b)
+    for (const auto& row : panel.annot[b])
+      for (int c = 0; c < C; ++c) abar[c] += row[c];
+  abar /= m_tot;
+
+  Eigen::LLT<MatrixXd> lo(Om), le(E);
+  if (lo.info() != Eigen::Success || le.info() != Eigen::Success)
+    throw std::runtime_error("truth Omega or E not positive definite");
+  const MatrixXd Lo = lo.matrixL(), Le = le.matrixL();
+
+  // one z matrix per block, blocks independent; per-block RNG keyed by (seed, block)
+  std::vector<MatrixXd> Zb(B);
+#pragma omp parallel for schedule(dynamic) num_threads(threads)
+  for (int b = 0; b < B; ++b) {
+    EigenBlock eb = read_eigen_block(
+        eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", 0.0);
+    const int m = eb.m, k = eb.k;
+    if (m != static_cast<int>(panel.snp[b].size()))
+      throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": row mismatch");
+    std::mt19937_64 rng(0x9e3779b97f4a7c15ull * (seed + 1) + panel.blocks[b]);
+    std::normal_distribution<double> N01(0.0, 1.0);
+    MatrixXd beta(m, T);
+    for (int i = 0; i < m; ++i) {
+      double d = 1.0;
+      for (int c = 0; c < C; ++c) d += tau[c] * (panel.annot[b][i][c] - abar[c]);
+      if (d < 1e-8) d = 1e-8;
+      const double s = std::sqrt(d / m_tot);
+      VectorXd eta(T);
+      for (int t = 0; t < T; ++t) eta[t] = N01(rng);
+      beta.row(i) = (s * (Lo * eta)).transpose();
+    }
+    MatrixXd g(k, T);
+    for (int i = 0; i < k; ++i) {
+      VectorXd eta(T);
+      for (int t = 0; t < T; ++t) eta[t] = N01(rng);
+      g.row(i) = (Le * eta).transpose();
+    }
+    MatrixXd Ub = eb.U.transpose() * beta;                      // k x T
+    for (int i = 0; i < k; ++i) Ub.row(i) *= eb.lam[i];         // Lam U' beta
+    for (int i = 0; i < k; ++i) g.row(i) *= std::sqrt(eb.lam[i]);
+    MatrixXd z = eb.U * (Ub * n.cwiseSqrt().asDiagonal() + g);  // m x T
+    Zb[b] = z;
+  }
+
+  for (int t = 0; t < T; ++t) {
+    std::ofstream o(out + "_t" + std::to_string(t + 1) + ".ma");
+    o << "SNP\tA1\tA2\tN\tZ\n";
+    const long long nt = static_cast<long long>(n[t]);
+    for (int b = 0; b < B; ++b)
+      for (std::size_t i = 0; i < panel.snp[b].size(); ++i)
+        o << panel.snp[b][i] << "\t" << panel.a1[b][i] << "\t" << panel.a2[b][i] << "\t" << nt
+          << "\t" << Zb[b](i, t) << "\n";
+  }
+  auto write_matrix = [&](const std::string& path, const MatrixXd& M) {
+    std::ofstream o(path);
+    for (int s = 0; s < M.rows(); ++s) {
+      for (int t = 0; t < M.cols(); ++t) o << (t ? "\t" : "") << M(s, t);
+      o << "\n";
+    }
+  };
+  write_matrix(out + "_truth_gcov.tsv", Om);
+  write_matrix(out + "_truth_ecov.tsv", E);
+  std::ofstream to(out + "_truth_tau.tsv");
+  to << "coding\t" << tau[0] << "\nscore\t" << tau[1] << "\nnullbin\t" << tau[2] << "\n";
+  std::cerr << "simz: " << B << " blocks, " << m_tot << " SNPs, T=" << T << ", seed " << seed
+            << " -> " << out << "_t*.ma\n";
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr << "simz error: " << e.what() << "\n";
+  return 1;
+}

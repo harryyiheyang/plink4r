@@ -53,8 +53,12 @@ gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
   `src/io.hpp` TSV inputs.
 - `src/kernel.hpp` the per-eigenpair Gaussian unit (likelihood, score, expected information).
 - `src/fit_flat.hpp` the flat model; `src/fit_strat.hpp` the stratified model (one k x k
-  eigendecomposition per block per iteration, rotations cached across the line search).
+  eigendecomposition per block per iteration; genome-scale memory: Y = Lam^{1/2} U' is kept in
+  float per block and F(tau), A_c are rebuilt on the fly, nothing k x k is stored across blocks).
 - `src/main.cpp` the command line.
+- `sim/` the genome-wide simulation: `make_snp_table.py` (synthetic annotations on snp.info),
+  `simz.cpp` (`make simz`; SNP-space truth through the blockwise eigen LD -> .ma files),
+  `run_genome_sim.sh` (replicate driver), `summarize_sim.py` (bias and SE calibration vs truth).
 
 Missing-SNP imputation to the panel set (plink4r `sumstat_impute`) and the large-C information
 approximation are the known next steps.

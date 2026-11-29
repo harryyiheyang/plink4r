@@ -1,8 +1,11 @@
 // Middle layer, model: stratified SREML-Eigen (SNP-space annotations, shared enrichment profile).
-// Per block b: Cov(w^(b)) = Gt (x) F_b(tau) + E (x) I, F_b(tau) = V_b diag(d) V_b',
-// d_j = 1 + sum_c tau_c (a_jc - abar_c), V_b = Lam^{1/2} U'. One k x k eigendecomposition of
-// F_b(tau) per block per Fisher iteration rotates the block into k independent T-vectors.
+// Per block b: Cov(w^(b)) = Gt (x) F_b(tau) + E (x) I, F_b(tau) = Y diag(d) Y', d_j = 1 +
+// sum_c tau_c (a_jc - abar_c), Y = Lam^{1/2} U'. One k x k eigendecomposition of F_b(tau) per
+// block per Fisher iteration rotates the block into k independent T-vectors.
 // tau carries a three-component normal scale-mixture prior (EM: adaptive ridge on the Fisher step).
+// Memory layout is genome-scale: Y is stored once per block in float (the eigen.bin payload) and
+// F(tau), Z = Y'Q and A_c = Z' diag(a_c) Z are built on the fly, so nothing quadratic in k
+// is kept across blocks.
 #ifndef GCORREML_FIT_STRAT_HPP
 #define GCORREML_FIT_STRAT_HPP
 
@@ -22,10 +25,10 @@ struct StratOpts {
 };
 
 struct BlockData {
-  VectorXd lam;    // k
-  MatrixXd V;      // k x m: Lam^{1/2} U'
-  MatrixXd W;      // k x T whitened scores
-  MatrixXd Ac;     // m x C annotations, centered at the global means
+  VectorXd lam;        // k
+  Eigen::MatrixXf Yf;  // k x m: Lam^{1/2} U', float (the eigen.bin precision)
+  MatrixXd W;          // k x T whitened scores
+  MatrixXd Ac;         // m x C annotations, centered at the global means
 };
 
 struct StratFit {
@@ -39,19 +42,6 @@ struct StratFit {
 
 namespace detail {
 
-// The rotation of one block at a parameter point: F(tau) = Q diag(mu) Q'.
-struct BlockRot {
-  VectorXd mu;   // k, floored at 0
-  MatrixXd Q;    // k x k
-  MatrixXd v;    // k x T: Q' W
-  double ll = -std::numeric_limits<double>::infinity();
-};
-
-struct BlockWork {
-  MatrixXd F0;               // k x k, V V'
-  std::vector<MatrixXd> Fc;  // C of k x k, V diag(a_c - abar_c) V'
-};
-
 // Score, information and extras of one block at (tau, G, E).
 struct BlockTerms {
   double ll = 0;
@@ -59,43 +49,54 @@ struct BlockTerms {
   MatrixXd I;    // upper triangle filled
 };
 
-// Rotate one block at tau and evaluate the likelihood there.
-inline BlockRot block_rot(const BlockData& bd, const BlockWork& bw, const VectorXd& tau,
-                          const MatrixXd& G, const MatrixXd& E) {
-  BlockRot r;
+// F(tau) = Y diag(d) Y' of one block; false when d is not positive.
+inline bool block_F(const BlockData& bd, const VectorXd& tau, MatrixXd& F) {
   VectorXd d = VectorXd::Ones(bd.Ac.rows());
   if (tau.size() > 0) d += bd.Ac * tau;
-  if ((d.array() <= 1e-8).any()) return r;
-  r.Q = bw.F0;
-  for (int c = 0; c < tau.size(); ++c) r.Q += tau[c] * bw.Fc[c];
-  eigh_inplace(r.Q, r.mu);
-  r.mu = r.mu.cwiseMax(0.0);
-  r.v = r.Q.transpose() * bd.W;
-  r.ll = pair_ll(r.mu, r.v, G, E);
-  return r;
+  if ((d.array() <= 1e-8).any()) return false;
+  const MatrixXd Yd = bd.Yf.cast<double>();
+  F.noalias() = Yd * d.asDiagonal() * Yd.transpose();
+  return true;
 }
 
-inline BlockTerms block_terms(const BlockData& bd, const BlockWork& bw, const BlockRot& rot,
-                              const VectorXd& tau, const MatrixXd& G, const MatrixXd& E,
-                              const Vech& vh) {
+// Likelihood of one block at (tau, G, E): rotate and sum the per-eigenpair pieces.
+inline double block_ll(const BlockData& bd, const VectorXd& tau, const MatrixXd& G,
+                       const MatrixXd& E) {
+  MatrixXd Q;
+  if (!block_F(bd, tau, Q)) return -std::numeric_limits<double>::infinity();
+  VectorXd mu;
+  eigh_inplace(Q, mu);
+  mu = mu.cwiseMax(0.0);
+  const MatrixXd v = Q.transpose() * bd.W;
+  return pair_ll(mu, v, G, E);
+}
+
+inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const MatrixXd& G,
+                              const MatrixXd& E, const Vech& vh) {
   const int C = static_cast<int>(tau.size()), p = vh.p, np = C + 2 * p;
   BlockTerms r;
   r.sc = VectorXd::Zero(np);
   r.I = MatrixXd::Zero(np, np);
-  const VectorXd& mu = rot.mu;
-  const MatrixXd& v = rot.v;
-  PairTerms t = pair_terms(mu, v, G, E, vh, true);
+  MatrixXd Q;
+  if (!block_F(bd, tau, Q)) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
+  VectorXd mu;
+  eigh_inplace(Q, mu);
+  mu = mu.cwiseMax(0.0);
+  const MatrixXd v = Q.transpose() * bd.W;
+  PairTerms t = pair_terms(mu, v, G, E, vh, C > 0);
   r.ll = t.ll;
   if (!std::isfinite(t.ll)) return r;
   r.sc.segment(C, 2 * p) = t.sc;
   r.I.block(C, C, 2 * p, 2 * p) = t.I;
   if (C > 0) {
-    MatrixXd TrM = t.Xmat * t.XmatP.transpose();            // k x k: tr(X_i X_j)
+    MatrixXd TrM = t.Xmat * t.XmatP.transpose();   // k x k: tr(X_i X_j)
+    MatrixXd Z;                                    // m x k: Y' Q, so A_c = Z' diag(a_c) Z
+    Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
     std::vector<MatrixXd> A(C);
-    for (int c = 0; c < C; ++c) A[c] = rot.Q.transpose() * (bw.Fc[c] * rot.Q);
+    for (int c = 0; c < C; ++c) A[c].noalias() = Z.transpose() * bd.Ac.col(c).asDiagonal() * Z;
     for (int c = 0; c < C; ++c) {
       const VectorXd dA = A[c].diagonal();
-      const MatrixXd Bu = A[c] * t.u;                        // k x T
+      const MatrixXd Bu = A[c] * t.u;              // k x T
       const double quad = (t.uG.array() * Bu.array()).sum();
       r.sc[c] = -0.5 * (dA.dot(t.trPG) - quad);
       for (int c2 = c; c2 < C; ++c2)
@@ -115,17 +116,7 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
   const int C = static_cast<int>(blocks[0].Ac.cols());
   Vech vh(T);
   const int p = vh.p, np = C + 2 * p;
-
-  // precompute F0 and Fc per block
-  std::vector<detail::BlockWork> work(B);
-#pragma omp parallel for schedule(dynamic) num_threads(o.threads)
-  for (int b = 0; b < B; ++b) {
-    const MatrixXd& V = blocks[b].V;
-    work[b].F0 = V * V.transpose();
-    work[b].Fc.resize(C);
-    for (int c = 0; c < C; ++c)
-      work[b].Fc[c] = V * blocks[b].Ac.col(c).asDiagonal() * V.transpose();
-  }
+  (void)T;
 
   // mixture prior weights from the variance grid and the total-variance shares:
   // pi_k proportional to share_k / V_k.
@@ -141,27 +132,18 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
   MatrixXd resp = pi.transpose().replicate(C, 1);
   double ll_old = -std::numeric_limits<double>::infinity(), lln = 0;
   std::vector<detail::BlockTerms> bt(B);
-  std::vector<detail::BlockRot> rot(B), rot_try(B);
 
-  // rotations at the start point (tau = 0: F = F0)
-#pragma omp parallel for schedule(dynamic) num_threads(o.threads)
-  for (int b = 0; b < B; ++b) rot[b] = detail::block_rot(blocks[b], work[b], tau, G, E);
-
-  auto rot_ll = [&](const VectorXd& tx, const MatrixXd& Gx, const MatrixXd& Ex) {
+  auto total_ll = [&](const VectorXd& tx, const MatrixXd& Gx, const MatrixXd& Ex) {
     double s = 0;
 #pragma omp parallel for reduction(+ : s) schedule(dynamic) num_threads(o.threads)
-    for (int b = 0; b < B; ++b) {
-      rot_try[b] = detail::block_rot(blocks[b], work[b], tx, Gx, Ex);
-      s += rot_try[b].ll;
-    }
+    for (int b = 0; b < B; ++b) s += detail::block_ll(blocks[b], tx, Gx, Ex);
     return s;
   };
 
   for (int it = 0; it < o.maxit; ++it) {
     out.iters = it + 1;
 #pragma omp parallel for schedule(dynamic) num_threads(o.threads)
-    for (int b = 0; b < B; ++b)
-      bt[b] = detail::block_terms(blocks[b], work[b], rot[b], tau, G, E, vh);
+    for (int b = 0; b < B; ++b) bt[b] = detail::block_terms(blocks[b], tau, G, E, vh);
     VectorXd sc = VectorXd::Zero(np);
     MatrixXd I = MatrixXd::Zero(np, np);
     double ll = 0;
@@ -197,12 +179,11 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
         En(vh.ki[a], vh.li[a]) += st[C + p + a]; En(vh.li[a], vh.ki[a]) = En(vh.ki[a], vh.li[a]);
       }
       const double pen = o.shrink ? 0.5 * (prec.array() * tn.array().square()).sum() : 0.0;
-      lln = rot_ll(tn, Gn, En);
+      lln = total_ll(tn, Gn, En);
       ok = std::isfinite(lln) && lln - pen >= ll - pen0 - 1e-9;
     }
     if (!ok) break;
     tau = tn; G = Gn; E = En;
-    rot.swap(rot_try);
     if (o.shrink && it + 1 >= o.phi_start) {
       double s = 0;
       for (int c = 0; c < C; ++c)
@@ -214,11 +195,9 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
   }
   out.tau = tau; out.G = G; out.E = E; out.ll = lln; out.phi = phi; out.resp = resp;
 
-  // LOBO on the unpenalized likelihood; the kept rotations are at the final theta, but the last
-  // accepted step changed G and E after the rotation was made, so the Gaussian pieces are redone.
+  // LOBO on the unpenalized likelihood, with the terms rebuilt at the final theta.
 #pragma omp parallel for schedule(dynamic) num_threads(o.threads)
-  for (int b = 0; b < B; ++b)
-    bt[b] = detail::block_terms(blocks[b], work[b], rot[b], tau, G, E, vh);
+  for (int b = 0; b < B; ++b) bt[b] = detail::block_terms(blocks[b], tau, G, E, vh);
   VectorXd g = VectorXd::Zero(np);
   MatrixXd I = MatrixXd::Zero(np, np);
   for (int b = 0; b < B; ++b) { g += bt[b].sc; I += bt[b].I; }

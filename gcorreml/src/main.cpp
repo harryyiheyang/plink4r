@@ -136,7 +136,7 @@ int main(int argc, char** argv) try {
     bd[b].lam = eb.lam;
     bd[b].W = w;
     if (C > 0) {
-      bd[b].V = eb.lam.cwiseSqrt().asDiagonal() * eb.U.transpose();
+      bd[b].Yf = (eb.lam.cwiseSqrt().asDiagonal() * eb.U.transpose()).cast<float>();
       bd[b].Ac.resize(eb.m, C);
       for (int i = 0; i < eb.m; ++i)
         for (int c = 0; c < C; ++c) bd[b].Ac(i, c) = panel.annot[b][i][c];
