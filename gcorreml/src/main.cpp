@@ -205,9 +205,8 @@ int main(int argc, char** argv) try {
   std::vector<Derived> djk;
   for (const auto& t : jk) djk.push_back(derive(t, Cfit, vh, m_tot, n));
 
-  // analytic SEs beside the jackknife: cov_ml = I^{-1} (pure likelihood) and the sandwich
-  // cov_sw = I^{-1} J I^{-1}; theta layout [tau, vechG, vechE], delta method for Om and rg.
-  const MatrixXd& cml = with_strat ? strat.cov_ml : flat.cov_ml;
+  // SEs: LOBO jackknife is the default (most robust [PI's call]); the analytic sandwich
+  // cov_sw = I^{-1} J I^{-1} is reported beside it. Delta method for Om and rg.
   const MatrixXd& csw = with_strat ? strat.cov_sw : flat.cov_sw;
   auto vidx = [&](int s, int t) { return s * T - s * (s - 1) / 2 + (t - s); };  // s <= t
   auto rg_se = [&](const MatrixXd& cov, int s, int t) {
@@ -225,7 +224,7 @@ int main(int argc, char** argv) try {
 
   std::ofstream sum(a.out + "_summary.tsv");
   sum << "trait1\ttrait2\tgcov\tgcov_se\trg\trg_se\tecov\tecov_se"
-      << "\tgcov_se_ml\tgcov_se_sw\trg_se_ml\trg_se_sw\tecov_se_ml\tecov_se_sw\n";
+      << "\tgcov_se_sw\trg_se_sw\tecov_se_sw\n";
   for (int s = 0; s < T; ++s)
     for (int t = s; t < T; ++t) {
       std::vector<double> xg, xr, xe;
@@ -239,9 +238,8 @@ int main(int argc, char** argv) try {
       const double sca = m_tot / std::sqrt(n[s] * n[t]);
       sum << s + 1 << "\t" << t + 1 << "\t" << hat.Om(s, t) << "\t" << jk_se(xg) << "\t" << rg << "\t"
           << jk_se(xr) << "\t" << hat.E(s, t) << "\t" << jk_se(xe)
-          << "\t" << sca * std::sqrt(cml(ag, ag)) << "\t" << sca * std::sqrt(csw(ag, ag))
-          << "\t" << rg_se(cml, s, t) << "\t" << rg_se(csw, s, t)
-          << "\t" << std::sqrt(cml(ae, ae)) << "\t" << std::sqrt(csw(ae, ae)) << "\n";
+          << "\t" << sca * std::sqrt(csw(ag, ag)) << "\t" << rg_se(csw, s, t)
+          << "\t" << std::sqrt(csw(ae, ae)) << "\n";
     }
   write_matrix(a.out + "_gcov.tsv", hat.Om);
   write_matrix(a.out + "_ecov.tsv", hat.E);
@@ -249,13 +247,13 @@ int main(int argc, char** argv) try {
     std::ofstream to(a.out + "_tau.tsv");
     to << "annot\ttau\ttau_se";
     for (std::size_t m = 0; m < a.mix_v.size(); ++m) to << "\tresp" << m + 1;
-    to << "\ttau_se_ml\ttau_se_sw\n";
+    to << "\ttau_se_sw\n";
     for (int c = 0; c < C; ++c) {
       std::vector<double> xt;
       for (const auto& d : djk) xt.push_back(d.tau[c]);
       to << a.annot_cols[c] << "\t" << strat.tau[c] << "\t" << jk_se(xt);
       for (std::size_t m = 0; m < a.mix_v.size(); ++m) to << "\t" << strat.resp(c, m);
-      to << "\t" << std::sqrt(cml(c, c)) << "\t" << std::sqrt(csw(c, c)) << "\n";
+      to << "\t" << std::sqrt(csw(c, c)) << "\n";
     }
     std::cerr << "phi (mixture global scale): " << strat.phi << "\n";
   }

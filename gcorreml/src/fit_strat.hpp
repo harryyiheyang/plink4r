@@ -92,12 +92,20 @@ inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const Ma
   BlockTerms r;
   r.sc = VectorXd::Zero(np);
   r.I = MatrixXd::Zero(np, np);
+  // tau = 0 fast path: F(0) = Y Y' = Lam exactly (U has orthonormal columns), so the rotation
+  // is the identity and the k x k build + eigendecomposition are skipped (the initial pass,
+  // and the whole fit in the fast-init mode).
+  const bool tau0 = C == 0 || tau.isZero(0.0);
   MatrixXd Q;
-  if (!block_F(bd, tau, Q)) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
   VectorXd mu;
-  eigh_inplace(Q, mu);
-  mu = mu.cwiseMax(0.0);
-  const MatrixXd v = Q.transpose() * bd.W;
+  if (tau0) {
+    mu = bd.lam.cwiseMax(0.0);
+  } else {
+    if (!block_F(bd, tau, Q)) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
+    eigh_inplace(Q, mu);
+    mu = mu.cwiseMax(0.0);
+  }
+  const MatrixXd v = tau0 ? bd.W : MatrixXd(Q.transpose() * bd.W);
   PairTerms t = pair_terms(mu, v, G, E, vh, C > 0);
   r.ll = t.ll;
   if (!std::isfinite(t.ll)) return r;
@@ -106,7 +114,8 @@ inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const Ma
   if (C > 0) {
     const int K = static_cast<int>(mu.size());
     MatrixXd Z;  // m x k: Y' Q, so A_c = Z' diag(a_c) Z (never formed)
-    Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
+    if (tau0) Z = bd.Yf.cast<double>().transpose();
+    else Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
     // diag(A_c) for every c at once: dAll(i, c) = sum_j a_jc Z(j, i)^2
     MatrixXd dAll(K, C);
     {
