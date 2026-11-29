@@ -16,9 +16,6 @@ struct PairTerms {
   // per-pair extras for the tau layer (kept when want_tau):
   MatrixXd u, uG;   // K x T: u_i = P_i v_i, uG_i = u_i' G
   VectorXd trPG;    // K: tr(P_i G)
-  MatrixXd Xmat;    // K x T*T: X_i = P_i G, row-major flattening
-  MatrixXd XmatP;   // K x T*T: X_i' flattened the same way
-  MatrixXd qG;      // K x p: tr(P_i G P_i J_a)
 };
 
 // mu: K effective eigenvalues; v: K x T whitened (rotated) scores.
@@ -30,11 +27,10 @@ inline PairTerms pair_terms(const VectorXd& mu, const MatrixXd& v, const MatrixX
   r.I = MatrixXd::Zero(2 * p, 2 * p);
   if (want_tau) {
     r.u.resize(K, T); r.uG.resize(K, T); r.trPG.resize(K);
-    r.Xmat.resize(K, T * T); r.XmatP.resize(K, T * T); r.qG.resize(K, p);
   }
   std::vector<double> sfac(p);
   for (int a = 0; a < p; ++a) sfac[a] = vh.ki[a] == vh.li[a] ? 1.0 / std::sqrt(2.0) : std::sqrt(2.0);
-  MatrixXd C(T, T), P(T, T), X(T, T), XP(T, T), Qd(T, T);
+  MatrixXd C(T, T), P(T, T), X(T, T), Qd(T, T);
   VectorXd u(T);
   for (int i = 0; i < K; ++i) {
     C = mu[i] * G + E;
@@ -47,7 +43,6 @@ inline PairTerms pair_terms(const VectorXd& mu, const MatrixXd& v, const MatrixX
     r.ll += -0.5 * (ld + v.row(i).dot(u));
     Qd = P - u * u.transpose();
     X = P * G;
-    XP = X * P;
     for (int a = 0; a < p; ++a) {
       const int k = vh.ki[a], l = vh.li[a];
       const double trQJ = k == l ? Qd(k, k) : 2.0 * Qd(k, l);
@@ -77,15 +72,6 @@ inline PairTerms pair_terms(const VectorXd& mu, const MatrixXd& v, const MatrixX
       r.u.row(i) = u.transpose();
       r.uG.row(i) = (G * u).transpose();
       r.trPG[i] = X.trace();
-      for (int a0 = 0; a0 < T; ++a0)
-        for (int b0 = 0; b0 < T; ++b0) {
-          r.Xmat(i, a0 * T + b0) = X(a0, b0);
-          r.XmatP(i, a0 * T + b0) = X(b0, a0);
-        }
-      for (int a = 0; a < p; ++a) {
-        const int k = vh.ki[a], l = vh.li[a];
-        r.qG(i, a) = k == l ? XP(k, k) : XP(k, l) + XP(l, k);
-      }
     }
   }
   return r;

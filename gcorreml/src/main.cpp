@@ -174,7 +174,7 @@ int main(int argc, char** argv) try {
   if (with_strat) {
     StratOpts so;
     so.maxit = a.maxit; so.tol = a.tol; so.threads = a.threads; so.shrink = a.shrink;
-    so.mix_v = a.mix_v; so.mix_share = a.mix_share; so.abar = abar; so.vmult = vmult;
+    so.mix_v = a.mix_v; so.mix_share = a.mix_share; so.vmult = vmult;
     strat = fit_strat(bd, flat.G, flat.E, so);
     auto t_s = std::chrono::steady_clock::now();
     std::cerr << "stratified fit: " << std::chrono::duration<double>(t_s - t_flat).count() << " s ("
