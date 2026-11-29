@@ -165,3 +165,11 @@ xqtl_stream_cpp <- function(path, bed, n_raw, allele_ct, var_idx, v_chr, v_bp, v
     .Call(`_plink4r_xqtl_stream_cpp`, path, bed, n_raw, allele_ct, var_idx, v_chr, v_bp, v_ref, v_alt, sample_idx, X, table, row, col, outcome, o_chr, o_start, o_end, window, out, created_by, threads, mem_gb, block)
 }
 
+
+sldsc_multi_cpp <- function(Z, N, L, block, acov, M_ref, control) {
+    .Call(`_plink4r_sldsc_multi_cpp`, Z, N, L, block, acov, M_ref, control)
+}
+
+sldsc_univ_cpp <- function(z, N, L, block, acov, M_ref, control) {
+    .Call(`_plink4r_sldsc_univ_cpp`, z, N, L, block, acov, M_ref, control)
+}

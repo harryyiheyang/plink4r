@@ -780,6 +780,40 @@ BEGIN_RCPP
 END_RCPP
 }
 
+// sldsc_multi_cpp
+Rcpp::List sldsc_multi_cpp(const Eigen::Map<Eigen::MatrixXd> Z, const Eigen::Map<Eigen::VectorXd> N, const Eigen::Map<Eigen::MatrixXd> L, const Rcpp::IntegerVector& block, const Eigen::Map<Eigen::VectorXd> acov, double M_ref, const Rcpp::List& control);
+RcppExport SEXP _plink4r_sldsc_multi_cpp(SEXP ZSEXP, SEXP NSEXP, SEXP LSEXP, SEXP blockSEXP, SEXP acovSEXP, SEXP M_refSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type N(NSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type L(LSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type block(blockSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type acov(acovSEXP);
+    Rcpp::traits::input_parameter< double >::type M_ref(M_refSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(sldsc_multi_cpp(Z, N, L, block, acov, M_ref, control));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sldsc_univ_cpp
+Rcpp::List sldsc_univ_cpp(const Eigen::Map<Eigen::VectorXd> z, double N, const Eigen::Map<Eigen::MatrixXd> L, const Rcpp::IntegerVector& block, const Eigen::Map<Eigen::VectorXd> acov, double M_ref, const Rcpp::List& control);
+RcppExport SEXP _plink4r_sldsc_univ_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP blockSEXP, SEXP acovSEXP, SEXP M_refSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type N(NSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type L(LSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type block(blockSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type acov(acovSEXP);
+    Rcpp::traits::input_parameter< double >::type M_ref(M_refSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(sldsc_univ_cpp(z, N, L, block, acov, M_ref, control));
+    return rcpp_result_gen;
+END_RCPP
+}
 static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_assoc_stream_cpp", (DL_FUNC) &_plink4r_assoc_stream_cpp, 15},
     {"_plink4r_cox_null_cpp", (DL_FUNC) &_plink4r_cox_null_cpp, 8},
@@ -809,6 +843,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_ldsc_bicov_cpp", (DL_FUNC) &_plink4r_ldsc_bicov_cpp, 11},
     {"_plink4r_ldsc_groups_cpp", (DL_FUNC) &_plink4r_ldsc_groups_cpp, 2},
     {"_plink4r_ldsc_strat_cpp", (DL_FUNC) &_plink4r_ldsc_strat_cpp, 15},
+    {"_plink4r_sldsc_multi_cpp", (DL_FUNC) &_plink4r_sldsc_multi_cpp, 7},
+    {"_plink4r_sldsc_univ_cpp", (DL_FUNC) &_plink4r_sldsc_univ_cpp, 7},
     {"_plink4r_ldsc_trans_cpp", (DL_FUNC) &_plink4r_ldsc_trans_cpp, 13},
     {"_plink4r_ldsc_univ_cpp", (DL_FUNC) &_plink4r_ldsc_univ_cpp, 8},
     {"_plink4r_mixpart_cpp", (DL_FUNC) &_plink4r_mixpart_cpp, 11},
