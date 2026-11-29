@@ -46,6 +46,8 @@ struct StratFit {
   double ll = 0, phi = 0;
   MatrixXd resp;                   // C x 3 mixture responsibilities at the optimum
   std::vector<VectorXd> theta_jk;  // LOBO one-step vectors, layout [tau, vechG, vechE]
+  MatrixXd cov_ml;                 // I^{-1}: likelihood-based (model-trusting) covariance
+  MatrixXd cov_sw;                 // I^{-1} J I^{-1}, J = sum_b centered score outer products (sandwich)
 };
 
 namespace detail {
@@ -255,6 +257,14 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
   MatrixXd I = MatrixXd::Zero(np, np);
   for (int b = 0; b < B; ++b) { g += bt[b].sc; I += bt[b].I; }
   I = I.selfadjointView<Eigen::Upper>();
+  out.cov_ml = (I + 1e-10 * MatrixXd::Identity(np, np)).ldlt()
+                   .solve(MatrixXd::Identity(np, np));
+  MatrixXd J = MatrixXd::Zero(np, np);
+  for (int b = 0; b < B; ++b) {
+    const VectorXd sb = bt[b].sc - g / B;
+    J.noalias() += sb * sb.transpose();
+  }
+  out.cov_sw = out.cov_ml * J * out.cov_ml;
   VectorXd th0(np);
   th0.head(C) = tau;
   vh.pack(G, th0.data() + C); vh.pack(E, th0.data() + C + p);

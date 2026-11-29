@@ -16,6 +16,8 @@ struct FlatFit {
   int iters = 0;
   double ll = 0;
   std::vector<VectorXd> theta_jk;   // LOBO one-step parameter vectors (tau-free layout: vechG, vechE)
+  MatrixXd cov_ml;                  // I^{-1}: likelihood-based (model-trusting) covariance
+  MatrixXd cov_sw;                  // I^{-1} J I^{-1}, J = sum_b centered score outer products (sandwich)
 };
 
 // lam[b], W[b]: per-block eigenvalues and whitened scores.
@@ -106,6 +108,14 @@ inline FlatFit fit_flat(const std::vector<VectorXd>& lam, const std::vector<Matr
   MatrixXd I = MatrixXd::Zero(2 * p, 2 * p);
   for (int b = 0; b < B; ++b) { g += per_block[b].sc; I += per_block[b].I; }
   I = I.selfadjointView<Eigen::Upper>();
+  out.cov_ml = (I + 1e-10 * MatrixXd::Identity(2 * p, 2 * p)).ldlt()
+                   .solve(MatrixXd::Identity(2 * p, 2 * p));
+  MatrixXd J = MatrixXd::Zero(2 * p, 2 * p);
+  for (int b = 0; b < B; ++b) {
+    const VectorXd sb = per_block[b].sc - g / B;
+    J.noalias() += sb * sb.transpose();
+  }
+  out.cov_sw = out.cov_ml * J * out.cov_ml;
   VectorXd th0(2 * p);
   vh.pack(G, th0.data()); vh.pack(E, th0.data() + p);
   out.theta_jk.resize(B);

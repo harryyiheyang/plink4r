@@ -1,6 +1,12 @@
 // Genome-wide simulator for gcorreml: draws per-SNP effects in SNP space under the stratified
 // model and emits per-trait .ma summary statistics through the blockwise eigen LD.
 // Per SNP j: beta_j ~ N(0, d_j(tau) Omega / m_tot), d_j = 1 + sum_c tau_c (a_jc - abar_c).
+// The sampler only draws shapes; every replicate is rescaled to the exact theory [PI's call]:
+//   1. per annotation c (sequentially): the SNPs with a_jc != 0 are scaled so their realized
+//      sum of beta_j' Omega^{-1} beta_j equals its expectation sum d_j T / m_tot;
+//   2. total: beta_j <- Lo chol(sum beta beta')^{-1} beta_j, so sum beta beta' = Omega exactly;
+//   3. noise: the same multivariate standardization over all eigenpairs, so the realized
+//      error covariance is exactly E.
 // Per block (R = U Lam U', the stored truncated basis):
 //   z_t = sqrt(n_t) R beta_t + U Lam^{1/2} g_t,  g rows iid N(0, E).
 // Truth (Omega, E, tau, n) is fixed inside and written next to the .ma files.
@@ -69,8 +75,9 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("truth Omega or E not positive definite");
   const MatrixXd Lo = lo.matrixL(), Le = le.matrixL();
 
-  // one z matrix per block, blocks independent; per-block RNG keyed by (seed, block)
-  std::vector<MatrixXd> Zb(B);
+  // pass 1: draw shapes per block (blocks independent; per-block RNG keyed by (seed, block))
+  std::vector<MatrixXd> Bb(B), Gb(B);  // beta (m x T), noise (k x T)
+  std::vector<VectorXd> Db(B);         // d_j per block
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
     EigenBlock eb = read_eigen_block(
@@ -81,10 +88,12 @@ int main(int argc, char** argv) try {
     std::mt19937_64 rng(0x9e3779b97f4a7c15ull * (seed + 1) + panel.blocks[b]);
     std::normal_distribution<double> N01(0.0, 1.0);
     MatrixXd beta(m, T);
+    VectorXd db(m);
     for (int i = 0; i < m; ++i) {
       double d = 1.0;
       for (int c = 0; c < C; ++c) d += tau[c] * (panel.annot[b][i][c] - abar[c]);
       if (d < 1e-8) d = 1e-8;
+      db[i] = d;
       const double s = std::sqrt(d / m_tot);
       VectorXd eta(T);
       for (int t = 0; t < T; ++t) eta[t] = N01(rng);
@@ -96,11 +105,59 @@ int main(int argc, char** argv) try {
       for (int t = 0; t < T; ++t) eta[t] = N01(rng);
       g.row(i) = (Le * eta).transpose();
     }
-    MatrixXd Ub = eb.U.transpose() * beta;                      // k x T
+    Bb[b] = beta; Gb[b] = g; Db[b] = db;
+  }
+
+  // exact rescaling [PI's call]: first per annotation, then the total, then the noise.
+  const MatrixXd Loi = Lo.inverse();
+  for (int c = 0; c < C; ++c) {
+    double theory = 0, realized = 0;
+#pragma omp parallel for reduction(+ : theory, realized) schedule(dynamic) num_threads(threads)
+    for (int b = 0; b < B; ++b)
+      for (int i = 0; i < Bb[b].rows(); ++i) {
+        if (panel.annot[b][i][c] == 0.0) continue;
+        theory += Db[b][i] * T / m_tot;
+        realized += (Loi * Bb[b].row(i).transpose()).squaredNorm();
+      }
+    const double gam = std::sqrt(theory / realized);
+#pragma omp parallel for schedule(dynamic) num_threads(threads)
+    for (int b = 0; b < B; ++b)
+      for (int i = 0; i < Bb[b].rows(); ++i)
+        if (panel.annot[b][i][c] != 0.0) Bb[b].row(i) *= gam;
+  }
+  MatrixXd S = MatrixXd::Zero(T, T), Sg = MatrixXd::Zero(T, T);
+  double k_tot = 0;
+  for (int b = 0; b < B; ++b) {
+    S.noalias() += Bb[b].transpose() * Bb[b];
+    Sg.noalias() += Gb[b].transpose() * Gb[b];
+    k_tot += Gb[b].rows();
+  }
+  const MatrixXd Mb = Lo * MatrixXd(Eigen::LLT<MatrixXd>(S).matrixL()).inverse();
+  const MatrixXd Mg = Le * MatrixXd(Eigen::LLT<MatrixXd>(Sg / k_tot).matrixL()).inverse();
+#pragma omp parallel for schedule(dynamic) num_threads(threads)
+  for (int b = 0; b < B; ++b) {
+    Bb[b] = Bb[b] * Mb.transpose();  // sum beta beta' = Omega exactly
+    Gb[b] = Gb[b] * Mg.transpose();  // sum g g' = k_tot E exactly
+  }
+  std::cerr << "rescale check: |sum bb' - Omega|_max = "
+            << (Mb * S * Mb.transpose() - Om).cwiseAbs().maxCoeff()
+            << ", |sum gg'/k - E|_max = "
+            << (Mg * (Sg / k_tot) * Mg.transpose() - E).cwiseAbs().maxCoeff() << "\n";
+
+  // pass 2: through the LD to z
+  std::vector<MatrixXd> Zb(B);
+#pragma omp parallel for schedule(dynamic) num_threads(threads)
+  for (int b = 0; b < B; ++b) {
+    EigenBlock eb = read_eigen_block(
+        eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", 0.0);
+    const int k = eb.k;
+    MatrixXd g = Gb[b];
+    MatrixXd Ub = eb.U.transpose() * Bb[b];                     // k x T
     for (int i = 0; i < k; ++i) Ub.row(i) *= eb.lam[i];         // Lam U' beta
     for (int i = 0; i < k; ++i) g.row(i) *= std::sqrt(eb.lam[i]);
     MatrixXd z = eb.U * (Ub * n.cwiseSqrt().asDiagonal() + g);  // m x T
     Zb[b] = z;
+    Bb[b].resize(0, 0); Gb[b].resize(0, 0);
   }
 
   for (int t = 0; t < T; ++t) {
