@@ -223,18 +223,22 @@ inline IVec ato_int(AVec v) { return v; }
 #define IGEMM_RPW 2
 #endif
 
-// igemm_frac of the table: the sum of the D nonzero fractions of the two sides of A'B where igemm_tn and popcounts
-// plus sparse D cost the same (measured on one Xeon, n = 20000, 2000 x 2000 columns, 4 threads, BED with filled
-// missing cells on the 0.01 grid: VNNI 0.007, AVX-512 0.04, AVX2 0.065; without SIMD popcounts the grid kernel
-// is always faster).
+// igemm_frac_xtx / igemm_frac_xty of the table: the sum of the D nonzero fractions of the two sides (X'X: twice its
+// own) where igemm_tn and popcounts plus sparse D cost the same, for X'X and for A'B. Measured on one Xeon (4 cores),
+// n = 20000, 2000 columns a side, dosage PGEN and BED with filled missing cells on the 0.01 grid, D 0 to 3% a side:
+// X'X / A'B VNNI 0.017 / 0.007, AVX-512 0.047 / 0.04, AVX2 0.08 / 0.065; SSE2 only (no SIMD popcounts) the grid
+// kernel is always faster, also for hard calls without D (2x). X'X takes a higher value: its grid kernel decodes as many columns for half the products.
+// Without SSE2 (not x86) igemm_tn is a scalar loop, not measured: the grid kernel is never taken.
 #if defined(__AVX512VNNI__)
-constexpr double kIgemmFrac = 0.007;
+constexpr double kIgemmFracXtx = 0.017, kIgemmFracXty = 0.007;
 #elif defined(__AVX512BW__)
-constexpr double kIgemmFrac = 0.04;
+constexpr double kIgemmFracXtx = 0.047, kIgemmFracXty = 0.04;
 #elif defined(__AVX2__)
-constexpr double kIgemmFrac = 0.065;
+constexpr double kIgemmFracXtx = 0.08, kIgemmFracXty = 0.065;
+#elif defined(__SSE2__)
+constexpr double kIgemmFracXtx = -1.0, kIgemmFracXty = -1.0;  // also hard calls without D
 #else
-constexpr double kIgemmFrac = 0.0;
+constexpr double kIgemmFracXtx = 1e300, kIgemmFracXty = 1e300;
 #endif
 
 // The register tile is fully unrolled, so that its accumulators stay in registers at -O2.
@@ -600,4 +604,4 @@ float plane_dot(const float* col, const unsigned char* het, const unsigned char*
 #define PLINK4R_STR2(x) #x
 #define PLINK4R_STR(x) PLINK4R_STR2(x)
 extern const plink4r::LaFns PLINK4R_LA_TABLE;
-const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFrac, PLINK4R_STR(PLINK4R_LA_ISA)};
+const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, PLINK4R_STR(PLINK4R_LA_ISA)};

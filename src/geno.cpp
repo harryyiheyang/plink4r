@@ -1007,34 +1007,46 @@ void xty_grid_into(const Geno& a, const Geno& b, double* o, int threads) {
   }
 }
 
-constexpr double kDDenseFracXtx = 0.07;  // D nonzero fraction above which xtx_into uses a dense kernel
+constexpr double kDDenseFracXtx = 0.07;  // D nonzero fraction (off the 0.01 grid) above which xtx_into uses xtx_dense_into
 
 // Whether more than frac of the cells have a nonzero D.
 bool d_dense(const Geno& g, double frac) {
   return static_cast<double>(g.dnnz()) > frac * static_cast<double>(g.n) * static_cast<double>(g.p);
 }
 
-// X'X of the stored matrix into o (p x p): exact popcounts of H'H plus add_d_xtx, or, when more than
-// kDDenseFracXtx of the cells have a nonzero D (dosages), a dense kernel: xtx_grid_into for columns on the 0.01
-// grid, else the double xtx_dense_into.
+// D nonzero fraction of g.
+double d_frac(const Geno& g) {
+  return static_cast<double>(g.dnnz()) / (static_cast<double>(g.n) * static_cast<double>(g.p));
+}
+
+// Whether a product is faster by the integer grid kernel than by popcounts plus the sparse D terms: both sides on
+// the 0.01 grid and their D nonzero fractions summing to more than frac, the instruction set's crossing point
+// (igemm_frac_xtx for X'X, a = b; igemm_frac_xty for A'B). The D terms cost that sum per output cell (X'X:
+// S = D'(H + D / 2) over all p x p cells for half the cells of output, f + f per cell of the half).
+bool grid_pays(const Geno& a, const Geno& b, double frac) {
+  return d_frac(a) + d_frac(b) > frac && on_grid(a) && on_grid(b);
+}
+
+// X'X of the stored matrix into o (p x p): xtx_grid_into when grid_pays (igemm_frac_xtx); else exact popcounts of
+// H'H plus add_d_xtx, or, when more than kDDenseFracXtx of the cells have a nonzero D off the 0.01 grid, the double
+// xtx_dense_into.
 void xtx_into(const Geno& g, double* o, int threads) {
+  if (grid_pays(g, g, plink4r::la().igemm_frac_xtx)) {
+    xtx_grid_into(g, o, threads);
+    return;
+  }
   if (d_dense(g, kDDenseFracXtx)) {
-    if (on_grid(g)) xtx_grid_into(g, o, threads);
-    else xtx_dense_into(g, o, threads);
+    xtx_dense_into(g, o, threads);
     return;
   }
   dot_block(g.G, 0, g.p, g.G, 0, g.p, true, o, g.p, threads, select_kernel());
   add_d_xtx(g, o, threads);
 }
 
-// A'B of the stored matrices of two objects over the same rows into o (p_a x p_b): exact popcounts of Ha'Hb plus
-// add_d_cross, or, when every column of both is on the 0.01 grid and the D nonzero fractions of A and B sum to more
-// than the instruction set's igemm_frac (the D terms cost that sum per cell), xty_grid_into.
+// A'B of the stored matrices of two objects over the same rows into o (p_a x p_b): xty_grid_into when
+// grid_pays (igemm_frac_xty), else exact popcounts of Ha'Hb plus add_d_cross.
 void xty_into(const Geno& a, const Geno& b, double* o, int threads) {
-  const double n = static_cast<double>(a.n);
-  const double fa = static_cast<double>(a.dnnz()) / (n * static_cast<double>(a.p)),
-               fb = static_cast<double>(b.dnnz()) / (n * static_cast<double>(b.p));
-  if (fa + fb > plink4r::la().igemm_frac && on_grid(a) && on_grid(b)) {
+  if (grid_pays(a, b, plink4r::la().igemm_frac_xty)) {
     xty_grid_into(a, b, o, threads);
     return;
   }
