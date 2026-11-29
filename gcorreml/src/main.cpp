@@ -1,0 +1,238 @@
+// gcorreml: joint REML of genetic covariance (gcov), estimation-error covariance (ecov) and
+// shared annotation enrichment from GWAS summary statistics and blockwise eigen LD (eigen.bin).
+// Pure C++ command line tool; see README.md.
+#include <chrono>
+#include <thread>
+#include <cstring>
+#include <iostream>
+#include <sstream>
+
+#include "eigen_bin.hpp"
+#include "fit_flat.hpp"
+#include "fit_strat.hpp"
+#include "io.hpp"
+
+using namespace gcorreml;
+
+namespace {
+
+struct Args {
+  std::string eigen_dir, snps, out = "gcorreml";
+  std::vector<std::string> sumstats, annot_cols;
+  double thresh = 0, chi2_min = 80, n_div = 1000;
+  int maxit = 60, threads = 0;
+  double tol = 1e-8;
+  bool shrink = true;
+  std::vector<double> mix_v = {1, 10, 100}, mix_share = {45, 35, 20};
+};
+
+std::vector<std::string> split(const std::string& s, char sep = ',') {
+  std::vector<std::string> out;
+  std::stringstream ss(s);
+  for (std::string f; std::getline(ss, f, sep);) out.push_back(f);
+  return out;
+}
+
+Args parse(int argc, char** argv) {
+  Args a;
+  auto need = [&](int& i) -> std::string {
+    if (++i >= argc) throw std::runtime_error("missing value after " + std::string(argv[i - 1]));
+    return argv[i];
+  };
+  for (int i = 1; i < argc; ++i) {
+    const std::string k = argv[i];
+    if (k == "--eigen") a.eigen_dir = need(i);
+    else if (k == "--snps") a.snps = need(i);
+    else if (k == "--sumstats") a.sumstats = split(need(i));
+    else if (k == "--annot-cols") a.annot_cols = split(need(i));
+    else if (k == "--out") a.out = need(i);
+    else if (k == "--thresh") a.thresh = std::stod(need(i));
+    else if (k == "--clip-chi2-min") a.chi2_min = std::stod(need(i));
+    else if (k == "--clip-n-div") a.n_div = std::stod(need(i));
+    else if (k == "--maxit") a.maxit = std::stoi(need(i));
+    else if (k == "--tol") a.tol = std::stod(need(i));
+    else if (k == "--threads") a.threads = std::stoi(need(i));
+    else if (k == "--no-shrink") a.shrink = false;
+    else if (k == "--mix-v") { auto v = split(need(i)); a.mix_v.clear(); for (auto& x : v) a.mix_v.push_back(std::stod(x)); }
+    else if (k == "--mix-share") { auto v = split(need(i)); a.mix_share.clear(); for (auto& x : v) a.mix_share.push_back(std::stod(x)); }
+    else throw std::runtime_error("unknown option " + k);
+  }
+  if (a.eigen_dir.empty() || a.snps.empty() || a.sumstats.size() < 1)
+    throw std::runtime_error(
+        "usage: gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]\n"
+        "        [--annot-cols c1,c2,...] [--out prefix] [--thresh x] [--threads n]\n"
+        "        [--clip-chi2-min 80] [--clip-n-div 1000] [--no-shrink] [--mix-v 1,10,100]\n"
+        "        [--mix-share 45,35,20] [--maxit 60] [--tol 1e-8]");
+  if (a.mix_v.size() != a.mix_share.size()) throw std::runtime_error("--mix-v and --mix-share differ in length");
+  return a;
+}
+
+// Derived outputs from a parameter vector [tau?, vechG, vechE].
+struct Derived {
+  MatrixXd Om, E;
+  VectorXd tau;
+};
+Derived derive(const VectorXd& th, int C, const Vech& vh, double m_tot, const VectorXd& n) {
+  Derived d;
+  d.tau = th.head(C);
+  MatrixXd G = vh.unpack(th.data() + C);
+  d.E = vh.unpack(th.data() + C + vh.p);
+  d.Om = G * m_tot;
+  for (int s = 0; s < vh.T; ++s)
+    for (int t = 0; t < vh.T; ++t) d.Om(s, t) /= std::sqrt(n[s] * n[t]);
+  return d;
+}
+
+double jk_se(const std::vector<double>& x) {
+  const int B = static_cast<int>(x.size());
+  double m = 0;
+  for (double v : x) m += v;
+  m /= B;
+  double s = 0;
+  for (double v : x) s += (v - m) * (v - m);
+  return std::sqrt(s * (B - 1.0) / B);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) try {
+  auto t_start = std::chrono::steady_clock::now();
+  Args a = parse(argc, argv);
+  const int T = static_cast<int>(a.sumstats.size());
+  if (a.threads <= 0) a.threads = std::max(1u, std::thread::hardware_concurrency());
+
+  Panel panel = read_panel(a.snps, a.annot_cols);
+  const int B = static_cast<int>(panel.blocks.size());
+  const int C = static_cast<int>(a.annot_cols.size());
+  std::vector<Sumstats> ss;
+  VectorXd n(T);
+  for (int t = 0; t < T; ++t) {
+    ss.push_back(read_sumstats(a.sumstats[t], panel, a.chi2_min, a.n_div));
+    n[t] = ss[t].n_median;
+    std::cerr << a.sumstats[t] << ": matched " << ss[t].matched << ", missing " << ss[t].missing
+              << " (z=0), median N " << n[t] << "\n";
+  }
+
+  // read blocks, project
+  double m_tot = 0;
+  std::vector<BlockData> bd(B);
+  std::vector<VectorXd> lam(B);
+  std::vector<MatrixXd> W(B);
+#pragma omp parallel for schedule(dynamic) num_threads(a.threads) reduction(+ : m_tot)
+  for (int b = 0; b < B; ++b) {
+    EigenBlock eb = read_eigen_block(a.eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin",
+                                     a.thresh);
+    if (eb.m != static_cast<int>(panel.snp[b].size()))
+      throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": eigen.bin rows " +
+                               std::to_string(eb.m) + " != snp table rows " + std::to_string(panel.snp[b].size()));
+    m_tot += eb.m;
+    MatrixXd Z(eb.m, T);
+    for (int t = 0; t < T; ++t)
+      for (int i = 0; i < eb.m; ++i) Z(i, t) = ss[t].z[b][i];
+    MatrixXd w = eb.U.transpose() * Z;
+    for (int i = 0; i < eb.k; ++i) w.row(i) /= std::sqrt(eb.lam[i]);
+    lam[b] = eb.lam;
+    W[b] = w;
+    bd[b].lam = eb.lam;
+    bd[b].W = w;
+    if (C > 0) {
+      bd[b].V = eb.lam.cwiseSqrt().asDiagonal() * eb.U.transpose();
+      bd[b].Ac.resize(eb.m, C);
+      for (int i = 0; i < eb.m; ++i)
+        for (int c = 0; c < C; ++c) bd[b].Ac(i, c) = panel.annot[b][i][c];
+    }
+  }
+  if (C > 0) {  // center annotations at the global means
+    VectorXd abar = VectorXd::Zero(C);
+    for (int b = 0; b < B; ++b) abar += bd[b].Ac.colwise().sum().transpose();
+    abar /= m_tot;
+    for (int b = 0; b < B; ++b) bd[b].Ac.rowwise() -= abar.transpose();
+    std::cerr << "annotation means:";
+    for (int c = 0; c < C; ++c) std::cerr << " " << a.annot_cols[c] << "=" << abar[c];
+    std::cerr << "\n";
+  }
+  auto t_proj = std::chrono::steady_clock::now();
+  std::cerr << "read+project: " << std::chrono::duration<double>(t_proj - t_start).count() << " s\n";
+
+  Vech vh(T);
+  FlatFit flat = fit_flat(lam, W, T, a.maxit, a.tol, a.threads);
+  auto t_flat = std::chrono::steady_clock::now();
+  std::cerr << "flat fit: " << std::chrono::duration<double>(t_flat - t_proj).count() << " s ("
+            << flat.iters << " iterations)\n";
+
+  StratFit strat;
+  bool with_strat = C > 0;
+  if (with_strat) {
+    StratOpts so;
+    so.maxit = a.maxit; so.tol = a.tol; so.threads = a.threads; so.shrink = a.shrink;
+    so.mix_v = a.mix_v; so.mix_share = a.mix_share;
+    strat = fit_strat(bd, flat.G, flat.E, so);
+    auto t_s = std::chrono::steady_clock::now();
+    std::cerr << "stratified fit: " << std::chrono::duration<double>(t_s - t_flat).count() << " s ("
+              << strat.iters << " iterations)\n";
+  }
+
+  // outputs with LOBO jackknife SEs
+  auto write_matrix = [&](const std::string& path, const MatrixXd& M) {
+    std::ofstream o(path);
+    for (int s = 0; s < M.rows(); ++s) {
+      for (int t = 0; t < M.cols(); ++t) o << (t ? "\t" : "") << M(s, t);
+      o << "\n";
+    }
+  };
+
+  const int Cfit = with_strat ? C : 0;
+  VectorXd th(Cfit + 2 * vh.p);
+  if (with_strat) {
+    th.head(C) = strat.tau;
+    vh.pack(strat.G, th.data() + C);
+    vh.pack(strat.E, th.data() + C + vh.p);
+  } else {
+    vh.pack(flat.G, th.data());
+    vh.pack(flat.E, th.data() + vh.p);
+  }
+  Derived hat = derive(th, Cfit, vh, m_tot, n);
+  const auto& jk = with_strat ? strat.theta_jk : flat.theta_jk;
+  std::vector<Derived> djk;
+  for (const auto& t : jk) djk.push_back(derive(t, Cfit, vh, m_tot, n));
+
+  std::ofstream sum(a.out + "_summary.tsv");
+  sum << "trait1\ttrait2\tgcov\tgcov_se\trg\trg_se\tecov\tecov_se\n";
+  for (int s = 0; s < T; ++s)
+    for (int t = s; t < T; ++t) {
+      std::vector<double> xg, xr, xe;
+      for (const auto& d : djk) {
+        xg.push_back(d.Om(s, t));
+        xr.push_back(d.Om(s, t) / std::sqrt(d.Om(s, s) * d.Om(t, t)));
+        xe.push_back(d.E(s, t));
+      }
+      const double rg = hat.Om(s, t) / std::sqrt(hat.Om(s, s) * hat.Om(t, t));
+      sum << s + 1 << "\t" << t + 1 << "\t" << hat.Om(s, t) << "\t" << jk_se(xg) << "\t" << rg << "\t"
+          << jk_se(xr) << "\t" << hat.E(s, t) << "\t" << jk_se(xe) << "\n";
+    }
+  write_matrix(a.out + "_gcov.tsv", hat.Om);
+  write_matrix(a.out + "_ecov.tsv", hat.E);
+  if (with_strat) {
+    std::ofstream to(a.out + "_tau.tsv");
+    to << "annot\ttau\ttau_se";
+    for (std::size_t m = 0; m < a.mix_v.size(); ++m) to << "\tresp" << m + 1;
+    to << "\n";
+    for (int c = 0; c < C; ++c) {
+      std::vector<double> xt;
+      for (const auto& d : djk) xt.push_back(d.tau[c]);
+      to << a.annot_cols[c] << "\t" << strat.tau[c] << "\t" << jk_se(xt);
+      for (std::size_t m = 0; m < a.mix_v.size(); ++m) to << "\t" << strat.resp(c, m);
+      to << "\n";
+    }
+    std::cerr << "phi (mixture global scale): " << strat.phi << "\n";
+  }
+  std::cerr << "total: "
+            << std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count()
+            << " s; outputs " << a.out << "_summary.tsv";
+  if (with_strat) std::cerr << ", _tau.tsv";
+  std::cerr << ", _gcov.tsv, _ecov.tsv\n";
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr << "gcorreml error: " << e.what() << "\n";
+  return 1;
+}
