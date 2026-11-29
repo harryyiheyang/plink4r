@@ -428,163 +428,137 @@ DAxpy select_d_axpy() {
   return d_axpy_generic;
 }
 
-// X'X += H'D + D'H + D'D (out is p x p), as S + S' with S[a, b] = sum_i D_bi (H_ai + D_ai / 2). With per-row weights
-// wrow, D_bi is multiplied by wrow_i, giving X'WX += H'WD + D'WH + D'WD. Per block of kDRows rows, Y = (H + D / 2)
-// / sc of every column (sc = unit / 2) is decoded once into a row-major float buffer (row i contiguous over the
-// columns); Y = 2 H / unit + q is an integer below 2^17, so float holds it exactly. Then work items of kDSpan
-// rows x kDCols columns of S, shared out by OpenMP
-// (disjoint outputs), add D_bi Y[i, ] to S[, b] for the nonzeros of their columns in the block, in double with
-// the span of S and the rows of Y it reads in cache; sc is applied at the end. Every S[a, b] sums its terms in
-// ascending row order.
-void add_d_xtx(const Geno& g, double* out, int threads, const double* wrow = nullptr) {
-  const std::size_t n = g.n, p = g.p;
-  if (!g.dnnz()) return;
+// S (py x pd, column-major) = sum_i Dd_bi wrow_i Y_ia: the D entries of gd (column b) against Y of gy (column a), the
+// two over the same rows (wrow = nullptr: all 1). Y = (Hy + Dy / 2) / sc (dy = half: sc = unit / 2, Y = 2 H / unit + q,
+// an integer below 2^17), (Hy + Dy) / sc (full: sc = unit / 2, Y = 2 H / unit + 2 q, below 2^18) or Hy (none: sc = 1);
+// sc (py) receives the scale, so that sc_a Y_ia is the value Y stands for. float holds every such Y exactly. Per block
+// of kDRows rows, Y of every column is decoded once into a row-major float buffer (row i contiguous over the columns);
+// then work items of kDSpan rows x kDCols columns of S, shared out by OpenMP (disjoint outputs), add Dd_bi Y[i, ] to
+// S[, b] for the nonzeros of their columns in the block, in double with the span of S and the rows of Y it reads in
+// cache. Every S[a, b] sums its terms in ascending row order.
+enum class DY { none, half, full };  // the part of Dy in Y: 0, Dy / 2, Dy
+
+void d_accum(const Geno& gy, DY dy, const Geno& gd, const double* wrow, std::vector<double>& S, std::vector<double>& sc,
+             int threads) {
+  const std::size_t n = gy.n, py = gy.p, pd = gd.p;
+  S.assign(py * pd, 0.0);
+  sc.assign(py, 1.0);
+  if (!gd.dnnz()) return;
   const DAxpy axpy = select_d_axpy();
   const std::size_t RB = std::min(kDRows, n);
-  std::vector<double> S(p * p, 0.0), sc(p), val;  // val, row: the nonzeros of the block, column by column
-  std::vector<float> Y(RB * p);
+  const double qmul = dy == DY::full ? 2.0 : 1.0;
+  if (dy != DY::none)
+    for (std::size_t a = 0; a < py; ++a) sc[a] = 0.5 * gy.D[a].unit;
+  std::vector<double> val;  // val, row: the nonzeros of the block of gd, column by column
+  std::vector<float> Y(RB * py);
   std::vector<std::uint32_t> row;
-  for (std::size_t a = 0; a < p; ++a) sc[a] = 0.5 * g.D[a].unit;
-  std::vector<std::size_t> e0(p), off(p + 1, 0);  // per column: first nonzero of the block, start in row / val
-  const std::size_t ns = (p + kDSpan - 1) / kDSpan, ng = (p + kDCols - 1) / kDCols, nc = (p + kDLine - 1) / kDLine;
+  std::vector<std::size_t> e0(pd), off(pd + 1, 0);  // per column of gd: first nonzero of the block, start in row / val
+  const std::size_t ns = (py + kDSpan - 1) / kDSpan, ng = (pd + kDCols - 1) / kDCols, nc = (py + kDLine - 1) / kDLine;
   #pragma omp parallel num_threads(threads)
   {
     std::vector<double> yb(kDLine * RB);
     for (std::size_t i0 = 0; i0 < n; i0 += RB) {
       const std::size_t R = std::min(RB, n - i0), w0 = i0 / 64, w1 = (i0 + R + 63) / 64;
       #pragma omp for schedule(static)
-      for (std::ptrdiff_t aa = 0; aa < static_cast<std::ptrdiff_t>(p); ++aa) {
-        const std::size_t a = static_cast<std::size_t>(aa);
-        const DCol& c = g.D[a];
-        e0[a] = c.mask.empty() ? 0 : d_rank(c, w0);
-        off[a + 1] = c.mask.empty() ? 0 : d_rank(c, w1) - e0[a];
+      for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(pd); ++bb) {
+        const std::size_t b = static_cast<std::size_t>(bb);
+        const DCol& c = gd.D[b];
+        e0[b] = c.mask.empty() ? 0 : d_rank(c, w0);
+        off[b + 1] = c.mask.empty() ? 0 : d_rank(c, w1) - e0[b];
       }
       #pragma omp single
       {
         std::partial_sum(off.begin(), off.end(), off.begin());
-        if (row.size() < off[p]) { row.resize(off[p]); val.resize(off[p]); }
+        if (row.size() < off[pd]) { row.resize(off[pd]); val.resize(off[pd]); }
       }
-      const bool any = off[p] > 0;
+      const bool any = off[pd] > 0;
       #pragma omp barrier
-      if (!any) continue;  // every thread has read off[p] before the next block rewrites it
+      if (!any) continue;  // every thread has read off[pd] before the next block rewrites it
       #pragma omp for schedule(static)
-      for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(nc); ++cc) {
-        const std::size_t a0 = static_cast<std::size_t>(cc) * kDLine, na = std::min(kDLine, p - a0);
+      for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(pd); ++bb) {  // the nonzeros of gd in the block
+        const std::size_t b = static_cast<std::size_t>(bb);
+        const DCol& c = gd.D[b];
+        std::size_t e = e0[b], k = off[b];
+        for (std::size_t w = w0; w < w1 && off[b + 1] > off[b]; ++w)
+          for (u64 bits = c.mask[w]; bits; bits &= bits - 1) {
+            const std::size_t r = 64 * (w - w0) + __builtin_ctzll(bits);
+            const int q = c.q[e++];
+            row[k] = static_cast<std::uint32_t>(r);
+            val[k++] = wrow ? q * c.unit * wrow[i0 + r] : q * c.unit;
+          }
+      }
+      #pragma omp for schedule(static)
+      for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(nc); ++cc) {  // Y of the block
+        const std::size_t a0 = static_cast<std::size_t>(cc) * kDLine, na = std::min(kDLine, py - a0);
         for (std::size_t t = 0; t < na; ++t) {
           const std::size_t a = a0 + t;
           double* y = yb.data() + t * RB;
           std::fill(y, y + R, 0.0);
-          const u64* lo = g.G.lo(a);
-          const u64* hi = g.G.hi(a);
+          const u64* lo = gy.G.lo(a);
+          const u64* hi = gy.G.hi(a);
           for (std::size_t w = w0; w < w1; ++w) {
             for (u64 bits = lo[w]; bits; bits &= bits - 1) y[64 * (w - w0) + __builtin_ctzll(bits)] = 1.0;
             for (u64 bits = hi[w]; bits; bits &= bits - 1) y[64 * (w - w0) + __builtin_ctzll(bits)] = 2.0;
           }
-          const DCol& c = g.D[a];
           const double inv = 1.0 / sc[a];
           for (std::size_t r = 0; r < R; ++r) y[r] *= inv;
-          std::size_t e = e0[a], k = off[a];
-          for (std::size_t w = w0; w < w1 && off[a + 1] > off[a]; ++w)
-            for (u64 bits = c.mask[w]; bits; bits &= bits - 1) {
-              const std::size_t r = 64 * (w - w0) + __builtin_ctzll(bits);
-              const int q = c.q[e++];
-              row[k] = static_cast<std::uint32_t>(r);
-              val[k++] = wrow ? q * c.unit * wrow[i0 + r] : q * c.unit;
-              y[r] += q;
-            }
+          if (dy == DY::none) continue;
+          const DCol& c = gy.D[a];
+          if (c.mask.empty()) continue;
+          std::size_t e = d_rank(c, w0);
+          for (std::size_t w = w0; w < w1; ++w)
+            for (u64 bits = c.mask[w]; bits; bits &= bits - 1) y[64 * (w - w0) + __builtin_ctzll(bits)] += qmul * c.q[e++];
         }
         for (std::size_t r = 0; r < R; ++r)
-          for (std::size_t t = 0; t < na; ++t) Y[r * p + a0 + t] = static_cast<float>(yb[t * RB + r]);
+          for (std::size_t t = 0; t < na; ++t) Y[r * py + a0 + t] = static_cast<float>(yb[t * RB + r]);
       }
       #pragma omp for schedule(dynamic, 1)
       for (std::ptrdiff_t it = 0; it < static_cast<std::ptrdiff_t>(ns * ng); ++it) {
-        const std::size_t s0 = (static_cast<std::size_t>(it) % ns) * kDSpan, len = std::min(kDSpan, p - s0);
-        const std::size_t b0 = (static_cast<std::size_t>(it) / ns) * kDCols, b1 = std::min(p, b0 + kDCols);
+        const std::size_t s0 = (static_cast<std::size_t>(it) % ns) * kDSpan, len = std::min(kDSpan, py - s0);
+        const std::size_t b0 = (static_cast<std::size_t>(it) / ns) * kDCols, b1 = std::min(pd, b0 + kDCols);
         for (std::size_t b = b0; b < b1; ++b)
           if (off[b + 1] > off[b])
-            axpy(Y.data() + s0, p, row.data() + off[b], val.data() + off[b], off[b + 1] - off[b], S.data() + s0 + b * p,
+            axpy(Y.data() + s0, py, row.data() + off[b], val.data() + off[b], off[b + 1] - off[b], S.data() + s0 + b * py,
                  len);
       }  // implicit barrier: Y and the lists are rewritten for the next block after every work item of this one
-    }
-    #pragma omp for schedule(static)
-    for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(p); ++bb) {
-      const std::size_t b = static_cast<std::size_t>(bb);
-      for (std::size_t a = 0; a < p; ++a) out[a + b * p] += sc[a] * S[a + b * p] + sc[b] * S[b + a * p];
     }
   }
 }
 
+// X'X += H'D + D'H + D'D (out is p x p), as S + S' with S[a, b] = sum_i D_bi (H_ai + D_ai / 2) (d_accum). With per-row
+// weights wrow, D_bi is multiplied by wrow_i, giving X'WX += H'WD + D'WH + D'WD.
+void add_d_xtx(const Geno& g, double* out, int threads, const double* wrow = nullptr) {
+  const std::size_t p = g.p;
+  if (!g.dnnz()) return;
+  std::vector<double> S, sc;
+  d_accum(g, DY::half, g, wrow, S, sc, threads);
+  #pragma omp parallel for num_threads(threads) schedule(static)
+  for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(p); ++bb) {
+    const std::size_t b = static_cast<std::size_t>(bb);
+    for (std::size_t a = 0; a < p; ++a) out[a + b * p] += sc[a] * S[a + b * p] + sc[b] * S[b + a * p];
+  }
+}
+
 // The D terms of A'B (a: p_a columns, b: p_b columns, same rows) added to out (p_a x p_b, holding Ha'Hb):
-// Ha'Db + Da'Db (a's columns expanded as H + D, b's D entries visited) and Da'Hb (b's columns expanded as H,
-// a's D entries visited). Cost: the D entries of each object times the columns of the other.
+// (Ha + Da)'Db (d_accum with a's columns as Y, b's D entries visited) and Da'Hb (b's columns as Y without D, a's D
+// entries visited, transposed).
 void add_d_cross(const Geno& a, const Geno& b, double* out, int threads) {
-  const std::size_t n = a.n, pa = a.p, pb = b.p;
-  constexpr std::size_t T = 8;
-  // expands columns [x0, x0 + nx) of g into buf (n x T): H, plus D when with_d
-  auto expand = [n](const Geno& g, std::size_t x0, std::size_t nx, bool with_d, std::vector<double>& buf) {
-    std::fill(buf.begin(), buf.end(), 0.0);
-    for (std::size_t t = 0; t < nx; ++t) {
-      const std::size_t j = x0 + t;
-      const u64* lo = g.G.lo(j);
-      const u64* hi = g.G.hi(j);
-      for (std::size_t w = 0; w < g.G.words; ++w) {
-        for (u64 bits = lo[w]; bits; bits &= bits - 1) buf[(64 * w + __builtin_ctzll(bits)) * T + t] = 1.0;
-        for (u64 bits = hi[w]; bits; bits &= bits - 1) buf[(64 * w + __builtin_ctzll(bits)) * T + t] = 2.0;
-      }
-      if (!with_d) continue;
-      const DCol& c = g.D[j];
-      std::size_t e = 0;
-      for (std::size_t w = 0; w < c.mask.size(); ++w)
-        for (u64 bits = c.mask[w]; bits; bits &= bits - 1)
-          buf[(64 * w + __builtin_ctzll(bits)) * T + t] += c.q[e++] * c.unit;
-    }
-    (void) n;
-  };
-  // acc[t] = sum over the D entries of column j of g: d * buf[row, t]
-  auto dsum_rows = [](const Geno& g, std::size_t j, const std::vector<double>& buf, double* acc) {
-    const DCol& c = g.D[j];
-    std::size_t e = 0;
-    for (std::size_t w = 0; w < c.mask.size(); ++w)
-      for (u64 bits = c.mask[w]; bits; bits &= bits - 1) {
-        const double d = c.q[e++] * c.unit;
-        const double* r = buf.data() + (64 * w + __builtin_ctzll(bits)) * T;
-        for (std::size_t t = 0; t < T; ++t) acc[t] += d * r[t];
-      }
-  };
-  if (b.dnnz()) {  // (Ha + Da)' Db
-    const std::size_t tiles = (pa + T - 1) / T;
-    #pragma omp parallel num_threads(threads)
-    {
-      std::vector<double> buf(n * T);
-      #pragma omp for schedule(dynamic, 1)
-      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(tiles); ++tt) {
-        const std::size_t a0 = static_cast<std::size_t>(tt) * T, na = std::min(T, pa - a0);
-        expand(a, a0, na, true, buf);
-        for (std::size_t jb = 0; jb < pb; ++jb) {
-          if (b.D[jb].mask.empty()) continue;
-          double acc[T] = {};
-          dsum_rows(b, jb, buf, acc);
-          for (std::size_t t = 0; t < na; ++t) out[a0 + t + jb * pa] += acc[t];
-        }
-      }
+  const std::size_t pa = a.p, pb = b.p;
+  std::vector<double> S, sc;
+  if (b.dnnz()) {
+    d_accum(a, DY::full, b, nullptr, S, sc, threads);
+    #pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(pb); ++jj) {
+      const std::size_t j = static_cast<std::size_t>(jj);
+      for (std::size_t i = 0; i < pa; ++i) out[i + j * pa] += sc[i] * S[i + j * pa];
     }
   }
-  if (a.dnnz()) {  // Da' Hb
-    const std::size_t tiles = (pb + T - 1) / T;
-    #pragma omp parallel num_threads(threads)
-    {
-      std::vector<double> buf(n * T);
-      #pragma omp for schedule(dynamic, 1)
-      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(tiles); ++tt) {
-        const std::size_t b0 = static_cast<std::size_t>(tt) * T, nb = std::min(T, pb - b0);
-        expand(b, b0, nb, false, buf);
-        for (std::size_t ja = 0; ja < pa; ++ja) {
-          if (a.D[ja].mask.empty()) continue;
-          double acc[T] = {};
-          dsum_rows(a, ja, buf, acc);
-          for (std::size_t t = 0; t < nb; ++t) out[ja + (b0 + t) * pa] += acc[t];
-        }
-      }
+  if (a.dnnz()) {
+    d_accum(b, DY::none, a, nullptr, S, sc, threads);  // S is pb x pa, sc = 1
+    #pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(pb); ++jj) {
+      const std::size_t j = static_cast<std::size_t>(jj);
+      for (std::size_t i = 0; i < pa; ++i) out[i + j * pa] += S[j + i * pb];
     }
   }
 }
