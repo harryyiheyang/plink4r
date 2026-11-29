@@ -360,13 +360,14 @@ void inv_norms(const LLT& llt, const M& X, float* out) {
   for (int j = 0; j < Y.cols(); ++j) out[j] = Y.col(j).squaredNorm();
 }
 
-// Summary-statistics imputation of one block (z_M = R_MO (R_OO + delta I)^{-1} z_O, R = U diag(lam) U'),
-// solved in the smallest exact space, with the imputation quality
-//   r2_j = R_jM (R_OO + delta I)^{-1} R_Oj / R_jj   (fraction of R_jj explained; 0..1).
+// Summary-statistics imputation of one block (z_M = w' z_O, w = (R_OO + delta I)^{-1} R_OM, R = U diag(lam) U'),
+// solved in the smallest exact space, with the imputation quality INFO: the null variance of the imputed z
+// relative to the SNP's own,
+//   INFO_j = w_j' R_OO w_j / R_jj   (0..1; = R_jO (R_OO + delta I)^{-1} R_Oj / R_jj only at delta = 0).
 // typed: increasing 0-based rows (nt); missing: the other rows (nm), increasing. Returns the method
 // (1 missing-SNP space, 2 eigen space, 3 typed space), 0 when nothing is missing, -1 on error.
 int sumstat_block(const float* U, int m, int k, const float* lambda, const int* typed, int nt, const float* z,
-                  const int* miss, int nm, float d, float* zout, float* r2out, char* err) {
+                  const int* miss, int nm, float d, float* zout, float* info, char* err) {
   if (nm == 0) return 0;
   MapCM Uf(U, m, k);
   MapCV lam(lambda, k);
@@ -381,19 +382,27 @@ int sumstat_block(const float* U, int m, int k, const float* lambda, const int* 
     for (int i = 0; i < nm; ++i) UM.row(i) = Uf.row(miss[i]);
     const VecF w = lam.array() / (lam.array() + d);
     const VecF rhs = UM * (w.array() * dO.array()).matrix();
-    const VecF sw = w.array().sqrt();
-    for (int j = 0; j < k; ++j) UM.col(j) *= sw[j];
-    MatF S = MatF::Identity(nm, nm);
-    S.noalias() -= UM * UM.transpose();
-    UM.resize(0, 0);
-    Eigen::LLT<Eigen::Ref<MatF>, Eigen::Lower> llt(S);
-    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (missing-SNP system)"); return -1; }
-    const VecF sol = llt.solve(rhs);
-    for (int i = 0; i < nm; ++i) zout[i] = sol[i];
-    // S = delta (R + delta I)^{-1}_MM, so R_MO (R_OO + delta I)^{-1} R_OM = R_MM + delta I - delta S^{-1}.
-    VecF sinv(nm);
-    inv_norms(llt, MatF::Identity(nm, nm), sinv.data());
-    for (int i = 0; i < nm; ++i) r2out[i] = Rjj[i] + d - d * sinv[i];
+    MatF UMW = UM * w.asDiagonal();  // U_M W
+    {
+      const VecF sw = w.array().sqrt();
+      MatF UMs = UM * sw.asDiagonal();
+      MatF S = MatF::Identity(nm, nm);
+      S.noalias() -= UMs * UMs.transpose();
+      UMs.resize(0, 0);
+      Eigen::LLT<Eigen::Ref<MatF>, Eigen::Lower> llt(S);
+      if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (missing-SNP system)"); return -1; }
+      const VecF sol = llt.solve(rhs);
+      for (int i = 0; i < nm; ++i) zout[i] = sol[i];
+      // S = delta (R + delta I)^{-1}_MM, so R_MO (R_OO + delta I)^{-1} R_OM = R_MM + delta I - delta S^{-1} (= q),
+      // and w = (R_OO + delta I)^{-1} R_OM = U_O W U_M' S^{-1}, so with G = S^{-1} U_M W and U_O' U_O = I - U_M' U_M:
+      // |w_j|^2 = |G_j.|^2 - |U_M G_j.'|^2 and w_j' R_OO w_j = q_j - delta |w_j|^2.
+      VecF sinv(nm);
+      inv_norms(llt, MatF::Identity(nm, nm), sinv.data());
+      const MatF G = llt.solve(UMW);
+      const MatF P = UM * G.transpose();
+      for (int i = 0; i < nm; ++i)
+        info[i] = Rjj[i] + d - d * sinv[i] - d * (G.row(i).squaredNorm() - P.col(i).squaredNorm());
+    }
   } else {
     MatF UO(nt, k);
     VecF zo(nt);
@@ -410,11 +419,11 @@ int sumstat_block(const float* U, int m, int k, const float* lambda, const int* 
       if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (eigen-space system)"); return -1; }
       const VecF a = llt.solve((UO.transpose() * zo) / d);
       c = sl.array() * a.array();
-      // r_j = UO_s v_j with v_j = lam^{1/2} u_j:  quality = |v_j|^2 - |L^{-1} v_j|^2, |v_j|^2 = R_jj.
+      // R_Oj = UO_s v_j with v_j = lam^{1/2} u_j and w_j = UO_s K^{-1} v_j, K = delta S: w_j' R_OO w_j =
+      // |UO_s' UO_s K^{-1} v_j|^2 = |v_j - S^{-1} v_j|^2.
       const MatF V = sl.asDiagonal() * UMt;
-      VecF q(nm);
-      inv_norms(llt, V, q.data());
-      for (int i = 0; i < nm; ++i) r2out[i] = Rjj[i] - q[i];
+      const MatF T = llt.solve(V);
+      for (int i = 0; i < nm; ++i) info[i] = (V.col(i) - T.col(i)).squaredNorm();
     } else {
       MatF R = UO * lam.asDiagonal() * UO.transpose();
       R.diagonal().array() += d;
@@ -422,16 +431,18 @@ int sumstat_block(const float* U, int m, int k, const float* lambda, const int* 
       if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (typed system)"); return -1; }
       const VecF s = llt.solve(zo);
       c = lam.array() * (UO.transpose() * s).array();
-      const MatF ROM = UO * (lam.asDiagonal() * UMt);  // R_OM
-      VecF q(nm);
-      inv_norms(llt, ROM, q.data());
-      for (int i = 0; i < nm; ++i) r2out[i] = q[i];
+      // w_j = A^{-1} R_Oj, A = R_OO + delta I = L L': w_j' R_OO w_j = |L^{-1} R_Oj|^2 - delta |w_j|^2.
+      MatF Y = UO * (lam.asDiagonal() * UMt);  // R_OM
+      llt.matrixL().solveInPlace(Y);
+      for (int i = 0; i < nm; ++i) info[i] = Y.col(i).squaredNorm();
+      llt.matrixU().solveInPlace(Y);
+      for (int i = 0; i < nm; ++i) info[i] -= d * Y.col(i).squaredNorm();
     }
     for (int i = 0; i < nm; ++i) zout[i] = Uf.row(miss[i]).dot(c);
   }
   for (int i = 0; i < nm; ++i) {
-    float r = Rjj[i] > 0 ? r2out[i] / Rjj[i] : 0.0f;
-    r2out[i] = r < 0 ? 0.0f : (r > 1 ? 1.0f : r);
+    float r = Rjj[i] > 0 ? info[i] / Rjj[i] : 0.0f;
+    info[i] = r < 0 ? 0.0f : (r > 1 ? 1.0f : r);
   }
   return method;
 }

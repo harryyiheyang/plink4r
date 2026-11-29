@@ -8,12 +8,13 @@
 #' `tidy` must have SNPs on every chromosome 1 to 22 (an error otherwise). X is optional: the output covers the
 #' panel SNPs on the chromosomes of `tidy`, so without X in `tidy` it has no X rows.
 #'
-#' Imputation quality: `r2` is 1 for a typed SNP and, for an imputed SNP,
-#' r2 = R_jO (R_OO + delta I)^{-1} R_Oj / R_jj in [0, 1) (the share of the SNP's LD variance explained by the
-#' typed SNPs; 0 in a block without typed SNPs, where Z = 0). The imputed Z is the conditional mean
-#' E[z_j | z_O], whose null variance is r2: it is already shrunk like sqrt(r2) * N(0, 1), so Z needs no
-#' further adjustment. Only rows of `tidy` with `r2 == 1` (or without an
-#' `r2` column) are used as typed, so re-running on an imputed file re-imputes its imputed rows from the typed ones.
+#' Imputation quality: `INFO` is 1 for a typed SNP and, for an imputed SNP, the null variance of its imputed Z
+#' relative to the SNP's own: INFO = w' R_OO w / R_jj with w = (R_OO + delta I)^{-1} R_Oj, in [0, 1) (0 in a block
+#' without typed SNPs, where Z = 0). The imputed Z is the conditional mean E[z_j | z_O]: it is consistent with the
+#' panel LD and is not rescaled, so under the null it is distributed as sqrt(INFO) * N(0, 1). For a per-SNP use
+#' (P values, LDSC, instrument selection) Z / sqrt(INFO) has unit null variance, with INFO * N as its sample size.
+#' Only rows of `tidy` with `INFO == 1` (or without an `INFO` column) are used as typed, so re-running on an imputed
+#' file re-imputes its imputed rows from the typed ones.
 #' @param tidy output of [summarystat_tidy()] with the same panel (data.table or file); its rows are placed in
 #'   the panel by Block and Index.
 #' @param ref panel SNP table (CHR, BP37 and/or BP38, A1, A2, A1Freq, Block, Index) as a data.frame or parquet
@@ -23,7 +24,7 @@
 #' @param delta diagonal added to R (SBayesRC: 0.1); must be > 0.
 #' @param output optional output path (.parquet or text).
 #' @return data.table over the panel SNPs on the chromosomes of `tidy`, by Block and Index: CHR, BP37, BP38, A1,
-#'   A2, A1Freq (of the GWAS where typed, else the panel's), Z, BETA, SE, P, N, r2, Block, Index.
+#'   A2, A1Freq (of the GWAS where typed, else the panel's), Z, BETA, SE, P, N, INFO, Block, Index.
 #' @export
 sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.1, threads = 4L, output = NULL) {
   threads <- .threads(threads)
@@ -31,10 +32,11 @@ sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.1
   x <- .read_table(tidy)
   miss <- setdiff(c("CHR", "A1", "A2", "A1Freq", "Z", "N", "Block", "Index"), names(x))
   if (length(miss)) stop("tidy lacks ", paste(miss, collapse = ", "), ": give the output of summarystat_tidy()", call. = FALSE)
-  if (!"r2" %in% names(x)) x[, r2 := 1]
-  n_prev <- sum(is.finite(x$Z) & !(x$r2 >= 1))
-  if (n_prev) message(n_prev, " rows with r2 < 1 (imputed before) are re-imputed, not used as typed")
-  x <- x[is.finite(Z) & r2 >= 1]
+  if ("r2" %in% names(x) && !"INFO" %in% names(x)) stop("the imputation quality column is now INFO (was r2)", call. = FALSE)
+  if (!"INFO" %in% names(x)) x[, INFO := 1]
+  n_prev <- sum(is.finite(x$Z) & !(x$INFO >= 1))
+  if (n_prev) message(n_prev, " rows with INFO < 1 (imputed before) are re-imputed, not used as typed")
+  x <- x[is.finite(Z) & INFO >= 1]
   x[, `:=`(Block = as.integer(Block), Index = as.integer(Index))]
   chr <- unique(.chr_code(x$CHR))
   .need_autosomes(chr, "tidy")
@@ -50,7 +52,7 @@ sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.1
   data.table::set(r, i, "Z", as.numeric(x$Z))
   data.table::set(r, i, "N", as.numeric(x$N))
   data.table::set(r, i, "A1Freq", as.numeric(x$A1Freq))
-  r[, r2 := data.table::fifelse(is.finite(Z), 1, NA_real_)]
+  r[, INFO := data.table::fifelse(is.finite(Z), 1, NA_real_)]
   bl <- r[, .(typed = list(Index[is.finite(Z)]), z = list(Z[is.finite(Z)]), rows = list(.I)), by = Block]
   blocks <- bl$Block; typed <- bl$typed; zt <- bl$z
   run <- lengths(typed) > 0
@@ -61,20 +63,20 @@ sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.1
   log <- data.table::as.data.table(attr(res, "block_log"))
   message("imputation: ", format(round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 2)), " s (",
           log$isa[1], ")")
-  for (k in seq_along(res)) {  # res[[k]]: z and r2 of every eigen row of block blocks[run][k]
+  for (k in seq_along(res)) {  # res[[k]]: z and INFO of every eigen row of block blocks[run][k]
     br <- bl$rows[[which(run)[k]]]
     br <- br[!is.finite(r$Z[br])]
     li <- r$Index[br] + 1L
     data.table::set(r, br, "Z", res[[k]]$z[li])
-    data.table::set(r, br, "r2", pmin(res[[k]]$r2[li], 1 - 1e-6))
+    data.table::set(r, br, "INFO", pmin(res[[k]]$INFO[li], 1 - 1e-6))
   }
-  r[is.na(r2), `:=`(Z = 0, r2 = 0)]
+  r[is.na(INFO), `:=`(Z = 0, INFO = 0)]
   r[is.na(N), N := N_med]
   r[, `:=`(BETA = Z / sqrt(N + Z^2), SE = 1 / sqrt(N + Z^2), P = 2 * stats::pnorm(-abs(Z)))]
-  out <- r[, .(CHR, BP37, BP38, A1, A2, A1Freq, Z, BETA, SE, P, N, r2, Block, Index)]
-  message(sum(out$r2 >= 1), " typed, ", sum(out$r2 > 0 & out$r2 < 1), " imputed (median r2 ",
-          format(stats::median(out$r2[out$r2 > 0 & out$r2 < 1]), digits = 3), "), ",
-          sum(out$r2 == 0), " with r2 = 0 (incl. blocks without typed SNPs)")
+  out <- r[, .(CHR, BP37, BP38, A1, A2, A1Freq, Z, BETA, SE, P, N, INFO, Block, Index)]
+  message(sum(out$INFO >= 1), " typed, ", sum(out$INFO > 0 & out$INFO < 1), " imputed (median INFO ",
+          format(stats::median(out$INFO[out$INFO > 0 & out$INFO < 1]), digits = 3), "), ",
+          sum(out$INFO == 0), " with INFO = 0 (incl. blocks without typed SNPs)")
   nthr <- threads; log[, threads := nthr]
   attr(out, "block_log") <- log
   if (!is.null(output)) {

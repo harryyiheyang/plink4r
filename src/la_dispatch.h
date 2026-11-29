@@ -17,7 +17,7 @@ struct LaFns {
                  float* C, int threads, char* err);
   void (*sgemm_nn)(const float* A, int M, int K, int lda, const float* B, int N, int ldb, float* Out, int ldo);
   int (*sumstat_block)(const float* U, int m, int k, const float* lambda, const int* typed, int nt, const float* z,
-                       const int* miss, int nm, float delta, float* zout, float* r2out, char* err);
+                       const int* miss, int nm, float delta, float* zout, float* info, char* err);
   // conditional weights of one block (la_kernel.cpp: cond_weight_block); doubles, column-major; returns the method
   int (*cond_weight_block)(const float* U, int m, int k, const float* lambda, const int* obs, int no, const int* miss,
                            int nm, const double* B, const double* Bk, int q, double delta, int slice, double* dout,
