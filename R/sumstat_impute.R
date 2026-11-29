@@ -21,12 +21,13 @@
 #'   path; NULL (default) reads `snpinfo.parquet` of `ld_dir`.
 #' @param ld_dir the LD panel folder: block<N>.eigen.bin (SBayesRC or plink4r layout) and `snpinfo.parquet`.
 #' @param thresh eigenvalue variance kept (SBayesRC default 0.995); <= 0 keeps every stored pair.
-#' @param delta diagonal added to R (SBayesRC: 0.1); must be > 0.
+#' @param delta diagonal added to R; must be > 0. Default 0.01 (SBayesRC uses 0.1): with a panel of hundreds of thousands
+#'   and the eigen truncation already regularising, the smaller delta imputes closer to the true Z.
 #' @param output optional output path (.parquet or text).
 #' @return data.table over the panel SNPs on the chromosomes of `tidy`, by Block and Index: CHR, BP37, BP38, A1,
 #'   A2, A1Freq (of the GWAS where typed, else the panel's), Z, BETA, SE, P, N, INFO, Block, Index.
 #' @export
-sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.1, threads = 4L, output = NULL) {
+sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.01, threads = 4L, output = NULL) {
   threads <- .threads(threads)
   .check_delta(delta)
   x <- .read_table(tidy)
