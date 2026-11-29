@@ -54,7 +54,7 @@
 #'   ("mean", "anchor", "ld", "none"), n_miss, p (A1 frequency used)), skipped = data.table(CHR, BP, A1, A2,
 #'   reason),
 #'   ld_blocks = data.table(block, m (panel SNPs opened), scored, cells (LD-filled cells of the scored
-#'   variants), sec), simd (instruction set picked at run time for the SIMD kernels: avx512, avx2 or generic;
+#'   variants), sec), simd (instruction set picked at run time for the SIMD kernels: avx512vnni, avx512, avx2 or generic;
 #'   environment variable PLINK4R_SIMD caps it), resources, time).
 #' @export
 geno_score <- function(pfile = NULL, weights, score_cols = NULL, freq_col = "A1Freq",

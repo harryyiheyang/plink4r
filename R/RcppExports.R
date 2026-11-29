@@ -69,6 +69,10 @@ geno_fill_cpp <- function(ptr, use_mean, af, fill_const, cols, cell_ptr, cell_i,
     .Call(`_plink4r_geno_fill_cpp`, ptr, use_mean, af, fill_const, cols, cell_ptr, cell_i, cell_g, inplace, threads)
 }
 
+geno_grid_cpp <- function(ptr, inplace, threads) {
+    .Call(`_plink4r_geno_grid_cpp`, ptr, inplace, threads)
+}
+
 geno_miss_cpp <- function(ptr) {
     .Call(`_plink4r_geno_miss_cpp`, ptr)
 }

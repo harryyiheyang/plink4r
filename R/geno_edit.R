@@ -144,6 +144,26 @@ geno_harmonise <- function(X, ref = NULL, build = NULL, threads = NULL) {
                          ref_row = seq_len(nrow(r)))
 }
 
+#' Take every cell of a geno object to the 0.01 grid
+#'
+#' Every cell is taken to the nearest 0.01 (halves up), the precision a dosage PGEN is read at (Beagle writes 0.01).
+#' Hard calls are unchanged; filled missing cells of a BED (stored in 1/16384 steps) and any other value move by at
+#' most 0.005. With every column on the grid, [geno_cor()] and [geno_crossprod()] of dosage-like data use the exact
+#' integer kernels.
+#'
+#' @param X A `geno` object.
+#' @param inplace `TRUE` changes the store of `X` itself (only for an object nobody else uses); `FALSE` (default)
+#'   works on a copy.
+#' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
+#' @return The `geno` object on the 0.01 grid.
+#' @export
+geno_grid <- function(X, inplace = FALSE, threads = X$threads) {
+  if (!inherits(X, "geno")) stop("X must be a geno object.", call. = FALSE)
+  ptr <- geno_grid_cpp(X$ptr, isTRUE(inplace), .threads(threads))
+  .geno_new(ptr, .geno_cols(X), list(sample = X$sample, fid = X$fid), impute = X$impute, scale = X$scale,
+            threads = X$threads, file = X$file)
+}
+
 #' Missing cells of a geno object
 #'
 #' The cells that were missing in the file (and are carried through [geno_subset()] and

@@ -270,6 +270,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// geno_grid_cpp
+SEXP geno_grid_cpp(SEXP ptr, bool inplace, int threads);
+RcppExport SEXP _plink4r_geno_grid_cpp(SEXP ptrSEXP, SEXP inplaceSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< bool >::type inplace(inplaceSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(geno_grid_cpp(ptr, inplace, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // geno_miss_cpp
 Rcpp::List geno_miss_cpp(SEXP ptr);
 RcppExport SEXP _plink4r_geno_miss_cpp(SEXP ptrSEXP) {
@@ -581,6 +594,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_geno_take_cpp", (DL_FUNC) &_plink4r_geno_take_cpp, 5},
     {"_plink4r_geno_merge_cpp", (DL_FUNC) &_plink4r_geno_merge_cpp, 4},
     {"_plink4r_geno_fill_cpp", (DL_FUNC) &_plink4r_geno_fill_cpp, 10},
+    {"_plink4r_geno_grid_cpp", (DL_FUNC) &_plink4r_geno_grid_cpp, 3},
     {"_plink4r_geno_miss_cpp", (DL_FUNC) &_plink4r_geno_miss_cpp, 1},
     {"_plink4r_simd_isa_cpp", (DL_FUNC) &_plink4r_simd_isa_cpp, 0},
     {"_plink4r_resources_cpp", (DL_FUNC) &_plink4r_resources_cpp, 2},

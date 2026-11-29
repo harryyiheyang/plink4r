@@ -1,13 +1,16 @@
 // Run-time choice of the SIMD kernels in la_kernel.cpp (dense linear algebra and the LD plane dot; compiled for
-// generic, AVX2+FMA and AVX-512 by src/Makevars). la() returns the best table the CPU supports, chosen once per
-// process; PLINK4R_SIMD=avx512|avx2|scalar caps the choice. This is the package's only SIMD dispatch.
+// generic, AVX2+FMA, AVX-512 and AVX-512 VNNI by src/Makevars). la() returns the best table the CPU supports, chosen once per
+// process; PLINK4R_SIMD=avx512vnni|avx512|avx2|scalar caps the choice. This is the package's only SIMD dispatch.
 #ifndef PLINK4R_LA_DISPATCH_H
 #define PLINK4R_LA_DISPATCH_H
 
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 
 namespace plink4r {
+
+constexpr int kIgemmPad = 32;  // columns igemm_tn may read past M and N (above every ISA's tile width less one)
 
 struct LaFns {
   int (*build_C)(const float* U, int ld_m, int k, const float* lambda, double delta, const int* rows, int nrows,
@@ -25,6 +28,20 @@ struct LaFns {
   // doubles, one serial call (the association stream runs one per thread).
   void (*dgemm_tn)(const double* A, int K, int M, int lda, const double* B, int N, int ldb, double* Out, int ldo,
                    int beta);
+  // Exact products of small integers (la_kernel.cpp): a column of K values (|value| <= 127) is held as
+  // ceil(K / igemm_rpw) int32 words of igemm_rpw values each (int8 quads with AVX-512 VNNI, int16 pairs
+  // otherwise), a buffer
+  // row-major over the columns (word (w, m) at X[w * ld + m]). igemm_pack writes the words of nj columns of rows
+  // values (V: column t at V + t * ldv) into X; igemm_tn: Out (M x N, ldo) = A' B over KW word rows, one serial
+  // call. The caller bounds K * 255 * max|B| below 2^31; A and B must be readable kIgemmPad columns past M and N
+  // (the values there are not used).
+  void (*igemm_pack)(const std::int16_t* V, int ldv, int nj, int rows, std::int32_t* X, int ld);
+  void (*igemm_tn)(const std::int32_t* A, int KW, int M, int lda, const std::int32_t* B, int N, int ldb,
+                   std::int32_t* Out, int ldo);
+  int igemm_rpw;
+  // Sum of the D nonzero fractions of the two sides of A'B above which the integer grid kernel (igemm_tn) beats
+  // popcounts plus the sparse D terms (geno.cpp: xty_into); measured per instruction set (la_kernel.cpp).
+  double igemm_frac;
   const char* isa;
 };
 
@@ -34,6 +51,7 @@ extern const plink4r::LaFns plink4r_la_generic;
 #if defined(PLINK4R_LA_X86)
 extern const plink4r::LaFns plink4r_la_avx2;
 extern const plink4r::LaFns plink4r_la_avx512;
+extern const plink4r::LaFns plink4r_la_avx512vnni;
 #endif
 
 namespace plink4r {
@@ -45,9 +63,11 @@ inline const LaFns& pick_la() {
   __builtin_cpu_init();
   const bool a512 = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") &&
                     __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw");
+  const bool vnni = a512 && __builtin_cpu_supports("avx512vnni");
   const bool a2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-  if (a512 && (want.empty() || want == "avx512")) return plink4r_la_avx512;
-  if (a2 && (want.empty() || want == "avx512" || want == "avx2")) return plink4r_la_avx2;
+  if (vnni && (want.empty() || want == "avx512vnni")) return plink4r_la_avx512vnni;
+  if (a512 && (want.empty() || want == "avx512vnni" || want == "avx512")) return plink4r_la_avx512;
+  if (a2 && (want.empty() || want == "avx512vnni" || want == "avx512" || want == "avx2")) return plink4r_la_avx2;
 #endif
   return plink4r_la_generic;
 }

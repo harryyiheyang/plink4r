@@ -3,10 +3,10 @@ PGENLIB_OBJECTS = pgenlib/pgenlib_misc.o pgenlib/pgenlib_read.o pgenlib/plink2_b
   pgenlib/plink2_bits.o pgenlib/plink2_simd.o
 
 # Dense linear algebra (la_kernel.cpp) is compiled once per instruction set and chosen at run time
-# (la_dispatch.h): generic flags everywhere, plus AVX2+FMA and AVX-512 copies on x86-64.
+# (la_dispatch.h): generic flags everywhere, plus AVX2+FMA, AVX-512 and AVX-512 VNNI copies on x86-64.
 PLINK4R_ARCH := $(shell uname -m 2>/dev/null)
 ifneq ($(filter x86_64 amd64 AMD64 i686 i386,$(PLINK4R_ARCH)),)
-LA_OBJECTS = la_generic.o la_avx2.o la_avx512.o
+LA_OBJECTS = la_generic.o la_avx2.o la_avx512.o la_avx512vnni.o
 LA_DEFS = -DPLINK4R_LA_X86
 else
 LA_OBJECTS = la_generic.o
@@ -33,3 +33,5 @@ la_avx2.o: la_kernel.cpp la_dispatch.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -DPLINK4R_LA_ISA=avx2 -c la_kernel.cpp -o $@
 la_avx512.o: la_kernel.cpp la_dispatch.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mavx512f -mavx512dq -mavx512vl -mavx512bw -DPLINK4R_LA_ISA=avx512 -c la_kernel.cpp -o $@
+la_avx512vnni.o: la_kernel.cpp la_dispatch.h
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mavx512f -mavx512dq -mavx512vl -mavx512bw -mavx512vnni -DPLINK4R_LA_ISA=avx512vnni -c la_kernel.cpp -o $@

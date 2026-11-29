@@ -2,13 +2,13 @@
 //
 // Eigen picks its SIMD width at preprocessing time from __AVX2__ / __FMA__ / __AVX512F__, which R's default
 // package flags never define, so Eigen products in ordinary translation units run on SSE2. This file is
-// compiled three times by src/Makevars (generic flags, -mavx2 -mfma, and AVX-512), each copy with
-// PLINK4R_LA_ISA set and with the Eigen namespace renamed to Eigen_<isa>, so that the three copies of every
+// compiled four times by src/Makevars (generic flags, -mavx2 -mfma, AVX-512, and AVX-512 with VNNI), each copy with
+// PLINK4R_LA_ISA set and with the Eigen namespace renamed to Eigen_<isa>, so that the copies of every
 // Eigen template are distinct symbols and the linker never mixes them (no ODR clash between ISA copies).
 // Only Eigen and plain arrays are used here (no std containers, no Rcpp): nothing in this file is an inline
 // function shared with the rest of the package.
 #ifndef PLINK4R_LA_ISA
-#error "PLINK4R_LA_ISA must be defined (generic, avx2 or avx512)"
+#error "PLINK4R_LA_ISA must be defined (generic, avx2, avx512 or avx512vnni)"
 #endif
 #define PLINK4R_CAT2(a, b) a##b
 #define PLINK4R_CAT(a, b) PLINK4R_CAT2(a, b)
@@ -22,6 +22,8 @@
 #include "la_dispatch.h"
 #if defined(__AVX2__)
 #include <immintrin.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 namespace {
@@ -142,6 +144,208 @@ void dgemm_tn(const double* A, int K, int M, int lda, const double* B, int N, in
   Eigen::Map<MatD, 0, Eigen::OuterStride<>> o(Out, M, N, Eigen::OuterStride<>(ldo));
   if (beta) o.noalias() += a.transpose() * b;
   else o.noalias() = a.transpose() * b;
+}
+
+// Exact products of small integers (|value| <= 127) held as words: a column of K values is stored as ceil(K /
+// IGEMM_RPW) int32 words, word w holding rows IGEMM_RPW w .. IGEMM_RPW w + IGEMM_RPW - 1 (the first in the lowest
+// bits; rows past K 0): int8 quads (IGEMM_RPW 4) for vpdpbusd on AVX-512 VNNI; int16 pairs (IGEMM_RPW 2) for pmaddwd
+// on AVX-512, AVX2 and SSE2 and for the scalar loop. (Measured on one Xeon, n = 20000, 2000 x 2000 columns, 4
+// threads: int16 pairs as fast as float FMA on AVX-512 and AVX2 at half the bytes; int8 quads 1.3x faster than either
+// on VNNI.) A buffer of words is row-major over the columns: word (w, m) at X[w * ld + m].
+//
+// igemm_pack: the words of nj columns of rows values (V: column t at V + t * ldv, int16) into X (ld words per row).
+// igemm_tn: Out (M x N, ldo) = A' B over KW word rows, single thread. A GEMM in the usual form: the word rows are
+// taken in chunks of kIgemmKc, each copied into contiguous panels of A and B; a register tile of IGEMM_MV vectors of
+// IGEMM_W columns of A x IGEMM_NB columns of B holds its sums in int32 lanes: per word row, the vectors of A times
+// the broadcast word of each column of B (sse2 / avx2: 2 x 6 = 12 accumulators of 16 registers; avx512: 2 x 12 = 24
+// of 32). vpdpbusd takes unsigned bytes on one side: A is read as a + 128 (its sign bits flipped) and 128 times the
+// column sums of B are taken off at the end. A tile's sums are added to Out at the end of each chunk. The edge tiles
+// read up to kIgemmPad columns past column M of A and N of B (their results are dropped), so the caller's buffers
+// hold those columns. Without SSE2 (not x86) it is the scalar loop. The caller bounds K * 255 * max|B| below 2^31.
+constexpr int kIgemmKc = 128;  // word rows per chunk (panels of 16 KB per 32 columns)
+
+#if defined(__AVX512BW__)
+#define IGEMM_W 16
+#define IGEMM_MV 2
+#define IGEMM_NB 12
+using IVec = __m512i;
+inline IVec iload(const std::int32_t* p) { return _mm512_loadu_si512(reinterpret_cast<const void*>(p)); }
+inline void istore(std::int32_t* p, IVec v) { _mm512_storeu_si512(reinterpret_cast<void*>(p), v); }
+inline IVec iadd(IVec a, IVec b) { return _mm512_add_epi32(a, b); }
+#if defined(__AVX512VNNI__)
+#define IGEMM_RPW 4
+using AVec = __m512i;
+inline AVec aload(const std::int32_t* p) { return _mm512_xor_si512(iload(p), _mm512_set1_epi8(static_cast<char>(0x80))); }
+inline AVec abcast(std::int32_t x) { return _mm512_set1_epi32(x); }
+inline AVec amadd(AVec acc, AVec a, AVec b) { return _mm512_dpbusd_epi32(acc, a, b); }
+inline AVec azero() { return _mm512_setzero_si512(); }
+inline IVec ato_int(AVec v) { return v; }
+#else
+#define IGEMM_RPW 2
+using AVec = __m512i;
+inline AVec aload(const std::int32_t* p) { return iload(p); }
+inline AVec abcast(std::int32_t x) { return _mm512_set1_epi32(x); }
+inline AVec amadd(AVec acc, AVec a, AVec b) { return _mm512_add_epi32(acc, _mm512_madd_epi16(a, b)); }
+inline AVec azero() { return _mm512_setzero_si512(); }
+inline IVec ato_int(AVec v) { return v; }
+#endif
+#elif defined(__AVX2__)
+#define IGEMM_W 8
+#define IGEMM_MV 2
+#define IGEMM_NB 6
+#define IGEMM_RPW 2
+using IVec = __m256i;
+inline IVec iload(const std::int32_t* p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)); }
+inline void istore(std::int32_t* p, IVec v) { _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v); }
+inline IVec iadd(IVec a, IVec b) { return _mm256_add_epi32(a, b); }
+using AVec = __m256i;
+inline AVec aload(const std::int32_t* p) { return iload(p); }
+inline AVec abcast(std::int32_t x) { return _mm256_set1_epi32(x); }
+inline AVec amadd(AVec acc, AVec a, AVec b) { return _mm256_add_epi32(acc, _mm256_madd_epi16(a, b)); }
+inline AVec azero() { return _mm256_setzero_si256(); }
+inline IVec ato_int(AVec v) { return v; }
+#elif defined(__SSE2__)
+#define IGEMM_W 4
+#define IGEMM_MV 2
+#define IGEMM_NB 6
+#define IGEMM_RPW 2
+using IVec = __m128i;
+inline IVec iload(const std::int32_t* p) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)); }
+inline void istore(std::int32_t* p, IVec v) { _mm_storeu_si128(reinterpret_cast<__m128i*>(p), v); }
+inline IVec iadd(IVec a, IVec b) { return _mm_add_epi32(a, b); }
+using AVec = __m128i;
+inline AVec aload(const std::int32_t* p) { return iload(p); }
+inline AVec abcast(std::int32_t x) { return _mm_set1_epi32(x); }
+inline AVec amadd(AVec acc, AVec a, AVec b) { return _mm_add_epi32(acc, _mm_madd_epi16(a, b)); }
+inline AVec azero() { return _mm_setzero_si128(); }
+inline IVec ato_int(AVec v) { return v; }
+#else
+#define IGEMM_RPW 2
+#endif
+
+// igemm_frac of the table: the sum of the D nonzero fractions of the two sides of A'B where igemm_tn and popcounts
+// plus sparse D cost the same (measured on one Xeon, n = 20000, 2000 x 2000 columns, 4 threads, BED with filled
+// missing cells on the 0.01 grid: VNNI 0.007, AVX-512 0.04, AVX2 0.065; without SIMD popcounts the grid kernel
+// is always faster).
+#if defined(__AVX512VNNI__)
+constexpr double kIgemmFrac = 0.007;
+#elif defined(__AVX512BW__)
+constexpr double kIgemmFrac = 0.04;
+#elif defined(__AVX2__)
+constexpr double kIgemmFrac = 0.065;
+#else
+constexpr double kIgemmFrac = 0.0;
+#endif
+
+// The register tile is fully unrolled, so that its accumulators stay in registers at -O2.
+#define IGEMM_UNROLL _Pragma("GCC unroll 16")
+
+// Value r (0 .. IGEMM_RPW - 1) of word x.
+inline int iword_at(std::int32_t x, int r) {
+#if IGEMM_RPW == 4
+  return static_cast<std::int8_t>((static_cast<std::uint32_t>(x) >> (8 * r)) & 0xffu);
+#else
+  return static_cast<std::int16_t>((static_cast<std::uint32_t>(x) >> (16 * r)) & 0xffffu);
+#endif
+}
+
+void igemm_pack(const std::int16_t* V, int ldv, int nj, int rows, std::int32_t* X, int ld) {
+  const int nw = (rows + IGEMM_RPW - 1) / IGEMM_RPW;
+  for (int w = 0; w < nw; ++w) {
+    std::int32_t* o = X + static_cast<std::ptrdiff_t>(w) * ld;
+    for (int t = 0; t < nj; ++t) {
+      const std::int16_t* v = V + static_cast<std::ptrdiff_t>(t) * ldv;
+      std::uint32_t x = 0;
+      for (int r = 0; r < IGEMM_RPW; ++r) {
+        const int k = IGEMM_RPW * w + r;
+        const std::uint32_t u = k < rows ? static_cast<std::uint32_t>(static_cast<std::uint16_t>(v[k])) : 0u;
+        x |= (IGEMM_RPW == 4 ? (u & 0xffu) : u) << ((32 / IGEMM_RPW) * r);
+      }
+      o[t] = static_cast<std::int32_t>(x);
+    }
+  }
+}
+
+void igemm_tn(const std::int32_t* A, int KW, int M, int lda, const std::int32_t* B, int N, int ldb, std::int32_t* Out,
+              int ldo) {
+  for (int n = 0; n < N; ++n) std::fill(Out + static_cast<std::ptrdiff_t>(n) * ldo, Out + static_cast<std::ptrdiff_t>(n) * ldo + M, 0);
+#if defined(IGEMM_W)
+  constexpr int MT = IGEMM_MV * IGEMM_W, NT = IGEMM_NB;
+  const int Mp = (M + MT - 1) / MT * MT, Np = (N + NT - 1) / NT * NT;
+  // per chunk, A and B copied into contiguous panels: tile column block after block, each block q-major (MT or NT
+  // words per word row), so that a register tile streams two contiguous runs
+  thread_local Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1> pa, pb;
+  if (pa.size() < static_cast<Eigen::Index>(Mp) * kIgemmKc) pa.resize(static_cast<Eigen::Index>(Mp) * kIgemmKc);
+  if (pb.size() < static_cast<Eigen::Index>(Np) * kIgemmKc) pb.resize(static_cast<Eigen::Index>(Np) * kIgemmKc);
+  for (int q0 = 0; q0 < KW; q0 += kIgemmKc) {
+    const int kc = std::min(KW, q0 + kIgemmKc) - q0;
+    for (int m0 = 0; m0 < Mp; m0 += MT)
+      for (int q = 0; q < kc; ++q)
+        std::memcpy(pa.data() + static_cast<std::ptrdiff_t>(m0) * kc + static_cast<std::ptrdiff_t>(q) * MT,
+                    A + static_cast<std::ptrdiff_t>(q0 + q) * lda + m0, sizeof(std::int32_t) * MT);
+    for (int n0 = 0; n0 < Np; n0 += NT)
+      for (int q = 0; q < kc; ++q)
+        std::memcpy(pb.data() + static_cast<std::ptrdiff_t>(n0) * kc + static_cast<std::ptrdiff_t>(q) * NT,
+                    B + static_cast<std::ptrdiff_t>(q0 + q) * ldb + n0, sizeof(std::int32_t) * NT);
+    for (int m0 = 0; m0 < M; m0 += MT)
+      for (int n0 = 0; n0 < N; n0 += NT) {
+        AVec acc[IGEMM_MV][IGEMM_NB];
+        IGEMM_UNROLL
+        for (int v = 0; v < IGEMM_MV; ++v)
+          IGEMM_UNROLL
+          for (int y = 0; y < IGEMM_NB; ++y) acc[v][y] = azero();
+        const std::int32_t* ap = pa.data() + static_cast<std::ptrdiff_t>(m0) * kc;
+        const std::int32_t* bp = pb.data() + static_cast<std::ptrdiff_t>(n0) * kc;
+        for (int q = 0; q < kc; ++q, ap += MT, bp += NT) {
+          AVec av[IGEMM_MV];
+          IGEMM_UNROLL
+          for (int v = 0; v < IGEMM_MV; ++v) av[v] = aload(ap + v * IGEMM_W);
+          IGEMM_UNROLL
+          for (int y = 0; y < IGEMM_NB; ++y) {
+            const AVec bv = abcast(bp[y]);
+            IGEMM_UNROLL
+            for (int v = 0; v < IGEMM_MV; ++v) acc[v][y] = amadd(acc[v][y], av[v], bv);
+          }
+        }
+        if (m0 + MT <= M && n0 + NT <= N) {
+          IGEMM_UNROLL
+          for (int y = 0; y < IGEMM_NB; ++y) {
+            std::int32_t* o = Out + static_cast<std::ptrdiff_t>(n0 + y) * ldo + m0;
+            IGEMM_UNROLL
+            for (int v = 0; v < IGEMM_MV; ++v) istore(o + v * IGEMM_W, iadd(iload(o + v * IGEMM_W), ato_int(acc[v][y])));
+          }
+        } else {  // edge tile (computed on the padding columns): through a buffer, the outputs inside M x N only
+          alignas(64) std::int32_t t[MT];
+          for (int y = 0; y < IGEMM_NB && n0 + y < N; ++y) {
+            for (int v = 0; v < IGEMM_MV; ++v) istore(t + v * IGEMM_W, ato_int(acc[v][y]));
+            std::int32_t* o = Out + static_cast<std::ptrdiff_t>(n0 + y) * ldo;
+            for (int x = 0; x < MT && m0 + x < M; ++x) o[m0 + x] += t[x];
+          }
+        }
+      }
+  }
+#if defined(__AVX512VNNI__)
+  for (int n = 0; n < N; ++n) {  // A was read as a + 128: take off 128 sum(b)
+    std::int32_t cs = 0;
+    for (int q = 0; q < KW; ++q) {
+      const std::int32_t b = B[static_cast<std::ptrdiff_t>(q) * ldb + n];
+      for (int r = 0; r < IGEMM_RPW; ++r) cs += iword_at(b, r);
+    }
+    std::int32_t* o = Out + static_cast<std::ptrdiff_t>(n) * ldo;
+    for (int m = 0; m < M; ++m) o[m] -= 128 * cs;
+  }
+#endif
+#else
+  for (int n = 0; n < N; ++n)
+    for (int m = 0; m < M; ++m) {
+      std::int32_t s = 0;
+      for (int q = 0; q < KW; ++q) {
+        const std::int32_t a = A[static_cast<std::ptrdiff_t>(q) * lda + m], b = B[static_cast<std::ptrdiff_t>(q) * ldb + n];
+        for (int r = 0; r < IGEMM_RPW; ++r) s += iword_at(a, r) * iword_at(b, r);
+      }
+      Out[m + static_cast<std::ptrdiff_t>(n) * ldo] = s;
+    }
+#endif
 }
 
 // diag(L^-1 X)'s column squared norms: out[j] = |L^-1 X_j|^2 for a lower Cholesky factor L.
@@ -396,4 +600,4 @@ float plane_dot(const float* col, const unsigned char* het, const unsigned char*
 #define PLINK4R_STR2(x) #x
 #define PLINK4R_STR(x) PLINK4R_STR2(x)
 extern const plink4r::LaFns PLINK4R_LA_TABLE;
-const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, PLINK4R_STR(PLINK4R_LA_ISA)};
+const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFrac, PLINK4R_STR(PLINK4R_LA_ISA)};
