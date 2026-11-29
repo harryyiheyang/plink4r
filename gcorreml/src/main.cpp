@@ -142,13 +142,22 @@ int main(int argc, char** argv) try {
         for (int c = 0; c < C; ++c) bd[b].Ac(i, c) = panel.annot[b][i][c];
     }
   }
+  VectorXd abar = VectorXd::Zero(C), vmult = VectorXd::Ones(C);
   if (C > 0) {  // center annotations at the global means
-    VectorXd abar = VectorXd::Zero(C);
-    for (int b = 0; b < B; ++b) abar += bd[b].Ac.colwise().sum().transpose();
+    VectorXd nonzero = VectorXd::Zero(C);
+    for (int b = 0; b < B; ++b) {
+      abar += bd[b].Ac.colwise().sum().transpose();
+      nonzero += (bd[b].Ac.array() != 0.0).cast<double>().colwise().sum().matrix().transpose();
+    }
     abar /= m_tot;
+    // sparse annotations (coverage <= 1%) are barely penalized: prior variance x 100  [PI's call]
+    for (int c = 0; c < C; ++c)
+      if (nonzero[c] / m_tot <= 0.01) vmult[c] = 100.0;
     for (int b = 0; b < B; ++b) bd[b].Ac.rowwise() -= abar.transpose();
     std::cerr << "annotation means:";
-    for (int c = 0; c < C; ++c) std::cerr << " " << a.annot_cols[c] << "=" << abar[c];
+    for (int c = 0; c < C; ++c)
+      std::cerr << " " << a.annot_cols[c] << "=" << abar[c]
+                << (vmult[c] > 1 ? " (sparse: prior x100)" : "");
     std::cerr << "\n";
   }
   auto t_proj = std::chrono::steady_clock::now();
@@ -165,7 +174,7 @@ int main(int argc, char** argv) try {
   if (with_strat) {
     StratOpts so;
     so.maxit = a.maxit; so.tol = a.tol; so.threads = a.threads; so.shrink = a.shrink;
-    so.mix_v = a.mix_v; so.mix_share = a.mix_share;
+    so.mix_v = a.mix_v; so.mix_share = a.mix_share; so.abar = abar; so.vmult = vmult;
     strat = fit_strat(bd, flat.G, flat.E, so);
     auto t_s = std::chrono::steady_clock::now();
     std::cerr << "stratified fit: " << std::chrono::duration<double>(t_s - t_flat).count() << " s ("

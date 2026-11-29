@@ -91,6 +91,81 @@ inline PairTerms pair_terms(const VectorXd& mu, const MatrixXd& v, const MatrixX
   return r;
 }
 
+// Binned sufficient statistics of the flat model: eigenpairs grouped by lambda, per bin the
+// count n, the mean lambda and S = sum of v v'. Exact up to replacing lambda by its bin mean.
+struct BinStats {
+  VectorXd lam, n;           // per bin
+  std::vector<MatrixXd> S;   // per bin, T x T
+};
+
+// pair_terms over bins: every per-pair formula summed within a bin at its mean lambda,
+// using sum_i Qd_i = n P - P S P and the info scaled by n.
+inline PairTerms bin_terms(const BinStats& bs, const MatrixXd& G, const MatrixXd& E,
+                           const Vech& vh) {
+  const int T = vh.T, p = vh.p;
+  PairTerms r;
+  r.sc = VectorXd::Zero(2 * p);
+  r.I = MatrixXd::Zero(2 * p, 2 * p);
+  std::vector<double> sfac(p);
+  for (int a = 0; a < p; ++a) sfac[a] = vh.ki[a] == vh.li[a] ? 1.0 / std::sqrt(2.0) : std::sqrt(2.0);
+  MatrixXd C(T, T), P(T, T), Qd(T, T);
+  for (int i = 0; i < bs.lam.size(); ++i) {
+    const double nb = bs.n[i];
+    if (nb <= 0) continue;
+    const double mu = bs.lam[i];
+    C = mu * G + E;
+    Eigen::LLT<MatrixXd> llt(C);
+    if (llt.info() != Eigen::Success) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
+    P = llt.solve(MatrixXd::Identity(T, T));
+    double ld = 0;
+    for (int t = 0; t < T; ++t) ld += 2.0 * std::log(llt.matrixL()(t, t));
+    r.ll += -0.5 * (nb * ld + (P.array() * bs.S[i].array()).sum());
+    Qd = nb * P - P * bs.S[i] * P;
+    for (int a = 0; a < p; ++a) {
+      const int k = vh.ki[a], l = vh.li[a];
+      const double trQJ = k == l ? Qd(k, k) : 2.0 * Qd(k, l);
+      r.sc[a] += -0.5 * mu * trQJ;
+      r.sc[p + a] += -0.5 * trQJ;
+    }
+    for (int a = 0; a < p; ++a) {
+      const int ka = vh.ki[a], la = vh.li[a];
+      for (int b = a; b < 2 * p; ++b) {
+        const int b0 = b < p ? b : b - p;
+        const int kb = vh.ki[b0], lb = vh.li[b0];
+        const double t = P(ka, kb) * P(la, lb) + P(ka, lb) * P(la, kb);
+        const double wb = b < p ? mu : 1.0;
+        r.I(a, b) += 0.5 * nb * mu * wb * sfac[a] * sfac[b0] * t;
+      }
+      for (int b = p + a; b < 2 * p; ++b) {
+        const int b0 = b - p;
+        const int kb = vh.ki[b0], lb = vh.li[b0];
+        const double t = P(ka, kb) * P(la, lb) + P(ka, lb) * P(la, kb);
+        r.I(p + a, b) += 0.5 * nb * sfac[a] * sfac[b0] * t;
+      }
+    }
+  }
+  return r;
+}
+
+// Binned log-likelihood alone (for line searches).
+inline double bin_ll(const BinStats& bs, const MatrixXd& G, const MatrixXd& E) {
+  const int T = static_cast<int>(G.rows());
+  double ll = 0;
+  MatrixXd C(T, T), P(T, T);
+  for (int i = 0; i < bs.lam.size(); ++i) {
+    const double nb = bs.n[i];
+    if (nb <= 0) continue;
+    C = bs.lam[i] * G + E;
+    Eigen::LLT<MatrixXd> llt(C);
+    if (llt.info() != Eigen::Success) return -std::numeric_limits<double>::infinity();
+    P = llt.solve(MatrixXd::Identity(T, T));
+    double ld = 0;
+    for (int t = 0; t < T; ++t) ld += 2.0 * std::log(llt.matrixL()(t, t));
+    ll += -0.5 * (nb * ld + (P.array() * bs.S[i].array()).sum());
+  }
+  return ll;
+}
+
 // Log-likelihood alone (for line searches).
 inline double pair_ll(const VectorXd& mu, const MatrixXd& v, const MatrixXd& G, const MatrixXd& E) {
   const int K = static_cast<int>(mu.size()), T = static_cast<int>(G.rows());

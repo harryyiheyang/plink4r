@@ -22,6 +22,9 @@ struct StratOpts {
   std::vector<double> mix_share = {45.0, 35.0, 20.0};  // total-variance shares [PI's call]
   double phi0 = 1.0, phi_floor = 1e-3;
   int phi_start = 3;                                   // EB updates of phi begin at this iteration
+  VectorXd abar;                                       // global annotation means (the centering of Ac)
+  VectorXd vmult;                                      // per-annotation prior-variance multiplier
+                                                       // (coverage <= 1% -> 100: barely penalized) [PI's call]
 };
 
 struct BlockData {
@@ -71,8 +74,43 @@ inline double block_ll(const BlockData& bd, const VectorXd& tau, const MatrixXd&
   return pair_ll(mu, v, G, E);
 }
 
+// Ratio test on d: the largest a with d_j(tau + a dt) >= 1e-6 on every SNP (d is linear in tau),
+// so no trial point of the line search is ever infeasible.
+inline double step_bound(const std::vector<BlockData>& blocks, const VectorXd& tau,
+                         const VectorXd& dt, int threads) {
+  if (dt.size() == 0) return std::numeric_limits<double>::infinity();
+  const int B = static_cast<int>(blocks.size());
+  double amax = std::numeric_limits<double>::infinity();
+#pragma omp parallel for reduction(min : amax) schedule(static) num_threads(threads)
+  for (int b = 0; b < B; ++b) {
+    const VectorXd d0 = VectorXd::Ones(blocks[b].Ac.rows()) + blocks[b].Ac * tau;
+    const VectorXd w = blocks[b].Ac * dt;
+    for (int j = 0; j < w.size(); ++j)
+      if (w[j] < 0) amax = std::min(amax, std::max(0.0, (d0[j] - 1e-6) / (-w[j])));
+  }
+  return amax;
+}
+
+// A_c = Z' diag(a_c) Z for the centered annotation a_c = raw_c - abar_c, written as
+// sum over the rows with raw_c != 0 of raw_jc z_j z_j' minus abar_c Z'Z, so a sparse annotation
+// costs its share of the rows instead of all of them.
+inline MatrixXd annot_gram(const MatrixXd& Z, const MatrixXd& ZtZ, const Eigen::Ref<const VectorXd>& ac,
+                           double abar) {
+  const int m = static_cast<int>(Z.rows());
+  std::vector<int> rows;
+  for (int j = 0; j < m; ++j)
+    if (ac[j] != -abar) rows.push_back(j);
+  MatrixXd Zs(rows.size(), Z.cols());
+  VectorXd raw(rows.size());
+  for (std::size_t i = 0; i < rows.size(); ++i) { Zs.row(i) = Z.row(rows[i]); raw[i] = ac[rows[i]] + abar; }
+  MatrixXd A;
+  A.noalias() = Zs.transpose() * raw.asDiagonal() * Zs;
+  A.noalias() -= abar * ZtZ;
+  return A;
+}
+
 inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const MatrixXd& G,
-                              const MatrixXd& E, const Vech& vh) {
+                              const MatrixXd& E, const Vech& vh, const VectorXd& abar) {
   const int C = static_cast<int>(tau.size()), p = vh.p, np = C + 2 * p;
   BlockTerms r;
   r.sc = VectorXd::Zero(np);
@@ -92,8 +130,10 @@ inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const Ma
     MatrixXd TrM = t.Xmat * t.XmatP.transpose();   // k x k: tr(X_i X_j)
     MatrixXd Z;                                    // m x k: Y' Q, so A_c = Z' diag(a_c) Z
     Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
+    MatrixXd ZtZ;
+    ZtZ.noalias() = Z.transpose() * Z;
     std::vector<MatrixXd> A(C);
-    for (int c = 0; c < C; ++c) A[c].noalias() = Z.transpose() * bd.Ac.col(c).asDiagonal() * Z;
+    for (int c = 0; c < C; ++c) A[c] = annot_gram(Z, ZtZ, bd.Ac.col(c), abar[c]);
     for (int c = 0; c < C; ++c) {
       const VectorXd dA = A[c].diagonal();
       const MatrixXd Bu = A[c] * t.u;              // k x T
@@ -131,6 +171,10 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
   double phi = o.phi0;
   MatrixXd resp = pi.transpose().replicate(C, 1);
   double ll_old = -std::numeric_limits<double>::infinity(), lln = 0;
+  // adaptive step factor, kept across iterations: halve on overshoot, double on success, cap 1.
+  // Start at 1 [PI's revision after the single-trait tests: a 0.1 start only costs extra passes];
+  // the ratio test below keeps trial points feasible without constraining the solution.
+  double stepf = 1.0;
   std::vector<detail::BlockTerms> bt(B);
 
   auto total_ll = [&](const VectorXd& tx, const MatrixXd& Gx, const MatrixXd& Ex) {
@@ -143,7 +187,7 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
   for (int it = 0; it < o.maxit; ++it) {
     out.iters = it + 1;
 #pragma omp parallel for schedule(dynamic) num_threads(o.threads)
-    for (int b = 0; b < B; ++b) bt[b] = detail::block_terms(blocks[b], tau, G, E, vh);
+    for (int b = 0; b < B; ++b) bt[b] = detail::block_terms(blocks[b], tau, G, E, vh, o.abar);
     VectorXd sc = VectorXd::Zero(np);
     MatrixXd I = MatrixXd::Zero(np, np);
     double ll = 0;
@@ -154,24 +198,27 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
     VectorXd prec = VectorXd::Zero(C);
     if (o.shrink) {
       for (int c = 0; c < C; ++c) {
+        const double vm = o.vmult.size() == C ? o.vmult[c] : 1.0;
         double zsum = 0;
         for (int m = 0; m < M; ++m) {
-          const double vv = phi * o.mix_v[m];
+          const double vv = phi * o.mix_v[m] * vm;
           resp(c, m) = pi[m] * std::exp(-0.5 * tau[c] * tau[c] / vv) / std::sqrt(vv);
           zsum += resp(c, m);
         }
         resp.row(c) /= zsum;
-        for (int m = 0; m < M; ++m) prec[c] += resp(c, m) / (phi * o.mix_v[m]);
+        for (int m = 0; m < M; ++m) prec[c] += resp(c, m) / (phi * o.mix_v[m] * vm);
       }
       for (int c = 0; c < C; ++c) { sc[c] -= prec[c] * tau[c]; I(c, c) += prec[c]; }
     }
 
     VectorXd step = (I + 1e-10 * MatrixXd::Identity(np, np)).ldlt().solve(sc);
     const double pen0 = o.shrink ? 0.5 * (prec.array() * tau.array().square()).sum() : 0.0;
+    const double amax = detail::step_bound(blocks, tau, step.head(C), o.threads);
+    double a = std::min(stepf, 0.95 * amax);
     VectorXd tn; MatrixXd Gn, En;
     bool ok = false;
     for (int h = 0; h < 40 && !ok; ++h) {
-      VectorXd st = step / std::pow(2.0, h);
+      VectorXd st = a * step;
       tn = tau + st.head(C);
       Gn = G; En = E;
       for (int a = 0; a < p; ++a) {
@@ -181,13 +228,17 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
       const double pen = o.shrink ? 0.5 * (prec.array() * tn.array().square()).sum() : 0.0;
       lln = total_ll(tn, Gn, En);
       ok = std::isfinite(lln) && lln - pen >= ll - pen0 - 1e-9;
+      if (!ok) a *= 0.5;
     }
     if (!ok) break;
+    stepf = std::min(2.0 * a, 1.0);
     tau = tn; G = Gn; E = En;
     if (o.shrink && it + 1 >= o.phi_start) {
       double s = 0;
-      for (int c = 0; c < C; ++c)
-        for (int m = 0; m < M; ++m) s += resp(c, m) * tau[c] * tau[c] / o.mix_v[m];
+      for (int c = 0; c < C; ++c) {
+        const double vm = o.vmult.size() == C ? o.vmult[c] : 1.0;
+        for (int m = 0; m < M; ++m) s += resp(c, m) * tau[c] * tau[c] / (o.mix_v[m] * vm);
+      }
       phi = std::max(s / C, o.phi_floor);
     }
     if (std::abs(lln - ll_old) < o.tol * (1.0 + std::abs(lln))) break;
@@ -197,7 +248,7 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
 
   // LOBO on the unpenalized likelihood, with the terms rebuilt at the final theta.
 #pragma omp parallel for schedule(dynamic) num_threads(o.threads)
-  for (int b = 0; b < B; ++b) bt[b] = detail::block_terms(blocks[b], tau, G, E, vh);
+  for (int b = 0; b < B; ++b) bt[b] = detail::block_terms(blocks[b], tau, G, E, vh, o.abar);
   VectorXd g = VectorXd::Zero(np);
   MatrixXd I = MatrixXd::Zero(np, np);
   for (int b = 0; b < B; ++b) { g += bt[b].sc; I += bt[b].I; }
