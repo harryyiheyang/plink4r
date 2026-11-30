@@ -261,19 +261,33 @@ int main(int argc, char** argv) try {
           }
         }
         Eigen::SelfAdjointEigenSolver<MatrixXd> est(Tst);
-        std::ofstream ro(a.out + "_fmrank.tsv");
-        ro << "factor\teigval\tannot\ttrait\tloading\n";
-        std::cerr << "fm rank-" << a.fm_rank << " spectrum:";
+        std::cerr << "fm rank-" << a.fm_rank << " stacked spectrum (scaled):";
         for (int j = 0; j < pC; ++j) std::cerr << " " << est.eigenvalues()(pC - 1 - j);
         std::cerr << "\n";
-        for (int f = 0; f < std::min(a.fm_rank, pC); ++f) {
-          const double ev = est.eigenvalues()(pC - 1 - f);
-          const VectorXd q = est.eigenvectors().col(pC - 1 - f) * std::sqrt(std::max(ev, 0.0));
+        // A-metric Gauss-Newton rank fit in internal scale, then per-trait rescale of the rows
+        double objv = 0;
+        MatrixXd Vr = fm_rank_refine(fm, kers, vh, C, a.fm_rank, &objv);
+        for (int c = 0; c < C; ++c)
+          for (int t = 0; t < T; ++t) Vr.row(c * T + t) *= std::sqrt(m_tot / n[t]);
+        // order factors by scaled norm
+        std::vector<int> ord(a.fm_rank);
+        for (int f = 0; f < a.fm_rank; ++f) ord[f] = f;
+        std::sort(ord.begin(), ord.end(), [&](int x, int y) {
+          return Vr.col(x).squaredNorm() > Vr.col(y).squaredNorm();
+        });
+        std::ofstream ro(a.out + "_fmrank.tsv");
+        ro << "factor\teigval\tannot\ttrait\tloading\n";
+        std::cerr << "fm rank fit: GN objective " << objv << "; factor norms^2";
+        for (int f0 = 0; f0 < a.fm_rank; ++f0) {
+          const int f = ord[f0];
+          const double ev = Vr.col(f).squaredNorm();
+          if (f0 < 5) std::cerr << " " << ev;
           for (int c = 0; c < C; ++c)
             for (int t = 0; t < T; ++t)
-              ro << f + 1 << "\t" << ev << "\t" << a.annot_cols[c] << "\t" << t + 1 << "\t"
-                 << q[c * T + t] << "\n";
+              ro << f0 + 1 << "\t" << ev << "\t" << a.annot_cols[c] << "\t" << t + 1 << "\t"
+                 << Vr(c * T + t, f) << "\n";
         }
+        std::cerr << "\n";
       }
       // Phase 2: MASH group mixture on the Theta_c blocks -> PIP and shrunk estimates
       // (linear-kernel path only; the rank-K grouping comes with the Phase 3 refinement)
