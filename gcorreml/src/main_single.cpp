@@ -19,7 +19,7 @@ namespace {
 struct Args {
   std::string eigen_dir, snps, sumstats, out = "gcorreml_single";
   std::vector<std::string> annot_cols;
-  double thresh = 0, chi2_min = 80, n_div = 1000;
+  double thresh = 0;
   int threads = 0;
   SingleOpts so;
 };
@@ -50,8 +50,6 @@ Args parse(int argc, char** argv) {
     else if (k == "--annot-cols") a.annot_cols = split(need(i));
     else if (k == "--out") a.out = need(i);
     else if (k == "--thresh") a.thresh = std::stod(need(i));
-    else if (k == "--clip-chi2-min") a.chi2_min = std::stod(need(i));
-    else if (k == "--clip-n-div") a.n_div = std::stod(need(i));
     else if (k == "--threads") a.threads = std::stoi(need(i));
     else if (k == "--maxit") a.so.maxit = std::stoi(need(i));
     else if (k == "--tol") a.so.tol = std::stod(need(i));
@@ -65,7 +63,7 @@ Args parse(int argc, char** argv) {
   if (a.eigen_dir.empty() || a.snps.empty() || a.sumstats.empty() || a.annot_cols.empty())
     throw std::runtime_error(
         "usage: gcorreml_single --eigen DIR --snps snp_table.tsv --sumstats trait.ma --annot-cols c1,c2,...\n"
-        "        [--out prefix] [--thresh x] [--threads n] [--clip-chi2-min 80] [--clip-n-div 1000]\n"
+        "        [--out prefix] [--thresh x] [--threads n]\n"
         "        [--mix-v 1,10,100] [--mix-share 45,35,20]\n"
         "        [--phi-grid 1e-4,3e-4,1e-3,3e-3,1e-2,3e-2,1e-1,3e-1,1] [--cv-folds 5] [--cv-patience 2]\n"
         "        [--maxit 60] [--tol 1e-8]");
@@ -98,7 +96,7 @@ int main(int argc, char** argv) try {
   a.so.threads = a.threads;
   if (openblas_set_num_threads) openblas_set_num_threads(1);  // blocks run in parallel, BLAS stays serial
 
-  SingleData D = load_single(a.eigen_dir, a.snps, a.sumstats, a.annot_cols, a.thresh, a.chi2_min, a.n_div, a.threads);
+  SingleData D = load_single(a.eigen_dir, a.snps, a.sumstats, a.annot_cols, a.thresh, a.threads);
   const int B = static_cast<int>(D.blocks.size());
   const int C = static_cast<int>(a.annot_cols.size());
   const double n = D.n, m_tot = D.m_tot;

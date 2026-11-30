@@ -20,7 +20,6 @@ make                       # EIGEN=/path/to/eigen3 CXX=g++ as needed
 ```
 gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
          [--annot-cols coding,...] [--out prefix] [--threads n] [--thresh x]
-         [--clip-chi2-min 80] [--clip-n-div 1000]
          [--no-shrink] [--mix-v 1,10,100] [--mix-share 45,35,20]
          [--maxit 60] [--tol 1e-8]
 ```
@@ -31,8 +30,8 @@ gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
   is the eigen row order.
 - `--sumstats`: one file per trait, TSV with `SNP`, `A1`, `A2`, `N` and `Z` (or `b` and `se`).
   Alleles are matched to the panel (flips handled); unmatched SNPs enter with z = 0.
-  |z| is winsorized at sqrt(max(80, N/1000)) before projection (LDSC removes such SNPs; removal
-  would break the block projection, clipping does not).
+  z is used as read, never clipped: clipping truncates exactly the strongest signals and pushes their
+  variance into the intercept.
 - `--annot-cols`: columns of `--snps` used as annotations -> stratified fit (shared enrichment
   profile d_j = 1 + sum_c tau_c (a_jc - abar_c)); without it only the flat fit runs.
 - Shrinkage of tau (on by default): three-component normal scale mixture, variance grid
@@ -44,7 +43,7 @@ gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
 
 ```
 gcorreml_single --eigen DIR --snps snp_table.tsv --sumstats trait.ma --annot-cols c1,c2,...
-         [--out prefix] [--threads n] [--thresh x] [--clip-chi2-min 80] [--clip-n-div 1000]
+         [--out prefix] [--threads n] [--thresh x]
          [--mix-v 1,10,100] [--mix-share 45,35,20]
          [--phi-grid 1e-4,3e-4,1e-3,3e-3,1e-2,3e-2,1e-1,3e-1,1] [--cv-folds 5] [--cv-patience 2]
          [--maxit 60] [--tol 1e-8]

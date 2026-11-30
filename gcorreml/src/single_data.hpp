@@ -19,13 +19,12 @@ struct SingleData {
 };
 
 inline SingleData load_single(const std::string& eigen_dir, const std::string& snps, const std::string& sumstats,
-                              const std::vector<std::string>& annot_cols, double thresh, double chi2_min,
-                              double n_div, int threads) {
+                              const std::vector<std::string>& annot_cols, double thresh, int threads) {
   SingleData D;
   Panel panel = read_panel(snps, annot_cols);
   const int B = static_cast<int>(panel.blocks.size());
   const int C = static_cast<int>(annot_cols.size());
-  Sumstats ss = read_sumstats(sumstats, panel, chi2_min, n_div);
+  Sumstats ss = read_sumstats(sumstats, panel);
   D.n = ss.n_median;
   std::cerr << sumstats << ": matched " << ss.matched << ", missing " << ss.missing << " (z=0), median N " << D.n
             << "\n";

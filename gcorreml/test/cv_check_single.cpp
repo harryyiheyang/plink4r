@@ -1,7 +1,7 @@
 // Check of the one-step cross-validation of the single-trait fit: for one value of phi, compare the
 // held-out log-likelihood of each fold from the one-step shortcut with the value from a full refit
 // on the other folds.
-// usage: cv_check_single EIGEN_DIR SNP_TABLE SUMSTATS ANNOT_COLS PHI FOLDS THREADS CLIP_CHI2_MIN
+// usage: cv_check_single EIGEN_DIR SNP_TABLE SUMSTATS ANNOT_COLS PHI FOLDS THREADS
 #include <iostream>
 #include "../src/fit_flat.hpp"
 #include "../src/single_data.hpp"
@@ -10,13 +10,13 @@ extern "C" void openblas_set_num_threads(int) __attribute__((weak));
 using namespace gcorreml;
 
 int main(int argc, char** argv) try {
-  if (argc != 9) throw std::runtime_error("usage: cv_check_single EIGEN_DIR SNP_TABLE SUMSTATS ANNOT_COLS PHI FOLDS THREADS CLIP_CHI2_MIN");
+  if (argc != 8) throw std::runtime_error("usage: cv_check_single EIGEN_DIR SNP_TABLE SUMSTATS ANNOT_COLS PHI FOLDS THREADS");
   std::vector<std::string> cols;
   { std::stringstream ss(argv[4]); for (std::string f; std::getline(ss, f, ',');) cols.push_back(f); }
   const double phi = std::stod(argv[5]);
   const int folds = std::stoi(argv[6]), threads = std::stoi(argv[7]);
   if (openblas_set_num_threads) openblas_set_num_threads(1);
-  SingleData D = load_single(argv[1], argv[2], argv[3], cols, 0, std::stod(argv[8]), 1000, threads);
+  SingleData D = load_single(argv[1], argv[2], argv[3], cols, 0, threads);
   const int B = static_cast<int>(D.blocks.size());
   FlatFit flat = fit_flat(D.lam, D.W, 1, 60, 1e-8, threads);
   SingleOpts o;
