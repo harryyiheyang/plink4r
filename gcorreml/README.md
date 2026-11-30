@@ -39,6 +39,44 @@ gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
   pi_k proportional to share_k / V_k = (0.924, 0.072, 0.004); EM responsibilities give an adaptive
   ridge on the Fisher step and the global scale phi has a closed-form EB update.
 
+## Two LD paths: `gcorreml_block` and `gcorreml_full`
+
+`gcorreml` picks the model from the LD folder (`--eigen`) and prints which one and why:
+
+- the folder holds off-diagonal blocks `H_<i>_<j>.bin` (plink4r reduced panels, e.g.
+  PanUKB_EUR_ld_reduced) -> `gcorreml_full`, the cross-block LD fit;
+- otherwise -> `gcorreml_block`, the fit above with LD blocks independent.
+
+Both are also built as their own programs (`make gcorreml_block gcorreml_full`).
+
+`H_<i>_<j>.bin` (j = i+1, i+2 within a chromosome) stores H_ij = Lam_i^{-1/2} U_i' R_ij U_j Lam_j^{-1/2},
+the cross-covariance of the whitened projections w_i, w_j under the null (int32 i, j, k_i, k_j;
+float32 scale[k_j]; int16 column-major, H(r,c) = q * scale[c]). Filling the LD beyond two blocks with
+zeros is not positive definite in general; `gcorreml_full` uses the Markov (maximum-determinant)
+completion, which reproduces every stored block, is positive definite whenever every 3-block window
+is, and whose precision Omega is block-banded:
+Omega = sum of the inverted 3-block windows - sum of the inverted 2-block overlaps.
+With x = Omega w per chromosome, Cov(x) = E (x) Omega + G (x) Lam: the block fit with I replaced by
+Omega. Rotating the traits (E -> I, G -> diag(gamma)) leaves one block-banded S_t = Omega + gamma_t Lam
+per trait: block-banded Cholesky for the likelihood and solves, its selected inverse for the score
+traces, average information for the step; SEs from AI^{-1}. Starting values: the block flat fit.
+
+```
+gcorreml_full --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
+        [--out prefix] [--thresh x] [--threads n] [--ridge 0] [--maxit 60] [--tol 1e-8]
+```
+
+`--ridge` is added to every LD window before inversion (0: the stored LD as is). The stratified fit
+(`--annot-cols`) with cross-block LD is not implemented yet; `gcorreml_full` stops with a message.
+
+Checks: `tests/band_check.cpp` (`make band_check`) compares Omega, the window identity
+logdet(completion) = sum logdet(3-windows) - sum logdet(2-overlaps), the banded Cholesky, solves and
+selected inverse with dense algebra. `sim/simz_band.cpp` simulates with the Markov-completed LD,
+`sim/band_compare.cpp` fits replicates with blocks only and with the exact likelihood (dense, one
+chromosome). On chr22 blocks 1271-1276 (28,930 SNPs, 2 replicates, 10 traits) the block fit gives h2
++11.4% and intercepts +0.24 too high, the exact fit -0.3% and +0.001; `gcorreml_full` matches the
+dense exact fit to 1e-5 in gcov.
+
 ## Single trait: `gcorreml_single`
 
 ```
@@ -87,7 +125,11 @@ is the computation and how the shrinkage is set.
 - `src/fit_flat.hpp` the flat model; `src/fit_strat.hpp` the stratified model (one k x k
   eigendecomposition per block per iteration; genome-scale memory: Y = Lam^{1/2} U' is kept in
   float per block and F(tau), A_c are rebuilt on the fly, nothing k x k is stored across blocks).
-- `src/main.cpp` the command line.
+- `src/run_block.hpp` the block command line (`src/main_block.cpp`), `src/run_full.hpp` the full
+  one (`src/main_full.cpp`), `src/main.cpp` the dispatcher.
+- Cross-block LD: `src/hblock_bin.hpp` the H reader, `src/band_chol.hpp` block-banded matrices
+  (Cholesky, solves, log-det, selected inverse), `src/band_omega.hpp` the Markov precision,
+  `src/band_panel.hpp` the panel's chains, `src/fit_flat_full.hpp` the flat model with full LD.
 - `src/fit_strat_single.hpp` the single-trait stratified model, `src/single_data.hpp` its inputs,
   `src/main_single.cpp` its command line, `test/cv_check_single.cpp` the cross-validation check.
 - `sim/` the genome-wide simulation: `make_snp_table.py` (synthetic annotations on snp.info),
