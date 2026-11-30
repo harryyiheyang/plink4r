@@ -10,6 +10,7 @@
 #include "eigen_bin.hpp"
 #include "fit_flat.hpp"
 #include "fit_strat.hpp"
+#include "fit_fm.hpp"
 #include "io.hpp"
 #include "test_fm.hpp"
 
@@ -23,7 +24,7 @@ struct Args {
   double thresh = 0, chi2_min = 80, n_div = 1000;
   int maxit = 60, threads = 0;
   double tol = 1e-8;
-  bool shrink = true, test_fm = false;
+  bool shrink = true, test_fm = false, fm = false;
   std::vector<double> mix_v = {1, 10, 100}, mix_share = {45, 35, 20};
 };
 
@@ -55,6 +56,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--threads") a.threads = std::stoi(need(i));
     else if (k == "--no-shrink") a.shrink = false;
     else if (k == "--test-fm") a.test_fm = true;
+    else if (k == "--fm") a.fm = true;
     else if (k == "--mix-v") { auto v = split(need(i)); a.mix_v.clear(); for (auto& x : v) a.mix_v.push_back(std::stod(x)); }
     else if (k == "--mix-share") { auto v = split(need(i)); a.mix_share.clear(); for (auto& x : v) a.mix_share.push_back(std::stod(x)); }
     else throw std::runtime_error("unknown option " + k);
@@ -191,6 +193,46 @@ int main(int argc, char** argv) try {
       for (const auto& r : ft.rows)
         fo << r.name << "\t" << r.T2 << "\t" << r.F << "\t" << r.df1 << "\t" << r.df2 << "\t"
            << r.p << "\n";
+    }
+    if (a.fm) {
+      auto t_f0 = std::chrono::steady_clock::now();
+      FmFit fm = fit_fm(bd, strat.tau, strat.G, strat.E, abar, vh, a.threads);
+      std::cerr << "fm fit (MINQUE at the partition weight): "
+                << std::chrono::duration<double>(std::chrono::steady_clock::now() - t_f0).count()
+                << " s\n";
+      // output scale: baseline and Theta like gcov (m_tot / sqrt(n_s n_t)); ecov unscaled.
+      auto vidx2 = [&](int s, int t) { return s * T - s * (s - 1) / 2 + (t - s); };
+      std::ofstream fo(a.out + "_fm.tsv");
+      fo << "term\ttrait1\ttrait2\test\tse\tse_sw\n";
+      const int Bn = static_cast<int>(fm.theta_jk.size());
+      auto emit = [&](const std::string& term, int blk, bool scaled) {
+        for (int s = 0; s < T; ++s)
+          for (int t = s; t < T; ++t) {
+            const int ix = blk * vh.p + vidx2(s, t);
+            const double sca = scaled ? m_tot / std::sqrt(n[s] * n[t]) : 1.0;
+            std::vector<double> xj;
+            for (const auto& th : fm.theta_jk) xj.push_back(sca * th[ix]);
+            double mje = 0; for (double v : xj) mje += v; mje /= Bn;
+            double sje = 0; for (double v : xj) sje += (v - mje) * (v - mje);
+            fo << term << "\t" << s + 1 << "\t" << t + 1 << "\t" << sca * fm.theta[ix] << "\t"
+               << std::sqrt(sje * (Bn - 1.0) / Bn) << "\t"
+               << sca * std::sqrt(std::max(fm.cov_sw(ix, ix), 0.0)) << "\n";
+          }
+      };
+      emit("baseline", 0, true);
+      for (int c = 0; c < C; ++c) emit(a.annot_cols[c], c + 1, true);
+      emit("ecov", C + 1, false);
+      // per-annotation top direction (eigenvector of the scaled Theta)
+      for (int c = 0; c < C; ++c) {
+        MatrixXd Th = fm.Theta[c];
+        for (int s = 0; s < T; ++s)
+          for (int t = 0; t < T; ++t) Th(s, t) *= m_tot / std::sqrt(n[s] * n[t]);
+        Eigen::SelfAdjointEigenSolver<MatrixXd> es(Th);
+        std::cerr << "fm " << a.annot_cols[c] << ": top eigenvalue "
+                  << es.eigenvalues()(T - 1) << ", direction";
+        for (int t = 0; t < T; ++t) std::cerr << " " << es.eigenvectors()(t, T - 1);
+        std::cerr << "\n";
+      }
     }
   }
 
