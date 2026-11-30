@@ -101,6 +101,10 @@ genotype_fill_ld_cpp <- function(ptr, var_idx, eigen_file, af, sign, thresh, del
     invisible(.Call(`_plink4r_genotype_fill_ld_cpp`, ptr, var_idx, eigen_file, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, rows, dosage_step))
 }
 
+genotype_fill_ld_span_cpp <- function(ptr, var_idx, block, rows, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, dosage_step) {
+    invisible(.Call(`_plink4r_genotype_fill_ld_span_cpp`, ptr, var_idx, block, rows, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, dosage_step))
+}
+
 gwas_kin_stream_cpp <- function(file, out, statistic, sample_idx, null, threads, mem_gb, block) {
     .Call(`_plink4r_gwas_kin_stream_cpp`, file, out, statistic, sample_idx, null, threads, mem_gb, block)
 }

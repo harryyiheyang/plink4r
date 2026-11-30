@@ -8,6 +8,8 @@
 #   ldminfo.bed         one header line, then row N = block N: chr, start, end (a block holds the SNPs with
 #                       start <= position < end), then any further columns
 #   block<N>.eigen.bin  the eigen factor of the LD of block N (src/eigen_bin.h)
+#   H_<a>_<b>.bin       the cross-block LD of blocks a < b of one chromosome, b - a = 1 or 2 (src/ld_cross_bin.h);
+#                       read only when a genotype_fill() window spans 2 or 3 blocks
 # A user's file need not share the panel's allele order, IDs or build: .ld_align() matches every panel SNP to
 # the file by chromosome code (R/chr.R), position and the allele pair, and records the orientation as a sign
 # (+1: the file counts the panel's A1, -1: it counts A2). Panel SNPs absent from the file are not carried into an
@@ -19,6 +21,9 @@
 
 # The eigen.bin of blocks of a panel folder (the one place that names these files; "~" expanded for the C++ readers).
 .ld_block_file <- function(ld_dir, block) file.path(path.expand(ld_dir), paste0("block", block, ".eigen.bin"))
+
+# The cross-block LD file H_<a>_<b>.bin of blocks a < b of a panel folder (the one place that names these files).
+.ld_cross_file <- function(ld_dir, a, b) file.path(path.expand(ld_dir), paste0("H_", a, "_", b, ".bin"))
 
 # Panel SNP table, optionally only some blocks. ref: a data.frame or parquet path in place of the folder's table;
 # NULL (or a folder) reads snpinfo.parquet of ld_dir. With `blocks` only those blocks are scanned (the table is
@@ -76,7 +81,7 @@
   hits <- function(b) {
     qb <- data.table::copy(q)[, POS := panel[[b]][i]][!is.na(POS)]
     same <- pv[qb, on = .(CHR, POS, REF = A2, ALT = A1), nomatch = NULL, .(i = i.i, row = x.row, s = 1L)]
-    swap <- pv[!several][qb, on = .(CHR, POS, REF = A1, ALT = A2), nomatch = NULL, .(i = i.i, row = x.row, s = -1L)]
+    swap <- pv[several == FALSE][qb, on = .(CHR, POS, REF = A1, ALT = A2), nomatch = NULL, .(i = i.i, row = x.row, s = -1L)]
     h <- rbind(same, swap)
     h[!duplicated(i) & !duplicated(row)]
   }
