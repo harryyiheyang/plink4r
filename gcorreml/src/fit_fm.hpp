@@ -33,6 +33,8 @@ struct FmFit {
   VectorXd theta;                  // packed [vechG, vechTheta_1..C, vechE]
   MatrixXd cov_sw;                 // sandwich A^{-1} J A^{-1}
   std::vector<VectorXd> theta_jk;  // LOBO one-step vectors, same layout
+  MatrixXd A;                      // the estimating-equation sensitivity (for selection)
+  VectorXd b;                      // its data side
 };
 
 namespace detail {
@@ -227,6 +229,156 @@ inline FmFit fit_fm(const std::vector<BlockData>& blocks, const VectorXd& tau, c
   out.Theta.resize(C);
   for (int c = 0; c < C; ++c) out.Theta[c] = vh.unpack(out.theta.data() + (c + 1) * p);
   out.E = vh.unpack(out.theta.data() + (C + 1) * p);
+  out.A = A;
+  out.b = bsum;
+  return out;
+}
+
+// Phase 2: MASH-type group mixture on each annotation's vech(Theta_c) block [PI's design:
+// spike + multivariate Gaussian patterns on the whole group, so a deselected annotation
+// zeroes all its directions at once]. Pseudo-observation: theta-hat_c with covariance
+// C_c = (A^{-1})_cc from the estimating-equation quadratic surface. Patterns: symmetric-
+// matrix (GOE-type) covariances Cov(Th_kl, Th_qr) = U_kq U_lr + U_kr U_lq with
+// U in { G-hat (shared shape), I_p (free), e_s e_s' (trait-specific) }, each normalized to
+// unit max diagonal; scale grid v_m with EB-updated global phi and EB-updated mixture
+// weights (spike included). The group-adaptive ridge sum_resp (phi v_m Sigma_u)^{-1} is
+// added to A's annotation blocks and the equations re-solved once: theta_sel.
+struct FmSel {
+  VectorXd pip;                 // C: 1 - resp(spike)
+  MatrixXd resp;                // C x (1 + #v * #patterns)
+  VectorXd theta_sel;           // ridge-shrunk solve, layout as FmFit::theta
+  double phi = 0;
+  std::vector<std::string> comp_names;
+};
+
+inline FmSel fm_select(const FmFit& fit, const MatrixXd& Ghat, const Vech& vh, int C,
+                       const std::vector<double>& mix_v, const VectorXd& vmult) {
+  const int T = vh.T, p = vh.p, np = static_cast<int>(fit.theta.size());
+  const int NV = static_cast<int>(mix_v.size());
+  FmSel out;
+
+  // patterns: vech covariances from U, normalized to unit max diagonal
+  std::vector<MatrixXd> pats;
+  out.comp_names.push_back("spike");
+  auto add_pattern = [&](const MatrixXd& U, const std::string& nm) {
+    MatrixXd S(p, p);
+    for (int a = 0; a < p; ++a)
+      for (int b2 = 0; b2 < p; ++b2) {
+        const int k = vh.ki[a], l = vh.li[a], q = vh.ki[b2], r = vh.li[b2];
+        S(a, b2) = U(k, q) * U(l, r) + U(k, r) * U(l, q);
+      }
+    S /= S.diagonal().maxCoeff();
+    pats.push_back(S);
+    for (int m = 0; m < NV; ++m)
+      out.comp_names.push_back(nm + "_v" + std::to_string(static_cast<int>(mix_v[m])));
+  };
+  add_pattern(Ghat / std::max(Ghat.diagonal().maxCoeff(), 1e-300), "shared");
+  add_pattern(MatrixXd::Identity(T, T), "free");
+  {
+    MatrixXd S = MatrixXd::Zero(p, p);  // trait-specific: average of the e_s e_s' patterns
+    for (int s = 0; s < T; ++s) {
+      MatrixXd U = MatrixXd::Zero(T, T);
+      U(s, s) = 1.0;
+      for (int a = 0; a < p; ++a)
+        for (int b2 = 0; b2 < p; ++b2) {
+          const int k = vh.ki[a], l = vh.li[a], q = vh.ki[b2], r = vh.li[b2];
+          S(a, b2) += U(k, q) * U(l, r) + U(k, r) * U(l, q);
+        }
+    }
+    S /= S.diagonal().maxCoeff();
+    pats.push_back(S);
+    for (int m = 0; m < NV; ++m)
+      out.comp_names.push_back("traitspec_v" + std::to_string(static_cast<int>(mix_v[m])));
+  }
+  const int NP = static_cast<int>(pats.size());
+  const int NC = 1 + NP * NV;
+
+  // pseudo-observations: theta-hat_c and (A^{-1})_cc
+  const MatrixXd Ainv = (fit.A + 1e-10 * fit.A.trace() / np * MatrixXd::Identity(np, np))
+                            .ldlt().solve(MatrixXd::Identity(np, np));
+  std::vector<VectorXd> vhat(C);
+  std::vector<MatrixXd> Chat(C);
+  for (int c = 0; c < C; ++c) {
+    vhat[c] = fit.theta.segment((c + 1) * p, p);
+    Chat[c] = Ainv.block((c + 1) * p, (c + 1) * p, p, p);
+  }
+  auto loggauss = [&](const VectorXd& x, const MatrixXd& S) {
+    Eigen::LLT<MatrixXd> llt(S);
+    if (llt.info() != Eigen::Success) return -std::numeric_limits<double>::infinity();
+    double ld = 0;
+    for (int t = 0; t < p; ++t) ld += 2.0 * std::log(llt.matrixL()(t, t));
+    return -0.5 * (ld + x.dot(llt.solve(x)));
+  };
+
+  // EB loop on the fixed pseudo-observations: responsibilities, pi, phi
+  VectorXd pi = VectorXd::Constant(NC, 1.0);
+  pi[0] = NC - 1.0;  // spike starts at weight 1/2
+  pi /= pi.sum();
+  double phi = 1.0;
+  out.resp = MatrixXd::Zero(C, NC);
+  for (int it = 0; it < 50; ++it) {
+    for (int c = 0; c < C; ++c) {
+      const double vm0 = vmult.size() == C ? vmult[c] : 1.0;
+      VectorXd lg(NC);
+      lg[0] = std::log(pi[0]) + loggauss(vhat[c], Chat[c]);
+      for (int u = 0; u < NP; ++u)
+        for (int m = 0; m < NV; ++m) {
+          const int j = 1 + u * NV + m;
+          lg[j] = std::log(pi[j]) +
+                  loggauss(vhat[c], Chat[c] + phi * mix_v[m] * vm0 * pats[u]);
+        }
+      const double mx = lg.maxCoeff();
+      VectorXd w = (lg.array() - mx).exp();
+      out.resp.row(c) = (w / w.sum()).transpose();
+    }
+    const VectorXd pin = (out.resp.colwise().sum().transpose().array() + 1e-8) / C;
+    double phin = 0, wsum = 0;
+    for (int c = 0; c < C; ++c) {
+      const double vm0 = vmult.size() == C ? vmult[c] : 1.0;
+      for (int u = 0; u < NP; ++u)
+        for (int m = 0; m < NV; ++m) {
+          const int j = 1 + u * NV + m;
+          const double r = out.resp(c, j);
+          if (r < 1e-12) continue;
+          // E[step for phi]: posterior second moment of the group under component j
+          const MatrixXd Pr = phi * mix_v[m] * vm0 * pats[u];
+          Eigen::LLT<MatrixXd> llt(Chat[c] + Pr);
+          const VectorXd mu_post = Pr * llt.solve(vhat[c]);
+          const MatrixXd Sig_post = Pr - Pr * llt.solve(Pr);
+          const MatrixXd Pri = (mix_v[m] * vm0 * pats[u] +
+                                1e-12 * MatrixXd::Identity(p, p)).ldlt()
+                                   .solve(MatrixXd::Identity(p, p));
+          phin += r * (mu_post.dot(Pri * mu_post) + (Pri * Sig_post).trace());
+          wsum += r * p;
+        }
+    }
+    const double phi_new = wsum > 0 ? std::max(phin / wsum, 1e-6) : phi;
+    pi = pin / pin.sum();
+    if (std::abs(phi_new - phi) < 1e-8 * (1 + phi) && it > 5) { phi = phi_new; break; }
+    phi = phi_new;
+  }
+  out.phi = phi;
+  out.pip = VectorXd::Ones(C) - out.resp.col(0);
+
+  // group-adaptive ridge and one re-solve
+  MatrixXd R = MatrixXd::Zero(np, np);
+  for (int c = 0; c < C; ++c) {
+    const double vm0 = vmult.size() == C ? vmult[c] : 1.0;
+    MatrixXd Rc = MatrixXd::Zero(p, p);
+    // spike as a very tight ridge
+    Rc += out.resp(c, 0) / 1e-6 * MatrixXd::Identity(p, p);
+    for (int u = 0; u < NP; ++u)
+      for (int m = 0; m < NV; ++m) {
+        const int j = 1 + u * NV + m;
+        if (out.resp(c, j) < 1e-12) continue;
+        Rc += out.resp(c, j) * (phi * mix_v[m] * vm0 * pats[u] +
+                                1e-12 * MatrixXd::Identity(p, p)).ldlt()
+                                   .solve(MatrixXd::Identity(p, p));
+      }
+    R.block((c + 1) * p, (c + 1) * p, p, p) = Rc;
+  }
+  out.theta_sel = (fit.A + R + 1e-10 * fit.A.trace() / np * MatrixXd::Identity(np, np))
+                      .ldlt().solve(fit.b);
   return out;
 }
 

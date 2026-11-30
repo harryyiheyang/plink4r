@@ -222,6 +222,24 @@ int main(int argc, char** argv) try {
       emit("baseline", 0, true);
       for (int c = 0; c < C; ++c) emit(a.annot_cols[c], c + 1, true);
       emit("ecov", C + 1, false);
+      // Phase 2: MASH group mixture on the Theta_c blocks -> PIP and shrunk estimates
+      FmSel sel = fm_select(fm, strat.G, vh, C, a.mix_v, vmult);
+      std::ofstream so2(a.out + "_fmsel.tsv");
+      so2 << "annot\tpip";
+      for (const auto& nm : sel.comp_names) so2 << "\t" << nm;
+      so2 << "\ttop_eig_sel\n";
+      for (int c = 0; c < C; ++c) {
+        so2 << a.annot_cols[c] << "\t" << sel.pip[c];
+        for (int j = 0; j < sel.resp.cols(); ++j) so2 << "\t" << sel.resp(c, j);
+        MatrixXd Th = vh.unpack(sel.theta_sel.data() + (c + 1) * vh.p);
+        for (int s2 = 0; s2 < T; ++s2)
+          for (int t2 = 0; t2 < T; ++t2) Th(s2, t2) *= m_tot / std::sqrt(n[s2] * n[t2]);
+        Eigen::SelfAdjointEigenSolver<MatrixXd> es2(Th);
+        so2 << "\t" << es2.eigenvalues()(T - 1) << "\n";
+      }
+      std::cerr << "fm selection: phi " << sel.phi << ", PIP";
+      for (int c = 0; c < C; ++c) std::cerr << " " << a.annot_cols[c] << "=" << sel.pip[c];
+      std::cerr << "\n";
       // per-annotation top direction (eigenvector of the scaled Theta)
       for (int c = 0; c < C; ++c) {
         MatrixXd Th = fm.Theta[c];
