@@ -5,8 +5,9 @@
 //   3 blocks a, a + 1, a + 2   -> fill3 (impute_ld_joint3.h) with H_ab, H_ac, H_bc
 //   last - first >= 3          -> error (the panel holds no cross-block LD for blocks 3 or more apart)
 // fill2 and fill3 build one factor of the joint R_SS and hand it to the one-block pipeline (build_impute_ld, then
-// fill_from_ld below: genotypes, stage 1, stage 2, the fills written into the object). A missing or unreadable H file
-// is an error (no block-by-block fallback).
+// fill_from_ld below: genotypes, stage 1, stage 2, the fills written into the object). An H file named here that is
+// missing or unreadable is an error; R (.genotype_fill_ld) sends a window of a panel folder without its H files block
+// by block, each as a window over 1 block.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <algorithm>
