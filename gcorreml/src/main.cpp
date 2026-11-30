@@ -11,6 +11,7 @@
 #include "fit_flat.hpp"
 #include "fit_strat.hpp"
 #include "io.hpp"
+#include "test_fm.hpp"
 
 using namespace gcorreml;
 
@@ -22,7 +23,7 @@ struct Args {
   double thresh = 0, chi2_min = 80, n_div = 1000;
   int maxit = 60, threads = 0;
   double tol = 1e-8;
-  bool shrink = true;
+  bool shrink = true, test_fm = false;
   std::vector<double> mix_v = {1, 10, 100}, mix_share = {45, 35, 20};
 };
 
@@ -53,6 +54,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--tol") a.tol = std::stod(need(i));
     else if (k == "--threads") a.threads = std::stoi(need(i));
     else if (k == "--no-shrink") a.shrink = false;
+    else if (k == "--test-fm") a.test_fm = true;
     else if (k == "--mix-v") { auto v = split(need(i)); a.mix_v.clear(); for (auto& x : v) a.mix_v.push_back(std::stod(x)); }
     else if (k == "--mix-share") { auto v = split(need(i)); a.mix_share.clear(); for (auto& x : v) a.mix_share.push_back(std::stod(x)); }
     else throw std::runtime_error("unknown option " + k);
@@ -179,6 +181,17 @@ int main(int argc, char** argv) try {
     auto t_s = std::chrono::steady_clock::now();
     std::cerr << "stratified fit: " << std::chrono::duration<double>(t_s - t_flat).count() << " s ("
               << strat.iters << " iterations)\n";
+    if (a.test_fm) {
+      FmTest ft = fm_score_test(bd, strat.tau, strat.G, strat.E, vh, a.annot_cols, a.threads);
+      std::cerr << "fm score test: " << std::chrono::duration<double>(
+                       std::chrono::steady_clock::now() - t_s).count()
+                << " s; G-projection check (max rel dev): " << ft.check << "\n";
+      std::ofstream fo(a.out + "_fmtest.tsv");
+      fo << "annot\tT2\tF\tdf1\tdf2\tp\n";
+      for (const auto& r : ft.rows)
+        fo << r.name << "\t" << r.T2 << "\t" << r.F << "\t" << r.df1 << "\t" << r.df2 << "\t"
+           << r.p << "\n";
+    }
   }
 
   // outputs with LOBO jackknife SEs

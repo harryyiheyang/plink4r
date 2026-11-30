@@ -26,6 +26,7 @@ using namespace gcorreml;
 int main(int argc, char** argv) try {
   std::string eigen_dir, snps, out = "sim";
   int seed = 1, threads = 4;
+  bool fm_dir = false;  // directional (linear-directions) truth instead of the partition truth
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
     auto need = [&]() -> std::string {
@@ -37,6 +38,7 @@ int main(int argc, char** argv) try {
     else if (k == "--out") out = need();
     else if (k == "--seed") seed = std::stoi(need());
     else if (k == "--threads") threads = std::stoi(need());
+    else if (k == "--fm-dir") fm_dir = true;
     else throw std::runtime_error("unknown option " + k);
   }
   if (eigen_dir.empty() || snps.empty())
@@ -49,6 +51,16 @@ int main(int argc, char** argv) try {
   h2 << 0.50, 0.45, 0.40, 0.35, 0.30, 0.25, 0.20, 0.15, 0.12, 0.10;
   ediag << 1.05, 1.10, 1.15, 1.00, 1.08, 1.12, 1.00, 1.05, 1.10, 1.02;
   tau << 1.5, 0.8, 0.0;
+  // directional truth (--fm-dir): per-SNP covariance Omega + sum_c a_jc t_c t_c' (uncentered a,
+  // positive enrichment). beta_j = beta0_j + sum_c xi_cj t_c, xi_cj ~ N(0, a_jc / m_tot); each
+  // component is rescaled exactly (xi_c to its theoretical sum of squares, beta0 to Omega), the
+  // base-vs-direction cross products stay O(1/sqrt(m)) and are reported, not removed.
+  MatrixXd Tdir = MatrixXd::Zero(T, C);
+  if (fm_dir) {
+    tau.setZero();
+    Tdir(0, 0) = 0.7; Tdir(1, 0) = 0.6; Tdir(2, 0) = 0.5;        // coding: traits 1-3
+    for (int t = 5; t < T; ++t) Tdir(t, 1) = 0.4;                // score: traits 6-10
+  }                                                              // nullbin: stays null
   MatrixXd Rg = MatrixXd::Constant(T, T, 0.1);
   for (int s = 0; s < 5; ++s) for (int t = 0; t < 5; ++t) Rg(s, t) = 0.5;
   for (int s = 5; s < T; ++s) for (int t = 5; t < T; ++t) Rg(s, t) = 0.3;
@@ -78,6 +90,7 @@ int main(int argc, char** argv) try {
   // pass 1: draw shapes per block (blocks independent; per-block RNG keyed by (seed, block))
   std::vector<MatrixXd> Bb(B), Gb(B);  // beta (m x T), noise (k x T)
   std::vector<VectorXd> Db(B);         // d_j per block
+  std::vector<MatrixXd> Xib(fm_dir ? B : 0);  // xi (m x C) directional scores
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
     EigenBlock eb = read_eigen_block(
@@ -105,12 +118,19 @@ int main(int argc, char** argv) try {
       for (int t = 0; t < T; ++t) eta[t] = N01(rng);
       g.row(i) = (Le * eta).transpose();
     }
+    if (fm_dir) {
+      MatrixXd xi(m, C);
+      for (int i = 0; i < m; ++i)
+        for (int c = 0; c < C; ++c)
+          xi(i, c) = std::sqrt(panel.annot[b][i][c] / m_tot) * N01(rng);
+      Xib[b] = xi;
+    }
     Bb[b] = beta; Gb[b] = g; Db[b] = db;
   }
 
   // exact rescaling [PI's call]: first per annotation, then the total, then the noise.
   const MatrixXd Loi = Lo.inverse();
-  for (int c = 0; c < C; ++c) {
+  for (int c = 0; c < C && !fm_dir; ++c) {
     double theory = 0, realized = 0;
 #pragma omp parallel for reduction(+ : theory, realized) schedule(dynamic) num_threads(threads)
     for (int b = 0; b < B; ++b)
@@ -143,6 +163,32 @@ int main(int argc, char** argv) try {
             << (Mb * S * Mb.transpose() - Om).cwiseAbs().maxCoeff()
             << ", |sum gg'/k - E|_max = "
             << (Mg * (Sg / k_tot) * Mg.transpose() - E).cwiseAbs().maxCoeff() << "\n";
+
+  VectorXd asum = VectorXd::Zero(C);  // sum_j a_jc / m_tot (uncentered)
+  if (fm_dir) {
+    // exact per-component rescale of xi_c, then beta += xi Tdir'
+    for (int c = 0; c < C; ++c) {
+      double theory = 0, realized = 0;
+      for (int b = 0; b < B; ++b)
+        for (int i = 0; i < Xib[b].rows(); ++i) {
+          theory += panel.annot[b][i][c] / m_tot;
+          realized += Xib[b](i, c) * Xib[b](i, c);
+        }
+      asum[c] = theory;
+      const double gam = realized > 0 ? std::sqrt(theory / realized) : 0.0;
+      for (int b = 0; b < B; ++b) Xib[b].col(c) *= gam;
+    }
+    MatrixXd S2 = MatrixXd::Zero(T, T);
+    for (int b = 0; b < B; ++b) {
+      Bb[b].noalias() += Xib[b] * Tdir.transpose();
+      S2.noalias() += Bb[b].transpose() * Bb[b];
+      Xib[b].resize(0, 0);
+    }
+    MatrixXd Omtot = Om;
+    for (int c = 0; c < C; ++c) Omtot.noalias() += asum[c] * Tdir.col(c) * Tdir.col(c).transpose();
+    std::cerr << "fm-dir: components exact; base-vs-direction cross terms leave "
+              << "|sum bb' - Omega_tot|_max = " << (S2 - Omtot).cwiseAbs().maxCoeff() << "\n";
+  }
 
   // pass 2: through the LD to z
   std::vector<MatrixXd> Zb(B);
@@ -180,6 +226,18 @@ int main(int argc, char** argv) try {
   write_matrix(out + "_truth_ecov.tsv", E);
   std::ofstream to(out + "_truth_tau.tsv");
   to << "coding\t" << tau[0] << "\nscore\t" << tau[1] << "\nnullbin\t" << tau[2] << "\n";
+  if (fm_dir) {
+    std::ofstream fo(out + "_truth_fmdir.tsv");
+    fo << "annot\tasum";
+    for (int t = 0; t < T; ++t) fo << "\tt" << t + 1;
+    fo << "\n";
+    const char* nm[3] = {"coding", "score", "nullbin"};
+    for (int c = 0; c < C; ++c) {
+      fo << nm[c] << "\t" << asum[c];
+      for (int t = 0; t < T; ++t) fo << "\t" << Tdir(t, c);
+      fo << "\n";
+    }
+  }
   std::cerr << "simz: " << B << " blocks, " << m_tot << " SNPs, T=" << T << ", seed " << seed
             << " -> " << out << "_t*.ma\n";
   return 0;
