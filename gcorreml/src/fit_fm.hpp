@@ -37,6 +37,15 @@ struct FmFit {
   VectorXd b;                      // its data side
 };
 
+// A kernel's SNP weight is the product of up to two annotation columns; -1 means the
+// constant 1. (-1,-1) is F_0; (c,-1) the linear kernel of annotation c; (c,c') the
+// second-order FM interaction kernel a_c o a_c' (for binary a, (c,c) = (c,-1) and is
+// skipped by the caller: the quadratic diagonal merges with the main effect).
+struct FmKernel {
+  int c1 = -1, c2 = -1;
+  std::string name;
+};
+
 namespace detail {
 
 // Per-block MINQUE pieces: the K matrices (one T x T per kernel pair) and b.
@@ -53,9 +62,10 @@ inline int pair_idx(int m, int n, int M) { return m * M - m * (m - 1) / 2 + (n -
 inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
                                      const MatrixXd& G, const MatrixXd& E, const MatrixXd& X,
                                      const VectorXd& delta, const VectorXd& abar,
-                                     const Vech& vh) {
+                                     const std::vector<FmKernel>& kers, const Vech& vh) {
   const int C = static_cast<int>(tau.size()), T = vh.T, p = vh.p;
-  const int M = C + 2;  // kernel count including E
+  const int NK = static_cast<int>(kers.size());  // kernels excluding E
+  const int M = NK + 1;  // kernel count including E
   const int npair = M * (M + 1) / 2;
   FmBlockMinque r;
   r.K.assign(npair, MatrixXd::Zero(T, T));
@@ -86,15 +96,19 @@ inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
   if (tau0) Z = bd.Yf.cast<double>().transpose();
   else Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
 
-  // uncentered annotation weights, a_0 = 1
-  MatrixXd Aw(m, C + 1);
-  Aw.col(0).setOnes();
-  for (int c = 0; c < C; ++c) Aw.col(c + 1) = bd.Ac.col(c).array() + abar[c];
+  // kernel SNP weights from the uncentered annotations
+  MatrixXd Aw(m, NK);
+  for (int kk = 0; kk < NK; ++kk) {
+    VectorXd w = VectorXd::Ones(m);
+    if (kers[kk].c1 >= 0) w = w.cwiseProduct(bd.Ac.col(kers[kk].c1).array().matrix() + VectorXd::Constant(m, abar[kers[kk].c1]));
+    if (kers[kk].c2 >= 0) w = w.cwiseProduct(bd.Ac.col(kers[kk].c2).array().matrix() + VectorXd::Constant(m, abar[kers[kk].c2]));
+    Aw.col(kk) = w;
+  }
 
   // b: M_m = t1' diag(a_m) t1 with t1 = Z U; E kernel: M_E = U' U
   MatrixXd t1;
   t1.noalias() = Z * U;  // m x T
-  for (int mk = 0; mk <= C; ++mk) {
+  for (int mk = 0; mk < NK; ++mk) {
     const MatrixXd Mm = t1.transpose() * (Aw.col(mk).asDiagonal() * t1);
     for (int q = 0; q < p; ++q) {
       const int k = vh.ki[q], l = vh.li[q];
@@ -105,31 +119,31 @@ inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
     const MatrixXd Me = U.transpose() * U;
     for (int q = 0; q < p; ++q) {
       const int k = vh.ki[q], l = vh.li[q];
-      r.b[(C + 1) * p + q] = (k == l ? 1.0 : 2.0) * Me(k, l);
+      r.b[NK * p + q] = (k == l ? 1.0 : 2.0) * Me(k, l);
     }
   }
 
   // diag(Ft_m) for the E-kernel rows: dAll(i, mk) = sum_j a_m(j) Z(j, i)^2
-  MatrixXd dAll(K, C + 1);
+  MatrixXd dAll(K, NK);
   dAll.noalias() = Z.cwiseAbs2().transpose() * Aw;
-  for (int mk = 0; mk <= C; ++mk)
-    r.K[pair_idx(mk, C + 1, M)].noalias() = Dmat.transpose() * dAll.col(mk).asDiagonal() * Dmat;
-  r.K[pair_idx(C + 1, C + 1, M)].noalias() = Dmat.transpose() * Dmat;
+  for (int mk = 0; mk < NK; ++mk)
+    r.K[pair_idx(mk, NK, M)].noalias() = Dmat.transpose() * dAll.col(mk).asDiagonal() * Dmat;
+  r.K[pair_idx(NK, NK, M)].noalias() = Dmat.transpose() * Dmat;
 
   // chunked Hadamard contraction for the kernel-kernel pairs:
   // chunk rows I of Ft: B_m = Z_I' diag(a_m) Z (chunk x k), then for m <= n
   //   K_mn += Dmat(I)' ((B_m o B_n) Dmat)
   const int chunk = 256;
-  std::vector<MatrixXd> Bm(C + 1);
+  std::vector<MatrixXd> Bm(NK);
   MatrixXd Pn, Hc;
   for (int i0 = 0; i0 < K; i0 += chunk) {
     const int nc = std::min(chunk, K - i0);
     const MatrixXd ZI = Z.middleCols(i0, nc);  // m x nc
-    for (int mk = 0; mk <= C; ++mk)
+    for (int mk = 0; mk < NK; ++mk)
       Bm[mk].noalias() = ZI.transpose() * (Aw.col(mk).asDiagonal() * Z);  // nc x k
     const MatrixXd DI = Dmat.middleRows(i0, nc);                          // nc x T
-    for (int mk = 0; mk <= C; ++mk)
-      for (int nk = mk; nk <= C; ++nk) {
+    for (int mk = 0; mk < NK; ++mk)
+      for (int nk = mk; nk < NK; ++nk) {
         Hc = Bm[mk].cwiseProduct(Bm[nk]);          // nc x k
         Pn.noalias() = Hc * Dmat;                  // nc x T
         r.K[pair_idx(mk, nk, M)].noalias() += DI.transpose() * Pn;
@@ -141,11 +155,19 @@ inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
 
 }  // namespace detail
 
-// MINQUE solve for the linear-directions model at the partition weight.
+// Default kernel list of the linear-directions model: F_0 and one linear kernel per annotation.
+inline std::vector<FmKernel> fm_linear_kernels(const std::vector<std::string>& names) {
+  std::vector<FmKernel> k{{-1, -1, "baseline"}};
+  for (int c = 0; c < static_cast<int>(names.size()); ++c) k.push_back({c, -1, names[c]});
+  return k;
+}
+
+// MINQUE solve at the partition weight for a given kernel list (linear or second-order FM).
 inline FmFit fit_fm(const std::vector<BlockData>& blocks, const VectorXd& tau, const MatrixXd& G,
-                    const MatrixXd& E, const VectorXd& abar, const Vech& vh, int threads) {
+                    const MatrixXd& E, const VectorXd& abar, const Vech& vh,
+                    const std::vector<FmKernel>& kers, int threads) {
   const int B = static_cast<int>(blocks.size()), C = static_cast<int>(tau.size());
-  const int T = vh.T, p = vh.p, M = C + 2, np = M * p;
+  const int T = vh.T, p = vh.p, M = static_cast<int>(kers.size()) + 1, np = M * p;
 
   // common congruence of the weight: E = R R', R^{-1} G R^{-T} = Phi Delta Phi', X = R^{-T} Phi
   Eigen::LLT<MatrixXd> llt(E);
@@ -172,7 +194,7 @@ inline FmFit fit_fm(const std::vector<BlockData>& blocks, const VectorXd& tau, c
   std::vector<detail::FmBlockMinque> bk(B);
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b)
-    bk[b] = detail::fm_block_minque(blocks[b], tau, G, E, X, delta, abar, vh);
+    bk[b] = detail::fm_block_minque(blocks[b], tau, G, E, X, delta, abar, kers, vh);
   for (int b = 0; b < B; ++b)
     if (!bk[b].ok) throw std::runtime_error("fit_fm: block " + std::to_string(b) + " failed");
 
@@ -226,9 +248,10 @@ inline FmFit fit_fm(const std::vector<BlockData>& blocks, const VectorXd& tau, c
   }
 
   out.G = vh.unpack(out.theta.data());
-  out.Theta.resize(C);
-  for (int c = 0; c < C; ++c) out.Theta[c] = vh.unpack(out.theta.data() + (c + 1) * p);
-  out.E = vh.unpack(out.theta.data() + (C + 1) * p);
+  const int NK = static_cast<int>(kers.size());
+  out.Theta.resize(NK - 1);
+  for (int c = 1; c < NK; ++c) out.Theta[c - 1] = vh.unpack(out.theta.data() + c * p);
+  out.E = vh.unpack(out.theta.data() + NK * p);
   out.A = A;
   out.b = bsum;
   return out;

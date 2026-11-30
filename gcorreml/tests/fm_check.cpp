@@ -12,7 +12,7 @@ using namespace gcorreml;
 int main() {
   const int k = 6, m = 9, T = 3, C = 2;
   Vech vh(T);
-  const int p = vh.p, M = C + 2, np = M * p;
+  const int p = vh.p, M = 6, np = M * p;  // 5 kernels + E
   std::mt19937_64 rng(42);
   std::normal_distribution<double> N01(0, 1);
   auto randn = [&](int r, int c) {
@@ -39,6 +39,9 @@ int main() {
   VectorXd abar = Araw.colwise().mean();
   bd.Ac = Araw.rowwise() - abar.transpose();
   VectorXd tau(C); tau << 0.4, -0.2;
+  // kernels: baseline, linear a0 (binary), linear a1, pair a0*a1, square a1*a1
+  std::vector<FmKernel> kers{{-1, -1, "base"}, {0, -1, "a0"}, {1, -1, "a1"},
+                             {0, 1, "a0a1"}, {1, 1, "a1a1"}};
 
   // dense reference
   VectorXd d = VectorXd::Ones(m) + bd.Ac * tau;
@@ -56,9 +59,12 @@ int main() {
   std::vector<MatrixXd> Vd(np);
   for (int mk = 0; mk < M; ++mk) {
     MatrixXd Fm;
-    if (mk == 0) Fm = Y * Y.transpose();
-    else if (mk <= C) Fm = Y * (Araw.col(mk - 1)).asDiagonal() * Y.transpose();
-    else Fm = Ik;
+    if (mk < M - 1) {
+      VectorXd wgt = VectorXd::Ones(m);
+      if (kers[mk].c1 >= 0) wgt = wgt.cwiseProduct(Araw.col(kers[mk].c1));
+      if (kers[mk].c2 >= 0) wgt = wgt.cwiseProduct(Araw.col(kers[mk].c2));
+      Fm = Y * wgt.asDiagonal() * Y.transpose();
+    } else Fm = Ik;
     for (int q = 0; q < p; ++q) {
       MatrixXd S = MatrixXd::Zero(T, T);
       S(vh.ki[q], vh.li[q]) = 1.0; S(vh.li[q], vh.ki[q]) = 1.0;
@@ -89,7 +95,7 @@ int main() {
     if (vh.ki[q] == vh.li[q]) St *= 0.5;
     Smat.row(q) = Eigen::Map<const VectorXd>(St.data(), T * T).transpose();
   }
-  detail::FmBlockMinque bm = detail::fm_block_minque(bd, tau, G, E, X, delta, abar, vh);
+  detail::FmBlockMinque bm = detail::fm_block_minque(bd, tau, G, E, X, delta, abar, kers, vh);
   if (!bm.ok) { std::cerr << "block failed\n"; return 1; }
   MatrixXd Am = MatrixXd::Zero(np, np);
   for (int mk = 0; mk < M; ++mk)
@@ -103,7 +109,7 @@ int main() {
 
   const double devA = (Am - Ad).cwiseAbs().maxCoeff() / Ad.cwiseAbs().maxCoeff();
   const double devb = (bm.b - bdv).cwiseAbs().maxCoeff() / bdv.cwiseAbs().maxCoeff();
-  std::cout << "A rel dev " << devA << ", b rel dev " << devb << "\n";
+  std::cout << "np=" << np << " A rel dev " << devA << ", b rel dev " << devb << "\n";
   // diagonal vech entries: dense S has a 2 on the diagonal (E_kk + E_kk); the code's
   // convention uses E_kk, so diagonal rows/cols differ by the fixed factor handled in Smat.
   const bool pass = devA < 1e-8 && devb < 1e-8;

@@ -26,7 +26,8 @@ using namespace gcorreml;
 int main(int argc, char** argv) try {
   std::string eigen_dir, snps, out = "sim";
   int seed = 1, threads = 4;
-  bool fm_dir = false;  // directional (linear-directions) truth instead of the partition truth
+  bool fm_dir = false;   // directional (linear-directions) truth instead of the partition truth
+  bool fm_rank1 = false;  // rank-1 FM truth: Sigma(a_j) = Omega + (W'a_j)(W'a_j)'
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
     auto need = [&]() -> std::string {
@@ -39,6 +40,7 @@ int main(int argc, char** argv) try {
     else if (k == "--seed") seed = std::stoi(need());
     else if (k == "--threads") threads = std::stoi(need());
     else if (k == "--fm-dir") fm_dir = true;
+    else if (k == "--fm-rank1") fm_rank1 = true;
     else throw std::runtime_error("unknown option " + k);
   }
   if (eigen_dir.empty() || snps.empty())
@@ -61,6 +63,14 @@ int main(int argc, char** argv) try {
     Tdir(0, 0) = 0.7; Tdir(1, 0) = 0.6; Tdir(2, 0) = 0.5;        // coding: traits 1-3
     for (int t = 5; t < T; ++t) Tdir(t, 1) = 0.4;                // score: traits 6-10
   }                                                              // nullbin: stays null
+  // rank-1 FM truth: one factor whose coding row pushes traits 1-3 and score row traits 6-10;
+  // the pure FM cross term 2 a_cod a_sco sym(w_c w_s') appears automatically.
+  MatrixXd Wfm = MatrixXd::Zero(T, C);  // column c = annotation c's row of W (as a trait vector)
+  if (fm_rank1) {
+    tau.setZero();
+    Wfm(0, 0) = 0.6; Wfm(1, 0) = 0.5; Wfm(2, 0) = 0.4;
+    for (int t = 5; t < T; ++t) Wfm(t, 1) = 0.3;
+  }
   MatrixXd Rg = MatrixXd::Constant(T, T, 0.1);
   for (int s = 0; s < 5; ++s) for (int t = 0; t < 5; ++t) Rg(s, t) = 0.5;
   for (int s = 5; s < T; ++s) for (int t = 5; t < T; ++t) Rg(s, t) = 0.3;
@@ -91,6 +101,7 @@ int main(int argc, char** argv) try {
   std::vector<MatrixXd> Bb(B), Gb(B);  // beta (m x T), noise (k x T)
   std::vector<VectorXd> Db(B);         // d_j per block
   std::vector<MatrixXd> Xib(fm_dir ? B : 0);  // xi (m x C) directional scores
+  std::vector<VectorXd> Xr1(fm_rank1 ? B : 0);  // xi (m) rank-1 factor scores
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
     EigenBlock eb = read_eigen_block(
@@ -125,12 +136,17 @@ int main(int argc, char** argv) try {
           xi(i, c) = std::sqrt(panel.annot[b][i][c] / m_tot) * N01(rng);
       Xib[b] = xi;
     }
+    if (fm_rank1) {
+      VectorXd xi(m);
+      for (int i = 0; i < m; ++i) xi[i] = N01(rng) / std::sqrt(m_tot);
+      Xr1[b] = xi;
+    }
     Bb[b] = beta; Gb[b] = g; Db[b] = db;
   }
 
   // exact rescaling [PI's call]: first per annotation, then the total, then the noise.
   const MatrixXd Loi = Lo.inverse();
-  for (int c = 0; c < C && !fm_dir; ++c) {
+  for (int c = 0; c < C && !fm_dir && !fm_rank1; ++c) {
     double theory = 0, realized = 0;
 #pragma omp parallel for reduction(+ : theory, realized) schedule(dynamic) num_threads(threads)
     for (int b = 0; b < B; ++b)
@@ -190,6 +206,30 @@ int main(int argc, char** argv) try {
               << "|sum bb' - Omega_tot|_max = " << (S2 - Omtot).cwiseAbs().maxCoeff() << "\n";
   }
 
+  if (fm_rank1) {
+    // trace-exact rescale of the factor component, then beta_j += xi_j (W' a_j)
+    double tr_th = 0, tr_re = 0;
+    for (int b = 0; b < B; ++b)
+      for (int i = 0; i < Xr1[b].size(); ++i) {
+        VectorXd load = VectorXd::Zero(T);
+        for (int c = 0; c < C; ++c) load += panel.annot[b][i][c] * Wfm.col(c);
+        const double n2 = load.squaredNorm();
+        tr_th += n2 / m_tot;
+        tr_re += Xr1[b][i] * Xr1[b][i] * n2;
+      }
+    const double gam = tr_re > 0 ? std::sqrt(tr_th / tr_re) : 0.0;
+    for (int b = 0; b < B; ++b) {
+      Xr1[b] *= gam;
+      for (int i = 0; i < Xr1[b].size(); ++i) {
+        VectorXd load = VectorXd::Zero(T);
+        for (int c = 0; c < C; ++c) load += panel.annot[b][i][c] * Wfm.col(c);
+        Bb[b].row(i) += Xr1[b][i] * load.transpose();
+      }
+      Xr1[b].resize(0);
+    }
+    std::cerr << "fm-rank1: factor trace-exact (gamma = " << gam << ")\n";
+  }
+
   // pass 2: through the LD to z
   std::vector<MatrixXd> Zb(B);
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
@@ -226,6 +266,18 @@ int main(int argc, char** argv) try {
   write_matrix(out + "_truth_ecov.tsv", E);
   std::ofstream to(out + "_truth_tau.tsv");
   to << "coding\t" << tau[0] << "\nscore\t" << tau[1] << "\nnullbin\t" << tau[2] << "\n";
+  if (fm_rank1) {
+    std::ofstream fo(out + "_truth_fmrank.tsv");
+    fo << "annot";
+    for (int t = 0; t < T; ++t) fo << "\tt" << t + 1;
+    fo << "\n";
+    const char* nm[3] = {"coding", "score", "nullbin"};
+    for (int c = 0; c < C; ++c) {
+      fo << nm[c];
+      for (int t = 0; t < T; ++t) fo << "\t" << Wfm(t, c);
+      fo << "\n";
+    }
+  }
   if (fm_dir) {
     std::ofstream fo(out + "_truth_fmdir.tsv");
     fo << "annot\tasum";

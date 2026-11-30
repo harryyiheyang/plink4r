@@ -25,6 +25,7 @@ struct Args {
   int maxit = 60, threads = 0;
   double tol = 1e-8;
   bool shrink = true, test_fm = false, fm = false;
+  int fm_rank = 0;
   std::vector<double> mix_v = {1, 10, 100}, mix_share = {45, 35, 20};
 };
 
@@ -57,6 +58,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--no-shrink") a.shrink = false;
     else if (k == "--test-fm") a.test_fm = true;
     else if (k == "--fm") a.fm = true;
+    else if (k == "--fm-rank") a.fm_rank = std::stoi(need(i));
     else if (k == "--mix-v") { auto v = split(need(i)); a.mix_v.clear(); for (auto& x : v) a.mix_v.push_back(std::stod(x)); }
     else if (k == "--mix-share") { auto v = split(need(i)); a.mix_share.clear(); for (auto& x : v) a.mix_share.push_back(std::stod(x)); }
     else throw std::runtime_error("unknown option " + k);
@@ -194,9 +196,30 @@ int main(int argc, char** argv) try {
         fo << r.name << "\t" << r.T2 << "\t" << r.F << "\t" << r.df1 << "\t" << r.df2 << "\t"
            << r.p << "\n";
     }
-    if (a.fm) {
+    if (a.fm || a.fm_rank > 0) {
       auto t_f0 = std::chrono::steady_clock::now();
-      FmFit fm = fit_fm(bd, strat.tau, strat.G, strat.E, abar, vh, a.threads);
+      // binary annotations: the quadratic diagonal merges with the linear kernel
+      std::vector<bool> is_bin(C, true);
+      for (int b = 0; b < B && C > 0; ++b)
+        for (int i = 0; i < bd[b].Ac.rows(); ++i)
+          for (int c = 0; c < C; ++c) {
+            const double v = bd[b].Ac(i, c) + abar[c];
+            if (v != 0.0 && v != 1.0) is_bin[c] = false;
+          }
+      std::vector<FmKernel> kers;
+      if (a.fm_rank > 0) {
+        // pure FM kernels: diagonal of each annotation (linear for binary, square for
+        // continuous) and every pair, all under Tau = V V'
+        kers.push_back({-1, -1, "baseline"});
+        for (int c = 0; c < C; ++c)
+          kers.push_back({c, is_bin[c] ? -1 : c, a.annot_cols[c]});
+        for (int c = 0; c < C; ++c)
+          for (int c2 = c + 1; c2 < C; ++c2)
+            kers.push_back({c, c2, a.annot_cols[c] + "x" + a.annot_cols[c2]});
+      } else {
+        kers = fm_linear_kernels(a.annot_cols);
+      }
+      FmFit fm = fit_fm(bd, strat.tau, strat.G, strat.E, abar, vh, kers, a.threads);
       std::cerr << "fm fit (MINQUE at the partition weight): "
                 << std::chrono::duration<double>(std::chrono::steady_clock::now() - t_f0).count()
                 << " s\n";
@@ -219,10 +242,42 @@ int main(int argc, char** argv) try {
                << sca * std::sqrt(std::max(fm.cov_sw(ix, ix), 0.0)) << "\n";
           }
       };
-      emit("baseline", 0, true);
-      for (int c = 0; c < C; ++c) emit(a.annot_cols[c], c + 1, true);
-      emit("ecov", C + 1, false);
+      const int NKf = static_cast<int>(kers.size());
+      for (int kk = 0; kk < NKf; ++kk) emit(kers[kk].name, kk, true);
+      emit("ecov", NKf, false);
+      // Phase 3: stacked rank-K projection of the pure-FM kernel estimates
+      if (a.fm_rank > 0) {
+        const int pC = T * C;
+        MatrixXd Tst = MatrixXd::Zero(pC, pC);
+        for (int kk = 1; kk < NKf; ++kk) {
+          MatrixXd Th = fm.Theta[kk - 1];
+          for (int s2 = 0; s2 < T; ++s2)
+            for (int t2 = 0; t2 < T; ++t2) Th(s2, t2) *= m_tot / std::sqrt(n[s2] * n[t2]);
+          const int c1 = kers[kk].c1, c2 = kers[kk].c2 < 0 ? kers[kk].c1 : kers[kk].c2;
+          if (c1 == c2) Tst.block(c1 * T, c1 * T, T, T) = Th;
+          else {  // the pair kernel carries M + M', each off-diagonal block gets half
+            Tst.block(c1 * T, c2 * T, T, T) = 0.5 * Th;
+            Tst.block(c2 * T, c1 * T, T, T) = 0.5 * Th;
+          }
+        }
+        Eigen::SelfAdjointEigenSolver<MatrixXd> est(Tst);
+        std::ofstream ro(a.out + "_fmrank.tsv");
+        ro << "factor\teigval\tannot\ttrait\tloading\n";
+        std::cerr << "fm rank-" << a.fm_rank << " spectrum:";
+        for (int j = 0; j < pC; ++j) std::cerr << " " << est.eigenvalues()(pC - 1 - j);
+        std::cerr << "\n";
+        for (int f = 0; f < std::min(a.fm_rank, pC); ++f) {
+          const double ev = est.eigenvalues()(pC - 1 - f);
+          const VectorXd q = est.eigenvectors().col(pC - 1 - f) * std::sqrt(std::max(ev, 0.0));
+          for (int c = 0; c < C; ++c)
+            for (int t = 0; t < T; ++t)
+              ro << f + 1 << "\t" << ev << "\t" << a.annot_cols[c] << "\t" << t + 1 << "\t"
+                 << q[c * T + t] << "\n";
+        }
+      }
       // Phase 2: MASH group mixture on the Theta_c blocks -> PIP and shrunk estimates
+      // (linear-kernel path only; the rank-K grouping comes with the Phase 3 refinement)
+      if (a.fm_rank == 0) {
       FmSel sel = fm_select(fm, strat.G, vh, C, a.mix_v, vmult);
       std::ofstream so2(a.out + "_fmsel.tsv");
       so2 << "annot\tpip";
@@ -240,8 +295,9 @@ int main(int argc, char** argv) try {
       std::cerr << "fm selection: phi " << sel.phi << ", PIP";
       for (int c = 0; c < C; ++c) std::cerr << " " << a.annot_cols[c] << "=" << sel.pip[c];
       std::cerr << "\n";
-      // per-annotation top direction (eigenvector of the scaled Theta)
-      for (int c = 0; c < C; ++c) {
+      }
+      // per-annotation top direction (eigenvector of the scaled Theta; linear path)
+      for (int c = 0; c < C && a.fm_rank == 0; ++c) {
         MatrixXd Th = fm.Theta[c];
         for (int s = 0; s < T; ++s)
           for (int t = 0; t < T; ++t) Th(s, t) *= m_tot / std::sqrt(n[s] * n[t]);
