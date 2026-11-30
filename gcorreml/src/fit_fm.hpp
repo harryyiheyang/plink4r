@@ -405,15 +405,20 @@ inline FmSel fm_select(const FmFit& fit, const MatrixXd& Ghat, const Vech& vh, i
   return out;
 }
 
-// Phase 3 refinement: A-metric rank-K fit. Minimize (theta-hat - theta(V))' A (theta-hat -
-// theta(V)) over V (pC x K), where theta(V) maps Tau = V V' into the fitted kernel
-// coefficients: a diagonal kernel of annotation c carries Tau[c,c]; the pair kernel (c, c')
-// carries M + M' = 2 sym(Tau[c,c']). This is the proper weighted projection: the plain
+// Phase 3 refinement: A-metric rank-K fit with ARD. Minimize
+//   (theta-hat - theta(V))' A (theta-hat - theta(V)) + sum_k |v_k|^2 / phi_k
+// over V (pC x K), where theta(V) maps Tau = V V' into the fitted kernel coefficients:
+// a diagonal kernel of annotation c carries Tau[c,c]; the pair kernel (c, c') carries
+// M + M' = 2 sym(Tau[c,c']). The A metric is the proper weighted projection: the plain
 // eigen projection of the stacked blocks ignores that pair blocks are much noisier than
-// diagonal blocks and wanders at this noise level. Gauss-Newton with step halving,
-// initialized from the eigen projection. kers must be the pure-FM list (baseline first).
+// diagonal blocks and wanders at this noise level. ARD [PI's rank plan: fix K at an upper
+// bound and let ARD empty the excess]: per-factor scale phi_k, EB-updated to |v_k|^2 / pC
+// after each inner Gauss-Newton solve; a factor the data does not support collapses to 0.
+// Gauss-Newton with step halving, initialized from the eigen projection; phi_out (size K)
+// returns the final factor scales. kers must be the pure-FM list (baseline first).
 inline MatrixXd fm_rank_refine(const FmFit& fit, const std::vector<FmKernel>& kers,
-                               const Vech& vh, int C, int rank, double* obj_out = nullptr) {
+                               const Vech& vh, int C, int rank, double* obj_out = nullptr,
+                               VectorXd* phi_out = nullptr, bool ard = true) {
   const int T = vh.T, p = vh.p, pC = T * C;
   const int NK = static_cast<int>(kers.size());
   const int np = static_cast<int>(fit.theta.size());
@@ -473,30 +478,55 @@ inline MatrixXd fm_rank_refine(const FmFit& fit, const std::vector<FmKernel>& ke
   };
 
   const MatrixXd& A = fit.A;
+  // phi floor: a collapsed factor's scale; its ridge 1/phi dwarfs the information scale
+  const double phi_floor = 1e-10;
+  VectorXd phi = VectorXd::Constant(rank, std::max(V.colwise().squaredNorm().maxCoeff() / pC,
+                                                   phi_floor));
+  if (!ard) phi.setConstant(std::numeric_limits<double>::infinity());
   auto obj = [&](const MatrixXd& Vx) {
     const VectorXd r = fit.theta - theta_of(Vx);
-    return r.dot(A * r);
+    double pen = 0;
+    if (ard)
+      for (int f = 0; f < rank; ++f) pen += Vx.col(f).squaredNorm() / phi[f];
+    return r.dot(A * r) + pen;
   };
   double f0 = obj(V);
-  for (int it = 0; it < 100; ++it) {
-    const VectorXd r = fit.theta - theta_of(V);
-    const MatrixXd J = jac(V);
-    const MatrixXd H = J.transpose() * A * J;
-    const VectorXd g = J.transpose() * (A * r);
-    const VectorXd step = (H + 1e-8 * (H.trace() / nv + 1e-300) *
-                               MatrixXd::Identity(nv, nv)).ldlt().solve(g);
-    double a = 1.0;
-    bool ok = false;
-    for (int h = 0; h < 30 && !ok; ++h) {
-      MatrixXd Vn = V;
-      for (int f = 0; f < rank; ++f) Vn.col(f) += a * step.segment(f * pC, pC);
-      const double fn = obj(Vn);
-      if (fn < f0 - 1e-12 * (1 + std::abs(f0))) { V = Vn; f0 = fn; ok = true; }
-      else a *= 0.5;
+  for (int outer = 0; outer < (ard ? 25 : 1); ++outer) {
+    for (int it = 0; it < 100; ++it) {
+      const VectorXd r = fit.theta - theta_of(V);
+      const MatrixXd J = jac(V);
+      MatrixXd H = J.transpose() * A * J;
+      VectorXd g = J.transpose() * (A * r);
+      if (ard)
+        for (int f = 0; f < rank; ++f) {
+          for (int j = 0; j < pC; ++j) H(f * pC + j, f * pC + j) += 1.0 / phi[f];
+          g.segment(f * pC, pC) -= V.col(f) / phi[f];
+        }
+      const VectorXd step = (H + 1e-8 * (H.trace() / nv + 1e-300) *
+                                 MatrixXd::Identity(nv, nv)).ldlt().solve(g);
+      double a = 1.0;
+      bool ok = false;
+      for (int h = 0; h < 30 && !ok; ++h) {
+        MatrixXd Vn = V;
+        for (int f = 0; f < rank; ++f) Vn.col(f) += a * step.segment(f * pC, pC);
+        const double fn = obj(Vn);
+        if (fn < f0 - 1e-12 * (1 + std::abs(f0))) { V = Vn; f0 = fn; ok = true; }
+        else a *= 0.5;
+      }
+      if (!ok || g.norm() < 1e-10 * (1 + std::abs(f0))) break;
     }
-    if (!ok || g.norm() < 1e-10 * (1 + std::abs(f0))) break;
+    if (!ard) break;
+    // EB update of the factor scales; recompute the penalized objective under the new phi
+    VectorXd phin(rank);
+    for (int f = 0; f < rank; ++f)
+      phin[f] = std::max(V.col(f).squaredNorm() / pC, phi_floor);
+    const double dphi = (phin - phi).cwiseAbs().maxCoeff();
+    phi = phin;
+    f0 = obj(V);
+    if (dphi < 1e-10) break;
   }
   if (obj_out) *obj_out = f0;
+  if (phi_out) *phi_out = phi;
   return V;
 }
 

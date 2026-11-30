@@ -89,11 +89,14 @@ inline Panel read_panel(const std::string& path, const std::vector<std::string>&
 }
 
 // One trait's summary statistics: SNP, A1, A2, N and Z (or b and se). Z is matched to the panel
-// alleles (flipped when A1/A2 are swapped) and clipped at +-clip; unmatched panel SNPs keep z = 0.
+// alleles (flipped when A1/A2 are swapped); unmatched panel SNPs keep z = 0. By default z is NOT
+// clipped [PI's call after the chr22 clipping bias: clipping truncates exactly the strongest
+// signals and pushes their variance into the intercept]; extreme |z| above the legacy threshold
+// sqrt(max(80, N/1000)) are only counted for QC. --clip-chi2-min restores a hard clip.
 struct Sumstats {
   std::vector<std::vector<double>> z;  // per block: by eigen row
   double n_median = 0;
-  int matched = 0, missing = 0;
+  int matched = 0, missing = 0, extreme = 0;
 };
 
 inline Sumstats read_sumstats(const std::string& path, const Panel& p, double chi2_min, double n_div) {
@@ -123,9 +126,14 @@ inline Sumstats read_sumstats(const std::string& path, const Panel& p, double ch
   int total = 0;
   for (const auto& v : s.z) total += static_cast<int>(v.size());
   s.missing = total - s.matched;
-  const double clip = std::sqrt(std::max(chi2_min, s.n_median / n_div));
+  const double qc = std::sqrt(std::max(80.0, s.n_median / 1000.0));
   for (auto& v : s.z)
-    for (double& z : v) z = std::max(-clip, std::min(clip, z));
+    for (double z : v) if (std::abs(z) > qc) ++s.extreme;
+  if (chi2_min > 0) {  // explicit clip requested
+    const double clip = std::sqrt(std::max(chi2_min, s.n_median / n_div));
+    for (auto& v : s.z)
+      for (double& z : v) z = std::max(-clip, std::min(clip, z));
+  }
   return s;
 }
 

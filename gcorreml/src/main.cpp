@@ -21,7 +21,7 @@ namespace {
 struct Args {
   std::string eigen_dir, snps, out = "gcorreml";
   std::vector<std::string> sumstats, annot_cols;
-  double thresh = 0, chi2_min = 80, n_div = 1000;
+  double thresh = 0, chi2_min = 0, n_div = 1000;  // chi2_min 0 = no clipping (default)
   int maxit = 60, threads = 0;
   double tol = 1e-8;
   bool shrink = true, test_fm = false, fm = false;
@@ -67,8 +67,8 @@ Args parse(int argc, char** argv) {
     throw std::runtime_error(
         "usage: gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]\n"
         "        [--annot-cols c1,c2,...] [--out prefix] [--thresh x] [--threads n]\n"
-        "        [--clip-chi2-min 80] [--clip-n-div 1000] [--no-shrink] [--mix-v 1,10,100]\n"
-        "        [--mix-share 45,35,20] [--maxit 60] [--tol 1e-8]");
+        "        [--clip-chi2-min X (0 = no clip, default)] [--clip-n-div 1000] [--no-shrink]\n"
+        "        [--mix-v 1,10,100] [--mix-share 45,35,20] [--maxit 60] [--tol 1e-8]");
   if (a.mix_v.size() != a.mix_share.size()) throw std::runtime_error("--mix-v and --mix-share differ in length");
   return a;
 }
@@ -116,7 +116,8 @@ int main(int argc, char** argv) try {
     ss.push_back(read_sumstats(a.sumstats[t], panel, a.chi2_min, a.n_div));
     n[t] = ss[t].n_median;
     std::cerr << a.sumstats[t] << ": matched " << ss[t].matched << ", missing " << ss[t].missing
-              << " (z=0), median N " << n[t] << "\n";
+              << " (z=0), median N " << n[t] << ", extreme |z| (chi2 > max(80, N/1000)): "
+              << ss[t].extreme << (a.chi2_min > 0 ? " (clipped)" : " (kept)") << "\n";
   }
 
   // read blocks, project
@@ -266,7 +267,11 @@ int main(int argc, char** argv) try {
         std::cerr << "\n";
         // A-metric Gauss-Newton rank fit in internal scale, then per-trait rescale of the rows
         double objv = 0;
-        MatrixXd Vr = fm_rank_refine(fm, kers, vh, C, a.fm_rank, &objv);
+        VectorXd phif;
+        MatrixXd Vr = fm_rank_refine(fm, kers, vh, C, a.fm_rank, &objv, &phif);
+        std::cerr << "fm ARD factor scales:";
+        for (int f = 0; f < a.fm_rank; ++f) std::cerr << " " << phif[f];
+        std::cerr << "\n";
         for (int c = 0; c < C; ++c)
           for (int t = 0; t < T; ++t) Vr.row(c * T + t) *= std::sqrt(m_tot / n[t]);
         // order factors by scaled norm
