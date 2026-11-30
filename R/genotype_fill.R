@@ -28,8 +28,11 @@
 #' C_S = I - delta (R_SS + delta I)^{-1}, built by Woodbury in the k eigenpairs or directly in |S|, whichever is
 #' smaller; delta must be > 0. S is the panel rows of the columns to fill plus `flank` panel rows on each side, one
 #' window per chromosome that crosses block boundaries, restricted to the conditioning set when one is given. A
-#' window over 2 or 3 panel blocks is filled jointly, with the cross-block LD of the panel (`H_<a>_<b>.bin`, then
-#' required); a window over 4 or more blocks is an error. Observed dosages enter z_O as they are (no
+#' window over 2 or 3 panel blocks is filled jointly, with the cross-block LD of the panel (`H_<a>_<b>.bin`); when
+#' the panel folder lacks one of these files, each block of the window is filled on its own (the columns to fill of
+#' the block plus `flank` rows on each side inside the block). A window over 4 or more blocks is an error in a panel
+#' folder that holds the H files of its neighbouring blocks, and is filled block by block in one that lacks any of
+#' them. Observed dosages enter z_O as they are (no
 #' hard-call threshold), on the `dosage_step` grid.
 #' Stage 2: for columns with missing rate >= anchor_min_miss, the filled cells are shifted so that observed +
 #' filled allele count = 2 n p, then clipped to `[0, 2]`; below the cutoff stage 1 is kept. anchor_min_miss < 0
@@ -140,7 +143,10 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
 # conditioning set, P = the genotype_fill_para() values (threads and mem_gb resolved). The working rows of a chromosome
 # are its aligned panel rows from P$flank panel rows before its first column to fill to P$flank rows after its last
 # (across block boundaries), with an AF in (0, 1) and in cond. The kernel fills a window over 1 block as before, over 2
-# or 3 blocks jointly (with the H files of the panel), and stops for 4 or more.
+# or 3 blocks jointly (with the H files of the panel), and stops for 4 or more. A window whose H files (2 blocks: H_ab;
+# 3: H_ab, H_ac, H_bc; 4 or more: those of neighbouring blocks) are not all in the panel folder goes block by block:
+# the working rows of a block are those of the window from P$flank eigen rows before the block's first column to fill
+# to P$flank rows after its last.
 .genotype_fill_ld <- function(ptr, al, ld_dir, use, af, cond, P) {
   if (!is.null(af)) {  # anchors are frequencies of the counted allele; the panel column is in panel orientation
     pa <- as.numeric(af)[al$vi + 1L]
@@ -163,11 +169,22 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
     if (!nrow(w)) stop("no SNP of chromosome ", ch, " found in the geno object", call. = FALSE)
     bl <- sort(unique(w$Block))
     hf <- if (length(bl) == 2L) .ld_cross_file(ld_dir, bl[1L], bl[2L]) else
-      if (length(bl) == 3L) .ld_cross_file(ld_dir, bl[c(1L, 1L, 2L)], bl[c(2L, 3L, 3L)]) else character(0)
-    genotype_fill_ld_span_cpp(ptr, as.integer(w$vi), as.integer(w$Block), as.integer(w$Index),
-                              .ld_block_file(ld_dir, bl), hf, ifelse(w$sign > 0, w$A1Freq, 1 - w$A1Freq),
-                              as.integer(w$sign), P$thresh, P$delta, P$anchor_min_miss, w$vi %in% keep,
-                              as.integer(P$threads), 0L, P$mem_gb, P$dosage_step)
+      if (length(bl) == 3L) .ld_cross_file(ld_dir, bl[c(1L, 1L, 2L)], bl[c(2L, 3L, 3L)]) else
+        if (length(bl) >= 4L) .ld_cross_file(ld_dir, bl[-length(bl)], bl[-1L]) else character(0)
+    ws <- if (all(file.exists(hf))) list(w) else lapply(sort(unique(rs$Block[rs$CHR == ch])), function(blk) {
+      li <- rs$Index[rs$Block == blk]
+      wb <- w[which(w$Block == blk & w$Index >= min(li) - P$flank & w$Index <= max(li) + P$flank)]
+      if (!nrow(wb)) stop("no SNP of block ", blk, " found in the geno object", call. = FALSE)
+      wb
+    })
+    for (wb in ws) {
+      bb <- sort(unique(wb$Block))
+      genotype_fill_ld_span_cpp(ptr, as.integer(wb$vi), as.integer(wb$Block), as.integer(wb$Index),
+                                .ld_block_file(ld_dir, bb), if (length(bb) > 1L) hf else character(0),
+                                ifelse(wb$sign > 0, wb$A1Freq, 1 - wb$A1Freq), as.integer(wb$sign), P$thresh, P$delta,
+                                P$anchor_min_miss, wb$vi %in% keep, as.integer(P$threads), 0L, P$mem_gb,
+                                P$dosage_step)
+    }
   }
   invisible(NULL)
 }

@@ -9,7 +9,8 @@
 #                       start <= position < end), then any further columns
 #   block<N>.eigen.bin  the eigen factor of the LD of block N (src/eigen_bin.h)
 #   H_<a>_<b>.bin       the cross-block LD of blocks a < b of one chromosome, b - a = 1 or 2 (src/ld_cross_bin.h);
-#                       read only when a genotype_fill() window spans 2 or 3 blocks
+#                       read only when a genotype_fill() window spans 2 or 3 blocks; a folder without them is
+#                       filled block by block
 # A user's file need not share the panel's allele order, IDs or build: .ld_align() matches every panel SNP to
 # the file by chromosome code (R/chr.R), position and the allele pair, and records the orientation as a sign
 # (+1: the file counts the panel's A1, -1: it counts A2). Panel SNPs absent from the file are not carried into an
