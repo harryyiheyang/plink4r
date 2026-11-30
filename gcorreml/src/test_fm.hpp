@@ -180,7 +180,9 @@ inline FmTestRow fm_hotelling(const MatrixXd& St, const std::vector<int>& cols,
   r.df2 = nu - kept + 1;
   r.T2 = quad * nu / B;  // Hotelling T^2 with Shat = V / nu and the mean a / B
   r.F = quad * r.df2 / (static_cast<double>(B) * std::max(kept, 1));
-  r.p = detail::f_sf(r.F, r.df1, r.df2);
+  // too few blocks to support the empirical covariance: no valid reference distribution
+  r.p = r.df2 >= 1 ? detail::f_sf(r.F, r.df1, r.df2)
+                   : std::numeric_limits<double>::quiet_NaN();
   return r;
 }
 
