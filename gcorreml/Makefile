@@ -1,55 +1,73 @@
-# gcorreml: pure C++ command line tool. Needs a C++17 compiler, BLAS/LAPACK and Eigen headers.
+# gcorreml: pure C++ command line tools (CPU) and CUDA tools (GPU). Needs a C++17 compiler, BLAS/LAPACK,
+# Eigen headers and, for the GPU tools, the CUDA toolkit (cuBLAS, cuSOLVER).
+#
+# One build per machine class [PI's call: "每个可能的机器都编译一个最优的方案", as plink4r]:
+#   build/generic  x86-64 baseline        build/avx2  -march=haswell (AVX2 + FMA)
+#   build/avx512   -march=skylake-avx512
+# every GPU tool in each of them carries code for V100 (sm_70), A100 (sm_80), 4090/L40S (sm_89) and
+# H100 (sm_90). ./gcorreml_run PROGRAM ... runs the best build the CPU supports (GCORREML_SIMD caps it).
+#   make            all CPU tools, three builds          make gpu     the GPU tools, three builds
+#   make tests      unit checks for this machine (build/test)
 CXX      ?= g++
-EIGEN    ?= /usr/include/eigen3
-CXXFLAGS ?= -O3 -march=native -fopenmp -std=c++17 -DEIGEN_DONT_PARALLELIZE
-LDLIBS   ?= -llapack -lblas
-
-BLOCK_DEPS = src/y16.hpp src/run_block.hpp src/linalg.hpp src/kernel.hpp src/fit_flat.hpp src/fit_strat.hpp src/test_fm.hpp src/fit_fm.hpp src/eigen_bin.hpp src/io.hpp
-FULL_DEPS  = src/run_full.hpp src/fit_flat_full.hpp src/band_panel.hpp src/band_omega.hpp src/band_chol.hpp src/hblock_bin.hpp src/fit_flat.hpp src/kernel.hpp src/linalg.hpp src/eigen_bin.hpp src/io.hpp
-
-# dispatcher: H_<i>_<j>.bin in the LD folder -> full, otherwise block
-gcorreml: src/main.cpp $(BLOCK_DEPS) $(FULL_DEPS)
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ src/main.cpp $(LDLIBS)
-
-gcorreml_block: src/main_block.cpp $(BLOCK_DEPS)
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ src/main_block.cpp $(LDLIBS)
-
-gcorreml_full: src/main_full.cpp $(FULL_DEPS)
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ src/main_full.cpp $(LDLIBS)
-
-gcorreml_single: src/main_single.cpp src/y16.hpp src/linalg.hpp src/eigen_bin.hpp src/io.hpp src/kernel.hpp src/fit_flat.hpp src/fit_strat_single.hpp src/single_data.hpp
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ src/main_single.cpp $(LDLIBS)
-
-cv_check_single: test/cv_check_single.cpp src/y16.hpp src/linalg.hpp src/eigen_bin.hpp src/io.hpp src/kernel.hpp src/fit_flat.hpp src/fit_strat_single.hpp src/single_data.hpp
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ test/cv_check_single.cpp $(LDLIBS)
-
-simz: sim/simz.cpp src/linalg.hpp src/eigen_bin.hpp src/io.hpp
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ sim/simz.cpp $(LDLIBS)
-
-simz_band: sim/simz_band.cpp src/band_panel.hpp src/band_omega.hpp src/band_chol.hpp src/hblock_bin.hpp src/linalg.hpp src/eigen_bin.hpp src/io.hpp
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ sim/simz_band.cpp $(LDLIBS)
-
-band_compare: sim/band_compare.cpp src/fit_flat_full.hpp src/band_panel.hpp src/band_omega.hpp src/band_chol.hpp src/hblock_bin.hpp src/fit_flat.hpp src/kernel.hpp src/linalg.hpp src/eigen_bin.hpp src/io.hpp
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ sim/band_compare.cpp $(LDLIBS)
-
-band_check: tests/band_check.cpp src/band_chol.hpp src/band_omega.hpp
-	$(CXX) $(CXXFLAGS) -I$(EIGEN) -o $@ tests/band_check.cpp $(LDLIBS)
-
-.PHONY: clean
-clean:
-	rm -f gcorreml gcorreml_block gcorreml_full gcorreml_single cv_check_single simz simz_band band_compare band_check
-
-# GPU (CUDA): one fat binary for V100 (sm_70), A100 (sm_80), 4090/L40S (sm_89), H100 (sm_90)
 NVCC     ?= nvcc
+EIGEN    ?= /usr/include/eigen3
+LDLIBS   ?= -llapack -lblas
+BASE_CXXFLAGS ?= -O3 -fopenmp -std=c++17 -DEIGEN_DONT_PARALLELIZE
+ISAS     := generic avx2 avx512
+ISA_generic := -march=x86-64 -mtune=generic
+ISA_avx2    := -march=haswell
+ISA_avx512  := -march=skylake-avx512
 GPU_ARCH ?= -gencode arch=compute_70,code=sm_70 -gencode arch=compute_80,code=sm_80 -gencode arch=compute_89,code=sm_89 -gencode arch=compute_90,code=sm_90
-GPU_SRC   = src/gpu/gpu_core.cu src/gpu/band_gpu.cu
-GPU_HDR   = src/gpu/gpu_core.cuh src/gpu/band_gpu.cuh src/gpu/fit_flat_full_gpu.cuh src/gpu/run_full_gpu.cuh $(FULL_DEPS)
-NVFLAGS  ?= -O3 -std=c++17 $(GPU_ARCH) -Xcompiler "-O3 -fopenmp -DEIGEN_DONT_PARALLELIZE"
 
-build_gpu/gcorreml_full_gpu: src/gpu/main_full_gpu.cu $(GPU_SRC) $(GPU_HDR)
-	mkdir -p build_gpu
-	$(NVCC) $(NVFLAGS) -I$(EIGEN) -o $@ src/gpu/main_full_gpu.cu $(GPU_SRC) -lcublas -lcusolver $(LDLIBS) -lgomp
+HDRS     := $(wildcard src/*.hpp)
+GPU_HDRS := $(wildcard src/gpu/*.cuh)
+GPU_SRC  := src/gpu/gpu_core.cu src/gpu/band_gpu.cu
 
-build_gpu/band_gpu_check: tests/band_gpu_check.cpp $(GPU_SRC) $(GPU_HDR)
-	mkdir -p build_gpu
-	$(NVCC) $(NVFLAGS) -I$(EIGEN) -o $@ -x cu tests/band_gpu_check.cpp -x none $(GPU_SRC) -lcublas -lcusolver $(LDLIBS) -lgomp
+# program -> main source
+SRC_gcorreml        := src/main.cpp
+SRC_gcorreml_block  := src/main_block.cpp
+SRC_gcorreml_full   := src/main_full.cpp
+SRC_gcorreml_single := src/main_single.cpp
+SRC_simz            := sim/simz.cpp
+SRC_simz_band       := sim/simz_band.cpp
+SRC_band_compare    := sim/band_compare.cpp
+CPU_PROGS := gcorreml gcorreml_block gcorreml_full gcorreml_single simz simz_band band_compare
+GPU_PROGS := gcorreml_full_gpu
+
+define CPU_RULE
+build/$(1)/$(2): $$(SRC_$(2)) $$(HDRS)
+	@mkdir -p build/$(1)
+	$$(CXX) $$(BASE_CXXFLAGS) $$(ISA_$(1)) -I$$(EIGEN) -o $$@ $$(SRC_$(2)) $$(LDLIBS)
+endef
+define GPU_RULE
+build/$(1)/gcorreml_full_gpu: src/gpu/main_full_gpu.cu $$(GPU_SRC) $$(GPU_HDRS) $$(HDRS)
+	@mkdir -p build/$(1)
+	$$(NVCC) -O3 -std=c++17 $$(GPU_ARCH) -Xcompiler "$$(BASE_CXXFLAGS) $$(ISA_$(1))" -I$$(EIGEN) -o $$@ \
+	  src/gpu/main_full_gpu.cu $$(GPU_SRC) -lcublas -lcusolver $$(LDLIBS) -lgomp
+endef
+$(foreach i,$(ISAS),$(foreach p,$(CPU_PROGS),$(eval $(call CPU_RULE,$(i),$(p)))))
+$(foreach i,$(ISAS),$(eval $(call GPU_RULE,$(i))))
+
+.PHONY: all gpu tests clean
+all: $(foreach i,$(ISAS),$(foreach p,$(CPU_PROGS),build/$(i)/$(p)))
+gpu: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_gpu)
+
+# unit checks, built for the machine at hand
+TEST_FLAGS := $(BASE_CXXFLAGS) -march=native
+tests: build/test/band_check build/test/fm_check build/test/cv_check_single
+build/test/band_check: tests/band_check.cpp $(HDRS)
+	@mkdir -p build/test
+	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
+build/test/fm_check: tests/fm_check.cpp $(HDRS)
+	@mkdir -p build/test
+	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
+build/test/cv_check_single: test/cv_check_single.cpp $(HDRS)
+	@mkdir -p build/test
+	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
+build/test/band_gpu_check: tests/band_gpu_check.cpp $(GPU_SRC) $(GPU_HDRS) $(HDRS)
+	@mkdir -p build/test
+	$(NVCC) -O3 -std=c++17 $(GPU_ARCH) -Xcompiler "$(TEST_FLAGS)" -I$(EIGEN) -o $@ -x cu $< -x none $(GPU_SRC) \
+	  -lcublas -lcusolver $(LDLIBS) -lgomp
+
+clean:
+	rm -rf build

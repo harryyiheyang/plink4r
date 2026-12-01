@@ -1,0 +1,21 @@
+#!/bin/bash
+# Run a gcorreml tool from the best build this CPU supports (build/avx512, build/avx2, build/generic).
+#   gcorreml_run PROGRAM [ARGS...]       e.g. gcorreml_run gcorreml_full_gpu --eigen DIR ...
+# GCORREML_SIMD=avx512|avx2|generic caps the choice (as PLINK4R_SIMD does for plink4r).
+# GCORREML_RUN_VERBOSE=1 prints the chosen build on stderr.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+prog=${1:?usage: gcorreml_run PROGRAM [ARGS...]}
+shift
+flags=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true)
+has() { [[ " $flags " == *" $1 "* ]]; }
+best=generic
+if has avx2 && has fma; then best=avx2; fi
+if [[ $best == avx2 ]] && has avx512f && has avx512dq && has avx512bw && has avx512vl; then best=avx512; fi
+rank() { case $1 in generic) echo 0 ;; avx2) echo 1 ;; avx512) echo 2 ;; *) echo "gcorreml_run: unknown level $1" >&2; exit 2 ;; esac; }
+cap=${GCORREML_SIMD:-avx512}
+if (( $(rank "$cap") < $(rank "$best") )); then best=$cap; fi
+bin="$here/build/$best/$prog"
+[[ -x $bin ]] || { echo "gcorreml_run: $bin not built (make all / make gpu)" >&2; exit 2; }
+[[ ${GCORREML_RUN_VERBOSE:-0} == 1 ]] && echo "gcorreml_run: $bin" >&2
+exec "$bin" "$@"
