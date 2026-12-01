@@ -66,7 +66,7 @@ Args parse(int argc, char** argv) {
         "        [--out prefix] [--thresh x] [--threads n]\n"
         "        [--mix-v 1,10,100] [--mix-share 45,35,20]\n"
         "        [--phi-grid 1e-4,3e-4,1e-3,3e-3,1e-2,3e-2,1e-1,3e-1,1] [--cv-folds 5] [--cv-patience 2]\n"
-        "        [--maxit 60] [--tol 1e-8]");
+        "        [--maxit 60] [--tol 1e-6]");
   if (a.so.mix_v.size() != a.so.mix_share.size()) throw std::runtime_error("--mix-v and --mix-share differ in length");
   if (a.so.phi_grid.empty()) throw std::runtime_error("--phi-grid is empty");
   if (a.so.cv_folds < 2) throw std::runtime_error("--cv-folds must be at least 2");

@@ -9,13 +9,14 @@
 // a Gram matrix in the P inner product, so it is PSD. Each line-search trial evaluates the full
 // terms pass; the accepted trial is next iteration's pass, and the LOBO jackknife reuses the
 // final one, so no point is ever evaluated twice.
-// Memory layout is genome-scale: Y is stored once per block in float (the eigen.bin payload) and
-// F(tau), Z = Y'Q and the thin pieces are built on the fly, so nothing quadratic in k is kept
-// across blocks.
+// Memory layout is genome-scale: Y is stored once per block in 16 bits (the eigen.bin payload,
+// y16.hpp) and F(tau), Z = Y'Q and the thin pieces are built on the fly, so nothing quadratic in k
+// is kept across blocks.
 #ifndef GCORREML_FIT_STRAT_HPP
 #define GCORREML_FIT_STRAT_HPP
 
 #include "kernel.hpp"
+#include "y16.hpp"
 
 namespace gcorreml {
 
@@ -34,7 +35,7 @@ struct StratOpts {
 
 struct BlockData {
   VectorXd lam;        // k
-  Eigen::MatrixXf Yf;  // k x m: Lam^{1/2} U', float (the eigen.bin precision)
+  Y16 Y;               // k x m: Lam^{1/2} U', 16-bit (the eigen.bin payload)
   MatrixXd W;          // k x T whitened scores
   MatrixXd Ac;         // m x C annotations, centered at the global means
 };
@@ -64,7 +65,7 @@ inline bool block_F(const BlockData& bd, const VectorXd& tau, MatrixXd& F) {
   VectorXd d = VectorXd::Ones(bd.Ac.rows());
   if (tau.size() > 0) d += bd.Ac * tau;
   if ((d.array() <= 1e-8).any()) return false;
-  const MatrixXd Yd = bd.Yf.cast<double>();
+  const MatrixXd Yd = bd.Y.to_double();
   F.noalias() = Yd * d.asDiagonal() * Yd.transpose();
   return true;
 }
@@ -114,8 +115,8 @@ inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const Ma
   if (C > 0) {
     const int K = static_cast<int>(mu.size());
     MatrixXd Z;  // m x k: Y' Q, so A_c = Z' diag(a_c) Z (never formed)
-    if (tau0) Z = bd.Yf.cast<double>().transpose();
-    else Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
+    if (tau0) Z = bd.Y.to_double().transpose();
+    else Z.noalias() = bd.Y.to_double().transpose() * Q;
     // diag(A_c) for every c at once: dAll(i, c) = sum_j a_jc Z(j, i)^2
     MatrixXd dAll(K, C);
     {

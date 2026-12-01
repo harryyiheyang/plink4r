@@ -128,8 +128,8 @@ inline int run(int argc, char** argv) try {
   std::vector<MatrixXd> W(B);
 #pragma omp parallel for schedule(dynamic) num_threads(a.threads) reduction(+ : m_tot)
   for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(a.eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin",
-                                     a.thresh);
+    EigenBlock16 eb = read_eigen_block16(a.eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin",
+                                         a.thresh);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": eigen.bin rows " +
                                std::to_string(eb.m) + " != snp table rows " + std::to_string(panel.snp[b].size()));
@@ -137,14 +137,13 @@ inline int run(int argc, char** argv) try {
     MatrixXd Z(eb.m, T);
     for (int t = 0; t < T; ++t)
       for (int i = 0; i < eb.m; ++i) Z(i, t) = ss[t].z[b][i];
-    MatrixXd w = eb.U.transpose() * Z;
-    for (int i = 0; i < eb.k; ++i) w.row(i) /= std::sqrt(eb.lam[i]);
+    const MatrixXd w = project16(eb, Z);
     lam[b] = eb.lam;
     W[b] = w;
     bd[b].lam = eb.lam;
     bd[b].W = w;
     if (C > 0) {
-      bd[b].Yf = (eb.lam.cwiseSqrt().asDiagonal() * eb.U.transpose()).cast<float>();
+      bd[b].Y = std::move(eb.Y);
       bd[b].Ac.resize(eb.m, C);
       for (int i = 0; i < eb.m; ++i)
         for (int c = 0; c < C; ++c) bd[b].Ac(i, c) = panel.annot[b][i][c];

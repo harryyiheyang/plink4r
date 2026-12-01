@@ -72,10 +72,9 @@ gcorreml_full --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
 Checks: `tests/band_check.cpp` (`make band_check`) compares Omega, the window identity
 logdet(completion) = sum logdet(3-windows) - sum logdet(2-overlaps), the banded Cholesky, solves and
 selected inverse with dense algebra. `sim/simz_band.cpp` simulates with the Markov-completed LD,
-`sim/band_compare.cpp` fits replicates with blocks only and with the exact likelihood (dense, one
-chromosome). On chr22 blocks 1271-1276 (28,930 SNPs, 2 replicates, 10 traits) the block fit gives h2
-+11.4% and intercepts +0.24 too high, the exact fit -0.3% and +0.001; `gcorreml_full` matches the
-dense exact fit to 1e-5 in gcov.
+`sim/band_compare.cpp` fits replicates with `gcorreml_block` (blocks only) and with `gcorreml_full`.
+On chr22 blocks 1271-1276 (28,930 SNPs, 2 replicates, 10 traits) the block fit gives h2 +11.4% and
+intercepts +0.24 too high, the full fit -0.3% and +0.001.
 
 ## Single trait: `gcorreml_single`
 
@@ -84,7 +83,7 @@ gcorreml_single --eigen DIR --snps snp_table.tsv --sumstats trait.ma --annot-col
          [--out prefix] [--threads n] [--thresh x]
          [--mix-v 1,10,100] [--mix-share 45,35,20]
          [--phi-grid 1e-4,3e-4,1e-3,3e-3,1e-2,3e-2,1e-1,3e-1,1] [--cv-folds 5] [--cv-patience 2]
-         [--maxit 60] [--tol 1e-8]
+         [--maxit 60] [--tol 1e-6]
 ```
 
 The stratified model with one trait, in its own module (`src/fit_strat_single.hpp`) and entry
@@ -124,7 +123,7 @@ is the computation and how the shrinkage is set.
 - `src/kernel.hpp` the per-eigenpair Gaussian unit (likelihood, score, expected information).
 - `src/fit_flat.hpp` the flat model; `src/fit_strat.hpp` the stratified model (one k x k
   eigendecomposition per block per iteration; genome-scale memory: Y = Lam^{1/2} U' is kept in
-  float per block and F(tau), A_c are rebuilt on the fly, nothing k x k is stored across blocks).
+  16 bits per block (the eigen.bin payload) and F(tau), A_c are rebuilt on the fly, nothing k x k is stored across blocks).
 - `src/run_block.hpp` the block command line (`src/main_block.cpp`), `src/run_full.hpp` the full
   one (`src/main_full.cpp`), `src/main.cpp` the dispatcher.
 - Cross-block LD: `src/hblock_bin.hpp` the H reader, `src/band_chol.hpp` block-banded matrices

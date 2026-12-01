@@ -93,8 +93,8 @@ inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
   MatrixXd U = (v * X).cwiseProduct(Dmat) * X.transpose();  // K x T, rows u_i
 
   MatrixXd Z;  // m x k
-  if (tau0) Z = bd.Yf.cast<double>().transpose();
-  else Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
+  if (tau0) Z = bd.Y.to_double().transpose();
+  else Z.noalias() = bd.Y.to_double().transpose() * Q;
 
   // kernel SNP weights from the uncentered annotations
   MatrixXd Aw(m, NK);

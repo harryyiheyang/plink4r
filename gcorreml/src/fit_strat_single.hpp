@@ -20,17 +20,16 @@
 #include <limits>
 #include <omp.h>
 #include "linalg.hpp"
+#include "y16.hpp"
 
 extern "C" {
-void dsyrk_(const char* uplo, const char* trans, const int* n, const int* k, const double* alpha,
-            const double* a, const int* lda, const double* beta, double* c, const int* ldc);
 void ssyrk_(const char* uplo, const char* trans, const int* n, const int* k, const float* alpha,
             const float* a, const int* lda, const float* beta, float* c, const int* ldc);
-void dpotrf_(const char* uplo, const int* n, double* a, const int* lda, int* info);
-void dtrsm_(const char* side, const char* uplo, const char* transa, const char* diag, const int* m,
-            const int* n, const double* alpha, const double* a, const int* lda, double* b, const int* ldb);
-void dtrsv_(const char* uplo, const char* trans, const char* diag, const int* n, const double* a,
-            const int* lda, double* x, const int* incx);
+void spotrf_(const char* uplo, const int* n, float* a, const int* lda, int* info);
+void strsm_(const char* side, const char* uplo, const char* transa, const char* diag, const int* m,
+            const int* n, const float* alpha, const float* a, const int* lda, float* b, const int* ldb);
+void strsv_(const char* uplo, const char* trans, const char* diag, const int* n, const float* a,
+            const int* lda, float* x, const int* incx);
 void ssymm_(const char* side, const char* uplo, const int* m, const int* n, const float* alpha,
             const float* a, const int* lda, const float* b, const int* ldb, const float* beta, float* c,
             const int* ldc);
@@ -39,14 +38,14 @@ void ssymm_(const char* side, const char* uplo, const int* m, const int* n, cons
 namespace gcorreml {
 
 struct SingleBlock {
-  Eigen::MatrixXf Yf;  // k x m: Lam^{1/2} U'
+  Y16 Y;               // k x m: Lam^{1/2} U', 16-bit (the eigen.bin payload)
   VectorXd w;          // k whitened scores
   Eigen::MatrixXf Ac;  // m x C annotations, centered at the global means
 };
 
 struct SingleOpts {
   int maxit = 60;
-  double tol = 1e-8;
+  double tol = 1e-6;  // relative change of the objective; above the FP32 noise of the block passes
   int threads = 1;
   std::vector<double> mix_v = {1.0, 10.0, 100.0};      // variance grid  [PI's call]
   std::vector<double> mix_share = {45.0, 35.0, 20.0};  // total-variance shares [PI's call]
@@ -81,10 +80,9 @@ struct SingleTerms {
 };
 
 inline SingleTerms single_terms(const SingleBlock& bd, const VectorXd& theta) {
-  const int k = static_cast<int>(bd.Yf.rows()), m = static_cast<int>(bd.Yf.cols());
+  const int k = bd.Y.k, m = bd.Y.m;
   const int C = static_cast<int>(theta.size()) - 2, np = C + 2, c1 = C + 1;
   const double g = theta[C], e = theta[C + 1];
-  const double one = 1.0, zero = 0.0;
   const float onef = 1.0f, zerof = 0.0f;
   const int inc = 1;
   SingleTerms r;
@@ -94,27 +92,33 @@ inline SingleTerms single_terms(const SingleBlock& bd, const VectorXd& theta) {
   if (C > 0) d += bd.Ac.cast<double>() * theta.head(C);
   if (g <= 0 || e <= 0 || (d.array() <= 1e-8).any()) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
 
+  // FP32 workspace: the block's Y expanded from 16 bits (one k x m buffer, expanded twice), all
+  // products, the Cholesky factor and the solves in FP32 (FP32 accumulation); sums over blocks in double.
+  Eigen::MatrixXf Yt;
+  bd.Y.to_float(Yt);
+
   // V = g Y diag(d) Y' + e I and its Cholesky factor (lower triangle of V)
-  MatrixXd Yt = bd.Yf.cast<double>() * (g * d).cwiseSqrt().asDiagonal();
-  MatrixXd V(k, k);
-  dsyrk_("L", "N", &k, &m, &one, Yt.data(), &k, &zero, V.data(), &k);
-  V.diagonal().array() += e;
+  Yt = Yt * (g * d).cwiseSqrt().cast<float>().asDiagonal();
+  Eigen::MatrixXf V(k, k);
+  ssyrk_("L", "N", &k, &m, &onef, Yt.data(), &k, &zerof, V.data(), &k);
+  V.diagonal().array() += static_cast<float>(e);
   int info = 0;
-  dpotrf_("L", &k, V.data(), &k, &info);
+  spotrf_("L", &k, V.data(), &k, &info);
   if (info != 0) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
   double logdet = 0;
-  for (int i = 0; i < k; ++i) logdet += 2.0 * std::log(V(i, i));
+  for (int i = 0; i < k; ++i) logdet += 2.0 * std::log(static_cast<double>(V(i, i)));
 
   // Yt = L^{-1} Y, a = L^{-1} w
-  Yt = bd.Yf.cast<double>();
-  dtrsm_("L", "L", "N", "N", &k, &m, &one, V.data(), &k, Yt.data(), &k);
-  VectorXd a = bd.w;
-  dtrsv_("L", "N", "N", &k, V.data(), &k, a.data(), &inc);
-  r.ll = -0.5 * (logdet + a.squaredNorm());
-  const VectorXd h = Yt.colwise().squaredNorm().transpose();  // H_jj = y_j' V^{-1} y_j
-  const VectorXd u = Yt.transpose() * a;                      // Y' V^{-1} w
-  VectorXd pw = a;
-  dtrsv_("L", "T", "N", &k, V.data(), &k, pw.data(), &inc);   // V^{-1} w
+  bd.Y.to_float(Yt);
+  strsm_("L", "L", "N", "N", &k, &m, &onef, V.data(), &k, Yt.data(), &k);
+  Eigen::VectorXf a = bd.w.cast<float>();
+  strsv_("L", "N", "N", &k, V.data(), &k, a.data(), &inc);
+  r.ll = -0.5 * (logdet + a.cast<double>().squaredNorm());
+  const VectorXd h = Yt.colwise().squaredNorm().transpose().cast<double>();  // H_jj = y_j' V^{-1} y_j
+  const VectorXd u = (Yt.transpose() * a).cast<double>();                    // Y' V^{-1} w
+  Eigen::VectorXf pwf = a;
+  strsv_("L", "T", "N", &k, V.data(), &k, pwf.data(), &inc);                 // V^{-1} w
+  const VectorXd pw = pwf.cast<double>();
 
   // scores
   const VectorXd q = h - u.cwiseAbs2();
@@ -124,13 +128,9 @@ inline SingleTerms single_terms(const SingleBlock& bd, const VectorXd& theta) {
   const double trP = (k - g * dh) / e;
   r.sc[C + 1] = -0.5 * (trP - pw.squaredNorm());
 
-  // expected information: X' (H o H) X / 2 with X = [g Ac, d]; single precision is enough here
+  // expected information: X' (H o H) X / 2 with X = [g Ac, d]
   Eigen::MatrixXf H(m, m);
-  {
-    const Eigen::MatrixXf Ytf = Yt.cast<float>();
-    Yt.resize(0, 0);
-    ssyrk_("L", "T", &m, &k, &onef, Ytf.data(), &k, &zerof, H.data(), &m);
-  }
+  ssyrk_("L", "T", &m, &k, &onef, Yt.data(), &k, &zerof, H.data(), &m);
   for (int j = 0; j < m; ++j) {
     float* col = H.data() + static_cast<std::size_t>(j) * m;
     for (int i = j; i < m; ++i) col[i] *= col[i];

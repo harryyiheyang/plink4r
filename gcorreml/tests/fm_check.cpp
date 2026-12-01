@@ -30,8 +30,8 @@ int main() {
   VectorXd lam(k);
   for (int i = 0; i < k; ++i) lam[i] = 0.3 + std::abs(N01(rng));
   BlockData bd;
-  bd.Yf = (lam.cwiseSqrt().asDiagonal() * Uo.transpose()).cast<float>();
-  const MatrixXd Y = bd.Yf.cast<double>();  // the double view of the float payload
+  bd.Y = Y16::from(lam.cwiseSqrt().asDiagonal() * Uo.transpose());
+  const MatrixXd Y = bd.Y.to_double();  // the double view of the 16-bit payload
   bd.lam = (Y * Y.transpose()).diagonal();  // consistent with the float Y
   bd.W = randn(k, T);
   MatrixXd Araw(m, C);

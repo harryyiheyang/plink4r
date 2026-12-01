@@ -32,19 +32,18 @@ inline SingleData load_single(const std::string& eigen_dir, const std::string& s
   D.blocks.resize(B); D.lam.resize(B); D.W.resize(B);
 #pragma omp parallel for schedule(dynamic) num_threads(threads) reduction(+ : m_tot)
   for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", thresh);
+    EigenBlock16 eb = read_eigen_block16(eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", thresh);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": eigen.bin rows " +
                                std::to_string(eb.m) + " != snp table rows " + std::to_string(panel.snp[b].size()));
     m_tot += eb.m;
-    VectorXd z(eb.m);
-    for (int i = 0; i < eb.m; ++i) z[i] = ss.z[b][i];
-    VectorXd w = eb.U.transpose() * z;
-    w.array() /= eb.lam.array().sqrt();
+    MatrixXd z(eb.m, 1);
+    for (int i = 0; i < eb.m; ++i) z(i, 0) = ss.z[b][i];
+    const VectorXd w = project16(eb, z).col(0);
     D.lam[b] = eb.lam;
     D.W[b] = w;
     D.blocks[b].w = w;
-    D.blocks[b].Yf = (eb.lam.cwiseSqrt().asDiagonal() * eb.U.transpose()).cast<float>();
+    D.blocks[b].Y = std::move(eb.Y);
     D.blocks[b].Ac.resize(eb.m, C);
     for (int i = 0; i < eb.m; ++i)
       for (int c = 0; c < C; ++c) D.blocks[b].Ac(i, c) = static_cast<float>(panel.annot[b][i][c]);

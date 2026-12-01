@@ -92,8 +92,8 @@ inline FmBlockScore fm_block_score(const BlockData& bd, const VectorXd& tau, con
   r.s_nuis.segment(C, 2 * p) = t.sc;
   const int K = static_cast<int>(mu.size());
   MatrixXd Z;
-  if (tau0) Z = bd.Yf.cast<double>().transpose();
-  else Z.noalias() = bd.Yf.cast<double>().transpose() * Q;
+  if (tau0) Z = bd.Y.to_double().transpose();
+  else Z.noalias() = bd.Y.to_double().transpose() * Q;
   MatrixXd dAll(K, C);
   dAll.noalias() = Z.cwiseAbs2().transpose() * bd.Ac;
   MatrixXd t1;  // m x T

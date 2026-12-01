@@ -1,11 +1,8 @@
-// Study tool: the flat gcorREML fit of simulated replicates under two LD treatments of the same
-// whitened projections w (per block, as in gcorreml), both through fit_flat on "pseudo-blocks":
-//   diag  : blocks independent, Cov(w_b) = E (x) I + G (x) Lam_b                       (gcorreml now)
-//   exact : one pseudo-block per chain, the Markov-completion likelihood
-//           Cov(Om w) = E (x) Om + G (x) Lam; with N = Lam^{-1/2} Om Lam^{-1/2} = Q Theta Q',
-//           y = Theta^{-1/2} Q' Lam^{-1/2} Om w has Cov = E (x) I + G (x) Theta^{-1}
-// The exact treatment forms N densely, so it is meant for chains of up to a few tens of thousands
-// of eigenpairs (one chromosome).
+// Study tool: the flat gcorREML fit of simulated replicates under the two LD paths of gcorreml,
+// on the same whitened projections w:
+//   diag : gcorreml_block, blocks independent, Cov(w_b) = E (x) I + G (x) Lam_b
+//   full : gcorreml_full, the Markov-completed cross-block LD, Cov(Om w) = E (x) Om + G (x) Lam
+//          (started at the diag fit, as gcorreml_full does)
 // usage: band_compare --eigen DIR --snps snp_table.tsv --ma-prefix P --seeds a,b --out file
 //        [--threads n] [--ridge 0] [--maxit 60] [--tol 1e-8]
 //   reads P_r<seed>_t<t>.ma for every seed in a..b and every trait t present for seed a.
@@ -14,6 +11,7 @@
 #include "../src/band_panel.hpp"
 #include "../src/eigen_bin.hpp"
 #include "../src/fit_flat.hpp"
+#include "../src/fit_flat_full.hpp"
 #include "../src/io.hpp"
 #include "../src/linalg.hpp"
 
@@ -67,24 +65,6 @@ int main(int argc, char** argv) try {
   std::vector<LdChain> chains = read_ld_chains(eigen_dir, panel.blocks, kk, ridge, threads);
   const int NC = static_cast<int>(chains.size());
   std::cerr << "panel: " << B << " blocks, " << NC << " chain(s), T=" << T << "; read " << secs(t0) << " s\n";
-  if (openblas_set_num_threads) openblas_set_num_threads(threads);
-
-  // exact: dense N = Lam^{-1/2} Om Lam^{-1/2} per chain, eigendecomposed once
-  auto tx = clk::now();
-  std::vector<MatrixXd> Qc(NC);
-  std::vector<VectorXd> theta(NC), isl(NC);  // eigenvalues of N; Lam^{-1/2} stacked
-  for (int c = 0; c < NC; ++c) {
-    const LdChain& ch = chains[c];
-    isl[c].resize(ch.Om.dim());
-    for (std::size_t i = 0; i < ch.idx.size(); ++i)
-      isl[c].segment(ch.Om.off[i], ch.k[i]) = eb[ch.idx[i]].lam.cwiseSqrt().cwiseInverse();
-    Qc[c] = band_dense(ch.Om);
-    Qc[c] = isl[c].asDiagonal() * Qc[c] * isl[c].asDiagonal();
-    eigh_inplace(Qc[c], theta[c]);
-    if (theta[c].minCoeff() <= 0) throw std::runtime_error("N not positive definite");
-  }
-  std::cerr << "exact: eigendecomposition " << secs(tx) << " s\n";
-
   if (openblas_set_num_threads) openblas_set_num_threads(1);
 
   std::ofstream os(out);
@@ -112,37 +92,34 @@ int main(int argc, char** argv) try {
       for (std::size_t i = 0; i < ch.idx.size(); ++i) X.middleRows(ch.Om.off[i], ch.k[i]) = W[ch.idx[i]];
       return X;
     };
-    auto report = [&](const char* name, const std::vector<VectorXd>& lam, const std::vector<MatrixXd>& Wp) {
-      auto tf = clk::now();
-      FlatFit f = fit_flat(lam, Wp, T, maxit, tol, threads);
-      const double sec = secs(tf);
+    auto report = [&](const char* name, const MatrixXd& G, const MatrixXd& E, const MatrixXd& cov_ml, int iters,
+                      double sec) {
       auto vidx = [&](int s, int t) { return s * T - s * (s - 1) / 2 + (t - s); };
       for (int s = 0; s < T; ++s)
         for (int t = s; t < T; ++t) {
           const double sca = m_tot / std::sqrt(n[s] * n[t]);
           const int ag = vidx(s, t), ae = vh.p + vidx(s, t);
-          os << sd << "\t" << name << "\t" << s + 1 << "\t" << t + 1 << "\t" << sca * f.G(s, t) << "\t"
-             << sca * std::sqrt(std::max(f.cov_ml(ag, ag), 0.0)) << "\t" << f.E(s, t) << "\t"
-             << std::sqrt(std::max(f.cov_ml(ae, ae), 0.0)) << "\t" << f.iters << "\t" << sec << "\n";
+          os << sd << "\t" << name << "\t" << s + 1 << "\t" << t + 1 << "\t" << sca * G(s, t) << "\t"
+             << sca * std::sqrt(std::max(cov_ml(ag, ag), 0.0)) << "\t" << E(s, t) << "\t"
+             << std::sqrt(std::max(cov_ml(ae, ae), 0.0)) << "\t" << iters << "\t" << sec << "\n";
         }
     };
-    {  // diag
-      std::vector<VectorXd> lam(B);
-      for (int b = 0; b < B; ++b) lam[b] = eb[b].lam;
-      report("diag", lam, W);
+    std::vector<VectorXd> lam(B);
+    for (int b = 0; b < B; ++b) lam[b] = eb[b].lam;
+    auto td = clk::now();
+    const FlatFit fd = fit_flat(lam, W, T, maxit, tol, threads);
+    report("diag", fd.G, fd.E, fd.cov_ml, fd.iters, secs(td));
+    std::vector<FullChain> fc(NC);
+    for (int c = 0; c < NC; ++c) {
+      fc[c].Om = chains[c].Om;
+      fc[c].lam.resize(chains[c].Om.dim());
+      for (std::size_t i = 0; i < chains[c].idx.size(); ++i)
+        fc[c].lam.segment(chains[c].Om.off[i], chains[c].k[i]) = eb[chains[c].idx[i]].lam;
+      fc[c].X = band_symv(chains[c].Om, stacked(c));
     }
-    {  // exact
-      std::vector<VectorXd> lam(NC);
-      std::vector<MatrixXd> Wp(NC);
-      for (int c = 0; c < NC; ++c) {
-        MatrixXd Y = isl[c].asDiagonal() * band_symv(chains[c].Om, stacked(c));
-        Y = Qc[c].transpose() * Y;
-        Y = theta[c].cwiseSqrt().cwiseInverse().asDiagonal() * Y;
-        Wp[c] = Y;
-        lam[c] = theta[c].cwiseInverse();
-      }
-      report("exact", lam, Wp);
-    }
+    auto tu = clk::now();
+    const FlatFullFit fu = fit_flat_full(fc, fd.G, fd.E, maxit, tol, threads);
+    report("full", fu.G, fu.E, fu.cov_ml, fu.iters, secs(tu));
     os.flush();
     std::cerr << "seed " << sd << " done, " << secs(t0) << " s total\n";
   }
