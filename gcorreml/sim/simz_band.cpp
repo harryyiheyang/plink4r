@@ -7,6 +7,7 @@
 // so Cov(w) = E (x) Om^{-1} + G (x) Om^{-1} Y D Y' Om^{-1}; z_b = U_b Lam_b^{1/2} w_b, which gcorreml
 // projects back to w_b exactly. --reps R writes replicates seed .. seed+R-1 from one LD setup.
 // Truth (Omega, E, tau, n) is fixed inside and written next to the .ma files.
+// --noise-rescale 0 leaves the noise g as drawn (default 1: sum g g' / k = E exactly in every replicate).
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -26,6 +27,7 @@ int main(int argc, char** argv) try {
   int seed = 1, threads = 4;
   int reps = 1;
   double ridge = 0;  // added to every LD window before inversion
+  int noise_rescale = 1;  // 1: exact noise standardization (sum g g' / k = E); 0: g as drawn
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
     auto need = [&]() -> std::string {
@@ -39,10 +41,11 @@ int main(int argc, char** argv) try {
     else if (k == "--threads") threads = std::stoi(need());
     else if (k == "--reps") reps = std::stoi(need());
     else if (k == "--ridge") ridge = std::stod(need());
+    else if (k == "--noise-rescale") noise_rescale = std::stoi(need());
     else throw std::runtime_error("unknown option " + k);
   }
   if (eigen_dir.empty() || snps.empty())
-    throw std::runtime_error("usage: simz_band --eigen DIR --snps snp_table.tsv --out prefix [--seed s] [--reps r] [--threads n] [--ridge 0]");
+    throw std::runtime_error("usage: simz_band --eigen DIR --snps snp_table.tsv --out prefix [--seed s] [--reps r] [--threads n] [--ridge 0] [--noise-rescale 1]");
 
   // the truth  [my call]
   const int T = 10, C = 3;
@@ -150,7 +153,8 @@ int main(int argc, char** argv) try {
     k_tot += Gb[b].rows();
   }
   const MatrixXd Mb = Lo * MatrixXd(Eigen::LLT<MatrixXd>(S).matrixL()).inverse();
-  const MatrixXd Mg = Le * MatrixXd(Eigen::LLT<MatrixXd>(Sg / k_tot).matrixL()).inverse();
+  const MatrixXd Mg = noise_rescale ? MatrixXd(Le * MatrixXd(Eigen::LLT<MatrixXd>(Sg / k_tot).matrixL()).inverse())
+                                    : MatrixXd(MatrixXd::Identity(T, T));  // 0: g as drawn, rows N(0, E)
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
     Bb[b] = Bb[b] * Mb.transpose();  // sum beta beta' = Omega exactly
