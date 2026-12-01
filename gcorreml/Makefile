@@ -38,3 +38,18 @@ band_check: tests/band_check.cpp src/band_chol.hpp src/band_omega.hpp
 .PHONY: clean
 clean:
 	rm -f gcorreml gcorreml_block gcorreml_full gcorreml_single cv_check_single simz simz_band band_compare band_check
+
+# GPU (CUDA): one fat binary for V100 (sm_70), A100 (sm_80), 4090/L40S (sm_89), H100 (sm_90)
+NVCC     ?= nvcc
+GPU_ARCH ?= -gencode arch=compute_70,code=sm_70 -gencode arch=compute_80,code=sm_80 -gencode arch=compute_89,code=sm_89 -gencode arch=compute_90,code=sm_90
+GPU_SRC   = src/gpu/gpu_core.cu src/gpu/band_gpu.cu
+GPU_HDR   = src/gpu/gpu_core.cuh src/gpu/band_gpu.cuh src/gpu/fit_flat_full_gpu.cuh src/gpu/run_full_gpu.cuh $(FULL_DEPS)
+NVFLAGS  ?= -O3 -std=c++17 $(GPU_ARCH) -Xcompiler "-O3 -fopenmp -DEIGEN_DONT_PARALLELIZE"
+
+build_gpu/gcorreml_full_gpu: src/gpu/main_full_gpu.cu $(GPU_SRC) $(GPU_HDR)
+	mkdir -p build_gpu
+	$(NVCC) $(NVFLAGS) -I$(EIGEN) -o $@ src/gpu/main_full_gpu.cu $(GPU_SRC) -lcublas -lcusolver $(LDLIBS) -lgomp
+
+build_gpu/band_gpu_check: tests/band_gpu_check.cpp $(GPU_SRC) $(GPU_HDR)
+	mkdir -p build_gpu
+	$(NVCC) $(NVFLAGS) -I$(EIGEN) -o $@ -x cu tests/band_gpu_check.cpp -x none $(GPU_SRC) -lcublas -lcusolver $(LDLIBS) -lgomp
