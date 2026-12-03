@@ -23,7 +23,7 @@ int main(int argc, char** argv) try {
   std::vector<std::string> cols;
   double thresh = 0.995;    // eigen cutoff (as gcorreml_single_mcp --thresh)
   int dense_min = 64;       // as gcorreml_single_mcp --dense-min
-  int band = 2;             // neighbours on each side [PI: B, "|t - v| <= 2"]
+  int band = 1;             // neighbours on each side; 1 matches 2 on the 9 genome-wide replicates [PI: "我可能以后都不存3x3"]
   double band_scale = 1.0;  // multiplies the cross-block LD (0: block-diagonal kernels, for checks)
   int threads = 0;
   for (int i = 1; i < argc; ++i) {
@@ -46,7 +46,7 @@ int main(int argc, char** argv) try {
   if (eigen_dir.empty() || snps.empty() || out.empty() || cols.empty())
     throw std::runtime_error(
         "usage: gcorreml_xkernel --eigen PANEL_DIR --snps snp_table.tsv --annot-cols c1,c2,... --out DIR\n"
-        "        [--thresh 0.995] [--dense-min 64] [--band 2] [--band-scale 1] [--threads n]");
+        "        [--thresh 0.995] [--dense-min 64] [--band 1] [--band-scale 1] [--threads n]");
   if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
   const Panel panel = read_panel(snps, cols);
   const int B = static_cast<int>(panel.blocks.size()), K = static_cast<int>(cols.size());

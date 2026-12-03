@@ -54,27 +54,23 @@ Args parse(int argc, char** argv) {
     else if (k == "--threads") a.threads = std::stoi(need(i));
     else if (k == "--maxit") a.ao.maxit = std::stoi(need(i));
     else if (k == "--newton-tol") a.ao.newton_tol = std::stod(need(i));
-    else if (k == "--mcp-lambda") a.ao.lambda = std::stod(need(i));
     else if (k == "--mcp-gamma") a.ao.gamma = std::stod(need(i));
-    else if (k == "--mcp-se") { const std::string v = need(i); a.ao.marginal_se = v == "marginal"; if (v != "marginal" && v != "conditional") throw std::runtime_error("--mcp-se: conditional or marginal"); }
     else if (k == "--threshold") a.ao.threshold = need(i);
     else if (k == "--alpha") a.ao.alpha = std::stod(need(i));
-    else if (k == "--p-floor") a.ao.p_floor = std::stod(need(i));
     else if (k == "--cbh-rounds") a.ao.cbh_rounds = std::stoi(need(i));
     else if (k == "--cd-sweeps") a.ao.cd_sweeps = std::stoi(need(i));
     else if (k == "--step-init") a.ao.step_init = std::stod(need(i));
     else if (k == "--step-min") a.ao.step_min = std::stod(need(i));
     else if (k == "--step-max") a.ao.step_max = std::stod(need(i));
-    else if (k == "--fix-intercept") a.ao.fix_intercept = std::stoi(need(i)) != 0;
     else throw std::runtime_error("unknown option " + k);
   }
   if (a.eigen_dir.empty() || a.snps.empty() || a.sumstats.empty() || a.kernels.empty() || a.annot_cols.empty())
     throw std::runtime_error(
         "usage: gcorreml_single_mcp --eigen DIR --snps snp_table.tsv --sumstats trait.ma --kernels XK_DIR --annot-cols c1,c2,...\n"
         "        [--out prefix] [--thresh 0.995 (0: all stored)] [--threads n] [--maxit 100] [--newton-tol 1e-3]\n"
-        "        [--mcp-lambda 0 (by --threshold)] [--threshold bh|by|bonferroni|universal] [--alpha 0.05] [--p-floor 0.01]\n"
-        "        [--mcp-gamma 2] [--mcp-se conditional|marginal] [--cbh-rounds 10]\n"
-        "        [--cd-sweeps 200] [--fix-intercept 0] [--step-init 1] [--step-min 0.1] [--step-max 1]");
+        "        [--threshold bh|by|bonferroni|universal] [--alpha 0.01]\n"
+        "        [--mcp-gamma 2] [--cbh-rounds 10]\n"
+        "        [--cd-sweeps 200] [--step-init 1] [--step-min 0.1] [--step-max 1]");
   return a;
 }
 
@@ -177,7 +173,7 @@ int main(int argc, char** argv) try {
   std::cerr << "after fit: " << mem_now() << "\n";
   std::cerr << "MCP fit: " << secs(t1) << " s (" << fit.iters << " steps, " << fit.passes << " passes over the data), "
             << nsel << " of " << K << " annotations selected; lambda " << fit.lambda << ", gamma " << fit.gamma
-            << ", c_min " << fit.c_min << ", threshold " << a.ao.threshold  << ", standard error " << (a.ao.marginal_se ? "marginal" : "conditional")
+            << ", c_min " << fit.c_min << ", threshold " << a.ao.threshold  << ", standard error conditional"
             << "; conditional BH cutoff " << fit.lambda_c << " after " << fit.cbh_rounds << " refits (passes per fit:";
   for (int r : fit.round_passes) std::cerr << " " << r;
   std::cerr << "; " << fit.pass_secs << " s in the passes; thread seconds: blocks " << fit.cpu_block << ", of which Cholesky+inverse "
@@ -209,10 +205,10 @@ int main(int argc, char** argv) try {
   for (int i = 0; i < np; ++i) D.col(i) = derive(VectorXd::Unit(np, i));
   const VectorXd se = (D * fit.cov * D.transpose()).diagonal().cwiseMax(0.0).cwiseSqrt();
   std::ofstream sum(a.out + "_summary.tsv");
-  sum << "h2\th2_se\tintercept\tintercept_se\tloglik\tobjective\titers\tpasses\tn_selected\tlambda\tgamma\tc_min\tse_scale\tthreshold\tfix_intercept\tlambda_cond\tcbh_rounds\n"
+  sum << "h2\th2_se\tintercept\tintercept_se\tloglik\tobjective\titers\tpasses\tn_selected\tlambda\tgamma\tc_min\tthreshold\tlambda_cond\tcbh_rounds\n"
       << hat[0] << "\t" << se[0] << "\t" << hat[1] << "\t" << se[1] << "\t" << fit.ll << "\t" << fit.obj
       << "\t" << fit.iters << "\t" << fit.passes << "\t" << nsel << "\t" << fit.lambda << "\t" << fit.gamma << "\t"
-      << fit.c_min << "\t" << (a.ao.marginal_se ? "marginal" : "conditional") << "\t" << a.ao.threshold << "\t" << a.ao.fix_intercept << "\t"
+      << fit.c_min << "\t" << a.ao.threshold << "\t"
       << fit.lambda_c << "\t" << fit.cbh_rounds << "\n";
   std::ofstream co(a.out + "_components.tsv");
   // sigma2: the per-SNP variance increment (h2 scale, v / n); v: the same on the w scale

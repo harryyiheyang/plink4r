@@ -15,7 +15,7 @@
 // slope at 0) and brings back any violator.
 // Conditional BH [PI: "批准条件bh"] (threshold "bh"/"by"): the start z above are marginal (baseline only), so after the
 // fit every annotation k is tested in the selected model M plus k: the one-step (Fisher) estimate there
-// (theta_k + (I_U^{-1} s_U)_k, U = M + k, baseline, e) over its sandwich standard error, one-sided; BH (floor p_floor)
+// (theta_k + (I_U^{-1} s_U)_k, U = M + k, baseline, e) over its sandwich standard error, one-sided; BH
 // on these K p-values gives the annotations kept; a selected annotation that fails is set to 0 and barred from
 // re-entry, an unselected one that passes is let in; refit; repeated until the set does not change (cbh_rounds at most).
 // Estimate: the penalised solution [PI: "删一步重拟和去偏列"]. Standard errors: sandwich at the solution over the
@@ -38,16 +38,12 @@ struct McpOpts {
   int maxit = 100;
   double newton_tol = 1e-3;     // stop when the step's predicted gain is below this (nats)
   int threads = 1;
-  bool fix_intercept = false;   // true: e fixed at 1
-  double lambda = 0;            // MCP threshold in standard-error units; 0: from the rule below
   // threshold rule [PI: "用BH，BY和最强惩罚的阈值，我们分别做一下"], on the one-sided score-test p-values of the
   // annotations at the start (z_k = s_k / sqrt(J_kk)): "universal" sqrt(2 log K); "bonferroni" z_{1 - alpha/K};
   // "bh" z_{1 - r alpha/K}, r the Benjamini-Hochberg count (Bonferroni when r = 0); "by" the same with alpha / H_K
   std::string threshold = "bh";  // [PI: "默认 BH"]
-  double alpha = 0.05;
-  double p_floor = 0.01;        // BH/BY never below the threshold of this one-sided p [PI: "BH无论怎么放松，都不能低于p=0.01这个线的对应阈值"]
+  double alpha = 0.01;          // BH level [PI: "删除地板p"; "默认BH+0.01"]
   double gamma = 2;             // MCP concavity [PI: "改gamma=3", then "2"]
-  bool marginal_se = false;     // c_k: the marginal instead of the conditional sandwich standard error
   int cd_sweeps = 200;          // coordinate-descent sweeps of the step direction (at most)
   double step_init = 1.0, step_min = 0.1, step_max = 1.0;  // dynamic step length [PI's rule]
   int cbh_rounds = 10;          // conditional BH: refits at most
@@ -101,7 +97,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
     return std::isfinite(tot.ll);
   };
   std::vector<int> fr;  // free parameters (a fixed intercept excluded)
-  for (int i = 0; i < np; ++i) if (!(o.fix_intercept && i == ie)) fr.push_back(i);
+  for (int i = 0; i < np; ++i) fr.push_back(i);
   // the variance of the score over the parameters use, from the blocks' scores of the last full pass
   auto score_var = [&](const std::vector<int>& use) {
     const int nf = static_cast<int>(use.size());
@@ -126,7 +122,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
 
   VectorXd theta = VectorXd::Zero(np);
   theta[0] = v0;
-  theta[ie] = o.fix_intercept ? 1.0 : e0;
+  theta[ie] = e0;
   Total tc, tt;
   pass(theta, cur, tc, true);
   // sandwich standard errors of the annotation components at the current (full) pass: conditional and marginal
@@ -150,7 +146,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
     Eigen::SelfAdjointEigenSolver<MatrixXd> es(Rc, Eigen::EigenvaluesOnly);
     out.c_min = es.eigenvalues().minCoeff();
   }
-  VectorXd cse = o.marginal_se ? out.se_marg : out.se_cond;
+  const VectorXd cse = out.se_cond;  // the MCP scale: conditional sandwich SE [PI: "mcp-se不需要是tuning"]
   // score-test z and one-sided p of every annotation at the start, and the threshold
   {
     const auto [C, J] = sandwich(tc.I, fr);
@@ -173,9 +169,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
   };
   double a_bh = o.alpha;  // BH level (BY: alpha / H_K)
   if (o.threshold == "by") { double h = 0; for (int i = 1; i <= K; ++i) h += 1.0 / i; a_bh /= h; }
-  if (o.lambda > 0) {
-    out.lambda = o.lambda;
-  } else if (o.threshold == "universal") {
+  if (o.threshold == "universal") {
     out.lambda = std::sqrt(2.0 * std::log(std::max(K, 2)));
   } else if (o.threshold == "bonferroni") {
     out.lambda = qnorm_upper(o.alpha / K);
@@ -186,7 +180,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
     std::sort(p.begin(), p.end());
     int r = 0;
     for (int i = 1; i <= K; ++i) if (p[i - 1] <= i * a / K) r = i;
-    out.lambda = std::max(qnorm_upper(std::max(r, 1) * a / K), qnorm_upper(o.p_floor));
+    out.lambda = qnorm_upper(std::max(r, 1) * a / K);
   } else {
     throw std::runtime_error("unknown threshold rule " + o.threshold);
   }
@@ -287,7 +281,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
     }
     return z;
   };
-  if (o.lambda <= 0 && (o.threshold == "bh" || o.threshold == "by")) {
+  if (o.threshold == "bh" || o.threshold == "by") {
     for (int round = 0; round < o.cbh_rounds; ++round) {
       out.zc = cond_z();
       std::vector<double> p(K);
@@ -296,7 +290,7 @@ inline McpFit fit_strat_mcp(const std::vector<AddBlock>& blocks, const std::vect
       std::sort(ps.begin(), ps.end());
       int r = 0;
       for (int i = 1; i <= K; ++i) if (ps[i - 1] <= i * a_bh / K) r = i;
-      const double pcut = std::min(r * a_bh / K, o.p_floor);
+      const double pcut = r * a_bh / K;
       out.lambda_c = qnorm_upper(pcut > 0 ? pcut : a_bh / K);
       bool change = false;
       for (int c = 0; c < K; ++c) {

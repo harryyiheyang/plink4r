@@ -41,7 +41,7 @@ int main(int argc, char** argv) try {
   using clk = std::chrono::steady_clock;
   const auto t0 = clk::now();
   std::string eigen_dir, snps, sumstats, out = "gcorreml_block_cutoff";
-  double lo = 0.99, hi = 0.999, alpha = 0.05, gamma = 2.0, p_floor = 0.01;  // p_floor: BH never below it (two-sided)
+  double lo = 0.99, hi = 0.999, alpha = 0.05, gamma = 2.0;
   int threads = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
@@ -57,14 +57,13 @@ int main(int argc, char** argv) try {
     else if (k == "--hi") hi = std::stod(need());
     else if (k == "--alpha") alpha = std::stod(need());
     else if (k == "--gamma") gamma = std::stod(need());
-    else if (k == "--p-floor") p_floor = std::stod(need());
     else if (k == "--threads") threads = std::stoi(need());
     else throw std::runtime_error("unknown option " + k);
   }
   if (eigen_dir.empty() || snps.empty() || sumstats.empty())
     throw std::runtime_error(
         "usage: gcorreml_block_cutoff --eigen DIR --snps snp_table.tsv --sumstats trait.ma [--out prefix]\n"
-        "        [--lo 0.99] [--hi 0.999] [--alpha 0.05] [--gamma 2] [--p-floor 0.01] [--threads n]");
+        "        [--lo 0.99] [--hi 0.999] [--alpha 0.05] [--gamma 2] [--threads n]");
   if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
 
   Panel panel = read_panel(snps, {});
@@ -114,7 +113,7 @@ int main(int argc, char** argv) try {
     std::sort(ps.begin(), ps.end());
     int r = 0;
     for (int i = 1; i <= nt; ++i) if (ps[i - 1] <= i * alpha / std::max(nt, 1)) r = i;
-    const double lambda = nt > 0 ? std::max(qnorm_upper(0.5 * std::max(r, 1) * alpha / nt), qnorm_upper(0.5 * p_floor)) : 0.0;
+    const double lambda = nt > 0 ? qnorm_upper(0.5 * std::max(r, 1) * alpha / nt) : 0.0;
     // MCP (gamma) thresholding: exactly 0 at |z| <= lambda; the last survivor sets the cutoff
     int ns = 0, last = -1;
     for (int i = 0; i < nt; ++i) {
