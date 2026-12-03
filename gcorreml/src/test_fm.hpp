@@ -82,8 +82,12 @@ inline FmBlockScore fm_block_score(const BlockData& bd, const VectorXd& tau, con
   if (tau0) {
     mu = bd.lam.cwiseMax(0.0);
   } else {
-    if (!block_F(bd, tau, Q)) return r;
-    eigh_inplace(Q, mu);
+    MatrixXf Qf;
+    if (!block_F(bd, tau, Qf)) return r;
+    VectorXf muf;
+    eigh_inplace(Qf, muf);
+    Q = Qf.cast<double>();  // [my call] the fm modules still compute in double (not yet converted)
+    mu = muf.cast<double>();
     mu = mu.cwiseMax(0.0);
   }
   const MatrixXd v = tau0 ? bd.W : MatrixXd(Q.transpose() * bd.W);
@@ -95,14 +99,15 @@ inline FmBlockScore fm_block_score(const BlockData& bd, const VectorXd& tau, con
   if (tau0) Z = bd.Y.to_double().transpose();
   else Z.noalias() = bd.Y.to_double().transpose() * Q;
   MatrixXd dAll(K, C);
-  dAll.noalias() = Z.cwiseAbs2().transpose() * bd.Ac;
+  const MatrixXd Acd = bd.Ac.cast<double>();
+  dAll.noalias() = Z.cwiseAbs2().transpose() * Acd;
   MatrixXd t1;  // m x T
   t1.noalias() = Z * t.u;
   // tau scores (nuisance) and M_c = t1' diag(a_c) t1 (the quadratic part of the test score)
   std::vector<MatrixXd> M(C);
   for (int c = 0; c < C; ++c) {
-    M[c].noalias() = t1.transpose() * (bd.Ac.col(c).asDiagonal() * t1);
-    const MatrixXd Bu = Z.transpose() * (bd.Ac.col(c).asDiagonal() * t1);
+    M[c].noalias() = t1.transpose() * (Acd.col(c).asDiagonal() * t1);
+    const MatrixXd Bu = Z.transpose() * (Acd.col(c).asDiagonal() * t1);
     const double quad = (t.uG.array() * Bu.array()).sum();
     r.s_nuis[c] = -0.5 * (dAll.col(c).dot(t.trPG) - quad);
   }

@@ -12,15 +12,17 @@
 
 #include <cmath>
 #include <limits>
-#include "band_chol.hpp"
+#include "band16.hpp"
 #include "linalg.hpp"
 
 namespace gcorreml {
 
+// Storage in 16 bits / FP32, products and solves in FP32, sums over traits and chains in double
+// [PI's call: "全部用你说的FP16计算，FP32累加，尽量降低内存"].
 struct FullChain {
-  BandMat Om;      // Markov precision (lower band)
-  VectorXd lam;    // stacked eigenvalues
-  MatrixXd X;      // Om w, K x T
+  Factor16 Om;     // Markov precision as its factor (Omega = Phi' Phi), FP16
+  VectorXf lam;    // stacked eigenvalues
+  MatrixXf X;      // Om w, K x T
 };
 
 struct FlatFullFit {
@@ -53,28 +55,47 @@ inline Rotation rotate(const MatrixXd& G, const MatrixXd& E) {
 }
 
 inline BandMat shifted(const FullChain& ch, double gamma) {
-  BandMat S = ch.Om;
-  for (int i = 0; i < S.n(); ++i) S.D[i].diagonal() += gamma * ch.lam.segment(S.off[i], S.k[i]);
+  BandMat S = ch.Om.omega();
+  for (int i = 0; i < S.n(); ++i) S.D[i].diagonal() += static_cast<float>(gamma) * ch.lam.segment(S.off[i], S.k[i]);
   return S;
+}
+
+// Where the threads go [PI: "我听到什么串行就觉得可怕"]: with at least as many (chain, trait) pairs as threads,
+// the pairs run in parallel and BLAS is serial; with fewer (e.g. one trait on one chain), the pairs run one after
+// another and every block operation inside them (BLAS / LAPACK) uses all the threads. Returns whether the outer
+// loop runs in parallel and sets the BLAS threads to match. The one-after-another case is a plain loop, outside any
+// OpenMP region (OpenBLAS, an OpenMP build, does not spread its work from inside one).
+inline bool blas_split(int outer_n, int threads) {
+  const bool outer = outer_n >= threads;
+  set_blas_threads(outer ? 1 : threads);
+  return outer;
+}
+template <class F>
+inline void split_for(int n, int threads, F&& f) {
+  if (blas_split(n, threads)) {
+#pragma omp parallel for schedule(dynamic) num_threads(threads)
+    for (int i = 0; i < n; ++i) f(i);
+  } else {
+    for (int i = 0; i < n; ++i) f(i);
+  }
 }
 
 // Log-likelihood over all chains (constants dropped); -inf when some S_t is not positive definite.
 inline double full_ll(const std::vector<FullChain>& ch, const Rotation& r, int threads) {
   if (!r.ok) return -std::numeric_limits<double>::infinity();
   const int T = static_cast<int>(r.gamma.size()), NC = static_cast<int>(ch.size());
+  std::vector<double> lli(NC * T, 0.0);
+  split_for(NC * T, threads, [&](int i) {
+    const int c = i / T, t = i % T;
+    BandMat L = shifted(ch[c], r.gamma[t]);
+    band_chol(L);
+    MatrixXf xt = ch[c].X * r.M.row(t).transpose().cast<float>();
+    MatrixXf u = xt;
+    band_solve(L, u);
+    lli[i] = -0.5 * (band_logdet(L) + xt.col(0).cast<double>().dot(u.col(0).cast<double>()));
+  });
   double ll = 0;
-  bool bad = false;
-#pragma omp parallel for collapse(2) schedule(dynamic) num_threads(threads) reduction(+ : ll) reduction(|| : bad)
-  for (int c = 0; c < NC; ++c)
-    for (int t = 0; t < T; ++t) {
-      BandMat L = shifted(ch[c], r.gamma[t]);
-      if (!band_chol(L)) { bad = true; continue; }
-      MatrixXd xt = ch[c].X * r.M.row(t).transpose();
-      MatrixXd u = xt;
-      band_solve(L, u);
-      ll += -0.5 * (band_logdet(L) + xt.col(0).dot(u.col(0)));
-    }
-  if (bad) return -std::numeric_limits<double>::infinity();
+  for (double x : lli) ll += x;
   double K = 0;
   for (const auto& c : ch) K += c.Om.dim();
   return ll - 0.5 * K * r.logdetE;
@@ -104,56 +125,54 @@ inline FullTerms full_terms(const std::vector<FullChain>& ch, const MatrixXd& G,
     const int K = C.Om.dim();
     Ktot += K;
     // pass 1 per rotated trait: factor, log-det, solve, diag of the inverse
-    MatrixXd Ut(K, T);
+    MatrixXf Ut(K, T);
     std::vector<double> lt(T, 0.0), tl(T, 0.0);
-    bool bad = false;
-#pragma omp parallel for schedule(dynamic) num_threads(threads) reduction(|| : bad)
-    for (int t = 0; t < T; ++t) {
+    split_for(T, threads, [&](int t) {
       BandMat L = shifted(C, r.gamma[t]);
-      if (!band_chol(L)) { bad = true; continue; }
-      MatrixXd xt = C.X * r.M.row(t).transpose();
-      MatrixXd u = xt;
+      band_chol(L);
+      MatrixXf xt = C.X * r.M.row(t).transpose().cast<float>();
+      MatrixXf u = xt;
       band_solve(L, u);
       Ut.col(t) = u.col(0);
       const BandMat Z = band_selinv(L);
       double s = 0;
-      for (int i = 0; i < Z.n(); ++i) s += Z.D[i].diagonal().dot(C.lam.segment(C.Om.off[i], C.Om.k[i]));
+      for (int i = 0; i < Z.n(); ++i)
+        s += Z.D[i].diagonal().cast<double>().dot(C.lam.segment(C.Om.off[i], C.Om.k[i]).cast<double>());
       tl[t] = s;
-      lt[t] = -0.5 * (band_logdet(L) + xt.col(0).dot(u.col(0)));
-    }
-    if (bad) return out;
+      lt[t] = -0.5 * (band_logdet(L) + xt.col(0).cast<double>().dot(u.col(0).cast<double>()));
+    });
     for (int t = 0; t < T; ++t) {
       ll += lt[t];
       trL[t] += tl[t];
       trO[t] += K - r.gamma[t] * tl[t];
     }
-    const MatrixXd U = Ut * r.M;            // V^{-1} x as K x T
-    const MatrixXd LU = C.lam.asDiagonal() * U;
-    const MatrixXd OU = band_symv(C.Om, U);
-    QL.noalias() += U.transpose() * LU;
-    QO.noalias() += U.transpose() * OU;
+    const MatrixXf U = Ut * r.M.cast<float>();  // V^{-1} x as K x T
+    const MatrixXf LU = C.lam.asDiagonal() * U;
+    const MatrixXf OU = band_symv(C.Om, U);
+    QL.noalias() += (U.transpose() * LU).cast<double>();
+    QO.noalias() += (U.transpose() * OU).cast<double>();
     // V_a u for every parameter (K x T each), rotated: R_a = (V_a u) M'
-    std::vector<MatrixXd> Ra(2 * p);
+    std::vector<MatrixXf> Ra(2 * p);
+    const MatrixXf Mt = r.M.transpose().cast<float>();
     for (int a = 0; a < 2 * p; ++a) {
-      const MatrixXd& B = a < p ? LU : OU;
+      const MatrixXf& B = a < p ? LU : OU;
       const int k = vh.ki[a % p], l = vh.li[a % p];
-      MatrixXd Va = MatrixXd::Zero(K, T);
+      MatrixXf Va = MatrixXf::Zero(K, T);
       Va.col(k) += B.col(l);
       if (k != l) Va.col(l) += B.col(k);
-      Ra[a] = Va * r.M.transpose();
+      Ra[a] = Va * Mt;
     }
     // pass 2 per rotated trait: AI += R_t' S_t^{-1} R_t / 2
     std::vector<MatrixXd> AIt(T, MatrixXd::Zero(2 * p, 2 * p));
-#pragma omp parallel for schedule(dynamic) num_threads(threads)
-    for (int t = 0; t < T; ++t) {
+    split_for(T, threads, [&](int t) {
       BandMat L = shifted(C, r.gamma[t]);
       band_chol(L);
-      MatrixXd R(K, 2 * p);
+      MatrixXf R(K, 2 * p);
       for (int a = 0; a < 2 * p; ++a) R.col(a) = Ra[a].col(t);
-      MatrixXd Y = R;
+      MatrixXf Y = R;
       band_solve(L, Y);
-      AIt[t] = 0.5 * R.transpose() * Y;
-    }
+      AIt[t] = 0.5 * (R.transpose() * Y).cast<double>();
+    });
     for (int t = 0; t < T; ++t) out.AI += AIt[t];
   }
   out.ll = ll - 0.5 * Ktot * r.logdetE;
@@ -184,7 +203,7 @@ inline FlatFullFit fit_flat_full(const std::vector<FullChain>& ch, const MatrixX
   for (int it = 0; it < maxit; ++it) {
     out.iters = it + 1;
     tm = detail::full_terms(ch, G, E, vh, threads);
-    if (!tm.ok) throw std::runtime_error("fit_flat_full: covariance not positive definite at the current point");
+    if (!tm.ok) break;  // E not positive definite at a trial point: stop at the last accepted point
     const VectorXd step = (tm.AI + 1e-10 * MatrixXd::Identity(2 * p, 2 * p)).ldlt().solve(tm.sc);
     MatrixXd Gn, En;
     double lln = -std::numeric_limits<double>::infinity();

@@ -7,7 +7,8 @@
 // so Cov(w) = E (x) Om^{-1} + G (x) Om^{-1} Y D Y' Om^{-1}; z_b = U_b Lam_b^{1/2} w_b, which gcorreml
 // projects back to w_b exactly. --reps R writes replicates seed .. seed+R-1 from one LD setup.
 // Truth (Omega, E, tau, n) is fixed inside and written next to the .ma files.
-// --noise-rescale 0 leaves the noise g as drawn (default 1: sum g g' / k = E exactly in every replicate).
+// --noise-rescale 1 (default): each trait's noise variance scaled to E_tt exactly, correlations as drawn
+// [PI's call: "只需要缩放到diagonal满足要求"]; 0: the noise as drawn.
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -23,11 +24,12 @@
 using namespace gcorreml;
 
 int main(int argc, char** argv) try {
+  std::string omega_dir;  // Omega files (gcorreml_omega); default: the eigen directory
   std::string eigen_dir, snps, out = "sim";
   int seed = 1, threads = 4;
   int reps = 1;
   double ridge = 0;  // added to every LD window before inversion
-  int noise_rescale = 1;  // 1: exact noise standardization (sum g g' / k = E); 0: g as drawn
+  int noise_rescale = 1;  // 1: noise variances scaled to diag(E) exactly; 0: g as drawn
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
     auto need = [&]() -> std::string {
@@ -41,11 +43,12 @@ int main(int argc, char** argv) try {
     else if (k == "--threads") threads = std::stoi(need());
     else if (k == "--reps") reps = std::stoi(need());
     else if (k == "--ridge") ridge = std::stod(need());
+    else if (k == "--omega-dir") omega_dir = need();
     else if (k == "--noise-rescale") noise_rescale = std::stoi(need());
     else throw std::runtime_error("unknown option " + k);
   }
   if (eigen_dir.empty() || snps.empty())
-    throw std::runtime_error("usage: simz_band --eigen DIR --snps snp_table.tsv --out prefix [--seed s] [--reps r] [--threads n] [--ridge 0] [--noise-rescale 1]");
+    throw std::runtime_error("usage: simz_band --eigen DIR --snps snp_table.tsv --out prefix [--seed s] [--reps r] [--threads n] [--omega-dir DIR] [--ridge 0] [--noise-rescale 1]");
 
   // the truth  [my call]
   const int T = 10, C = 3;
@@ -89,11 +92,11 @@ int main(int argc, char** argv) try {
     if (!in) throw std::runtime_error("cannot read block " + std::to_string(panel.blocks[b]));
     kk[b] = hd[1];
   }
-  std::vector<LdChain> chains = read_ld_chains(eigen_dir, panel.blocks, kk, ridge, threads);
+  std::vector<LdChain> chains = read_ld_chains(eigen_dir, omega_dir.empty() ? eigen_dir : omega_dir, panel.blocks, kk, 0.0, ridge, threads);
   std::vector<BandMat> Lc(chains.size());
   for (std::size_t c = 0; c < chains.size(); ++c) {
-    Lc[c] = chains[c].Om;
-    if (!band_chol(Lc[c])) throw std::runtime_error("Markov precision of a chain is not positive definite");
+    Lc[c] = chains[c].Om.omega();
+    band_chol(Lc[c]);
   }
   std::cerr << "simz_band: " << chains.size() << " LD chain(s)\n";
   const MatrixXd Loi = Lo.inverse();
@@ -153,51 +156,49 @@ int main(int argc, char** argv) try {
     k_tot += Gb[b].rows();
   }
   const MatrixXd Mb = Lo * MatrixXd(Eigen::LLT<MatrixXd>(S).matrixL()).inverse();
-  const MatrixXd Mg = noise_rescale ? MatrixXd(Le * MatrixXd(Eigen::LLT<MatrixXd>(Sg / k_tot).matrixL()).inverse())
-                                    : MatrixXd(MatrixXd::Identity(T, T));  // 0: g as drawn, rows N(0, E)
+  MatrixXd Mg = MatrixXd::Identity(T, T);  // 0: g as drawn, rows N(0, E)
+  if (noise_rescale)  // each trait's noise variance to E_tt exactly; correlations as drawn
+    for (int t = 0; t < T; ++t) Mg(t, t) = std::sqrt(E(t, t) / (Sg(t, t) / k_tot));
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
     Bb[b] = Bb[b] * Mb.transpose();  // sum beta beta' = Omega exactly
-    Gb[b] = Gb[b] * Mg.transpose();  // sum g g' = k_tot E exactly
+    Gb[b] = Gb[b] * Mg;  // diag(sum g g') = k_tot diag(E) exactly (rescale 1)
   }
   std::cerr << "rep " << sd << ": rescale check |sum bb' - Omega|_max = "
             << (Mb * S * Mb.transpose() - Om).cwiseAbs().maxCoeff()
-            << ", |sum gg'/k - E|_max = "
-            << (Mg * (Sg / k_tot) * Mg.transpose() - E).cwiseAbs().maxCoeff() << "\n";
+            << ", max |diag(sum gg'/k - E)| = "
+            << (Mg * (Sg / k_tot) * Mg - E).diagonal().cwiseAbs().maxCoeff()
+            << ", max |offdiag(sum gg'/k - E)| = " << ((Mg * (Sg / k_tot) * Mg - E).cwiseAbs().maxCoeff()) << "\n";
 
   // pass 2: whitened projections per chain through the Markov LD, then back to z
   std::vector<MatrixXd> Wb(B);
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(
+    const EigenBlock16 eb = read_eigen_block16(
         eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", 0.0);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": row mismatch");
-    MatrixXd v = eb.U.transpose() * Bb[b];                       // k x T
-    for (int i = 0; i < eb.k; ++i) v.row(i) *= std::sqrt(eb.lam[i]);  // Y beta
-    Wb[b] = v * n.cwiseSqrt().asDiagonal();
+    Wb[b] = mul16(eb, Bb[b]) * n.cwiseSqrt().asDiagonal();  // Y beta sqrt(n), k x T
   }
   for (std::size_t c = 0; c < chains.size(); ++c) {
     const LdChain& ch = chains[c];
     const int K = Lc[c].dim();
-    MatrixXd V(K, T), G(K, T);
+    MatrixXf V(K, T), G(K, T);
     for (std::size_t i = 0; i < ch.idx.size(); ++i) {
-      V.middleRows(Lc[c].off[i], ch.k[i]) = Wb[ch.idx[i]];
-      G.middleRows(Lc[c].off[i], ch.k[i]) = Gb[ch.idx[i]];
+      V.middleRows(Lc[c].off[i], ch.k[i]) = Wb[ch.idx[i]].cast<float>();
+      G.middleRows(Lc[c].off[i], ch.k[i]) = Gb[ch.idx[i]].cast<float>();
     }
     band_solve(Lc[c], V);      // Om^{-1} Y beta
     band_solve_lt(Lc[c], G);   // L^{-T} g
     V += G;
-    for (std::size_t i = 0; i < ch.idx.size(); ++i) Wb[ch.idx[i]] = V.middleRows(Lc[c].off[i], ch.k[i]);
+    for (std::size_t i = 0; i < ch.idx.size(); ++i) Wb[ch.idx[i]] = V.middleRows(Lc[c].off[i], ch.k[i]).cast<double>();
   }
   std::vector<MatrixXd> Zb(B);
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(
+    const EigenBlock16 eb = read_eigen_block16(
         eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", 0.0);
-    MatrixXd w = Wb[b];
-    for (int i = 0; i < eb.k; ++i) w.row(i) *= std::sqrt(eb.lam[i]);
-    Zb[b] = eb.U * w;  // m x T
+    Zb[b] = mul16t(eb, Wb[b]);  // U Lam^{1/2} w = Y' w, m x T
     Bb[b].resize(0, 0); Gb[b].resize(0, 0); Wb[b].resize(0, 0);
   }
 

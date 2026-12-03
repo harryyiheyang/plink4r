@@ -4,6 +4,7 @@
 #define GCORREML_SINGLE_DATA_HPP
 
 #include <iostream>
+#include "omp_err.hpp"
 #include "eigen_bin.hpp"
 #include "fit_strat_single.hpp"
 #include "io.hpp"
@@ -30,8 +31,9 @@ inline SingleData load_single(const std::string& eigen_dir, const std::string& s
             << "\n";
   double m_tot = 0;
   D.blocks.resize(B); D.lam.resize(B); D.W.resize(B);
+  OmpErr oe;
 #pragma omp parallel for schedule(dynamic) num_threads(threads) reduction(+ : m_tot)
-  for (int b = 0; b < B; ++b) {
+  for (int b = 0; b < B; ++b) oe.run([&] {
     EigenBlock16 eb = read_eigen_block16(eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", thresh);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": eigen.bin rows " +
@@ -47,7 +49,8 @@ inline SingleData load_single(const std::string& eigen_dir, const std::string& s
     D.blocks[b].Ac.resize(eb.m, C);
     for (int i = 0; i < eb.m; ++i)
       for (int c = 0; c < C; ++c) D.blocks[b].Ac(i, c) = static_cast<float>(panel.annot[b][i][c]);
-  }
+  });
+  oe.rethrow();
   D.m_tot = m_tot;
   D.abar = VectorXd::Zero(C);  // center annotations at the global means
   for (int b = 0; b < B; ++b) D.abar += D.blocks[b].Ac.cast<double>().colwise().sum().transpose();

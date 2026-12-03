@@ -1,4 +1,5 @@
-// Unit check of the GPU block-banded layer (band_gpu) against the double CPU layer (band_chol):
+// Unit check of the GPU block-banded layer (band_gpu) against the FP32 CPU layer (band_chol), both from
+// the same FP16-stored band (band16):
 // S = Omega + gamma Lam of an LD chain; log det, A^{-1} x and sum diag(A^{-1}) . lam, with timings.
 // usage: band_gpu_check                       (random chain, block sizes 300..600)
 //        band_gpu_check DIR snp_table.tsv [gamma,...]   (the panel's first LD chain in the table)
@@ -14,7 +15,7 @@ using namespace gcorreml;
 using clk = std::chrono::steady_clock;
 static double secs(clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); }
 
-static BandMat random_chain(std::vector<int> k, VectorXd& lam, unsigned seed) {
+static BandFactor random_chain(std::vector<int> k, VectorXd& lam, unsigned seed) {
   std::mt19937_64 rng(seed);
   std::normal_distribution<double> N01(0, 1);
   const int nb = static_cast<int>(k.size());
@@ -34,35 +35,36 @@ static BandMat random_chain(std::vector<int> k, VectorXd& lam, unsigned seed) {
   const MatrixXd Rt = Wb * C * Wb;
   lam.resize(K);
   for (int i = 0; i < K; ++i) lam[i] = std::exp(2.0 * N01(rng));
-  return markov_precision(k, [&](int i, int j) -> MatrixXd { return Rt.block(off[i], off[j], k[i], k[j]); }, 0.0);
+  return markov_factor(k, [&](int i, int j) -> MatrixXf { return Rt.block(off[i], off[j], k[i], k[j]).cast<float>(); }, 0.0);
 }
 
 int main(int argc, char** argv) try {
-  BandMat Om;
+  Factor16 Om16;
   VectorXd lam;
   std::vector<double> gammas = {0.01, 1.0, 100.0};
   if (argc >= 3) {
     Panel panel = read_panel(argv[2], {});
     std::vector<int> kk;
     for (int b : panel.blocks) {
-      EigenBlock eb = read_eigen_block(std::string(argv[1]) + "/block" + std::to_string(b) + ".eigen.bin", 0.0);
+      EigenBlock16 eb = read_eigen_block16(std::string(argv[1]) + "/block" + std::to_string(b) + ".eigen.bin", 0.0);
       kk.push_back(eb.k);
       lam.conservativeResize(lam.size() + eb.k);
       lam.tail(eb.k) = eb.lam;
     }
-    std::vector<LdChain> ch = read_ld_chains(argv[1], panel.blocks, kk, 0.0, 8);
-    Om = ch[0].Om;
-    lam.conservativeResize(Om.dim());
+    const std::vector<LdChain> ch = ld_chain_layout(argv[1], panel.blocks, kk);
+    Om16 = build_ld_chain(argv[1], panel.blocks, ch[0], 0.0, 8);
+    lam.conservativeResize(Om16.dim());
     if (argc >= 4) {
       gammas.clear();
       std::stringstream ss(argv[3]);
       for (std::string f; std::getline(ss, f, ',');) gammas.push_back(std::stod(f));
     }
-    std::cout << "panel chain: " << Om.n() << " blocks, K = " << Om.dim() << "\n";
+    std::cout << "panel chain: " << Om16.n() << " blocks, K = " << Om16.dim() << "\n";
   } else {
-    Om = random_chain({300, 500, 400, 600, 350, 450}, lam, 1);
-    std::cout << "random chain: " << Om.n() << " blocks, K = " << Om.dim() << "\n";
+    Om16 = Factor16::from(random_chain({300, 500, 400, 600, 350, 450}, lam, 1));
+    std::cout << "random chain: " << Om16.n() << " blocks, K = " << Om16.dim() << "\n";
   }
+  const BandMat Om = Om16.omega();
   const int K = Om.dim();
   std::mt19937_64 rng(7);
   std::normal_distribution<double> N01(0, 1);
@@ -71,7 +73,7 @@ int main(int argc, char** argv) try {
 
   gpu::Ctx ctx;
   gpu::BandGpu Og, Lg;
-  Og.upload(ctx, Om);
+  Og.upload(ctx, Om16);
   gpu::Buf<float> lamg(K), xg((std::size_t)K * 3);
   std::vector<float> lf(lam.data(), lam.data() + K), xf(x.data(), x.data() + x.size());
   gpu::check_cuda(cudaMemcpy(lamg.p, lf.data(), sizeof(float) * K, cudaMemcpyHostToDevice), "up");
@@ -80,14 +82,15 @@ int main(int argc, char** argv) try {
     // CPU double
     auto t0 = clk::now();
     BandMat L = Om;
-    for (int i = 0; i < L.n(); ++i) L.D[i].diagonal() += g * lam.segment(L.off[i], L.k[i]);
+    for (int i = 0; i < L.n(); ++i) L.D[i].diagonal() += (g * lam.segment(L.off[i], L.k[i])).cast<float>();
     if (!band_chol(L)) throw std::runtime_error("CPU: not positive definite");
     const double ld = band_logdet(L);
-    MatrixXd u = x;
-    band_solve(L, u);
+    MatrixXf uf = x.cast<float>();
+    band_solve(L, uf);
+    const MatrixXd u = uf.cast<double>();
     const BandMat Z = band_selinv(L);
     double tr = 0;
-    for (int i = 0; i < Z.n(); ++i) tr += Z.D[i].diagonal().dot(lam.segment(Z.off[i], Z.k[i]));
+    for (int i = 0; i < Z.n(); ++i) tr += Z.D[i].diagonal().cast<double>().dot(lam.segment(Z.off[i], Z.k[i]));
     const double tc = secs(t0);
     // GPU mixed precision
     auto t1 = clk::now();

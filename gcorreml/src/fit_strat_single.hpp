@@ -23,14 +23,14 @@
 #include "y16.hpp"
 
 extern "C" {
-void ssyrk_(const char* uplo, const char* trans, const int* n, const int* k, const float* alpha,
+int ssyrk_(const char* uplo, const char* trans, const int* n, const int* k, const float* alpha,
             const float* a, const int* lda, const float* beta, float* c, const int* ldc);
 void spotrf_(const char* uplo, const int* n, float* a, const int* lda, int* info);
-void strsm_(const char* side, const char* uplo, const char* transa, const char* diag, const int* m,
+int strsm_(const char* side, const char* uplo, const char* transa, const char* diag, const int* m,
             const int* n, const float* alpha, const float* a, const int* lda, float* b, const int* ldb);
-void strsv_(const char* uplo, const char* trans, const char* diag, const int* n, const float* a,
+int strsv_(const char* uplo, const char* trans, const char* diag, const int* n, const float* a,
             const int* lda, float* x, const int* incx);
-void ssymm_(const char* side, const char* uplo, const int* m, const int* n, const float* alpha,
+int ssymm_(const char* side, const char* uplo, const int* m, const int* n, const float* alpha,
             const float* a, const int* lda, const float* b, const int* ldb, const float* beta, float* c,
             const int* ldc);
 }
@@ -90,7 +90,6 @@ inline SingleTerms single_terms(const SingleBlock& bd, const VectorXd& theta) {
   r.I = MatrixXd::Zero(np, np);
   VectorXd d = VectorXd::Ones(m);
   if (C > 0) d += bd.Ac.cast<double>() * theta.head(C);
-  if (g <= 0 || e <= 0 || (d.array() <= 1e-8).any()) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
 
   // FP32 workspace: the block's Y expanded from 16 bits (one k x m buffer, expanded twice), all
   // products, the Cholesky factor and the solves in FP32 (FP32 accumulation); sums over blocks in double.
@@ -224,14 +223,6 @@ inline SingleFit fit_strat_single(const std::vector<SingleBlock>& blocks, double
   int passes = 0;
   // One pass over the data at theta; false when theta is outside the admissible region.
   auto pass = [&](const VectorXd& th, std::vector<SingleTerms>& bt, Total& tot) {
-    if (th[C] <= 0 || th[C + 1] <= 0) return false;
-    bool feasible = true;
-    if (C > 0) {
-#pragma omp parallel for schedule(static) num_threads(o.threads) reduction(&& : feasible)
-      for (int b = 0; b < B; ++b)
-        feasible = feasible && ((blocks[b].Ac.cast<double>() * th.head(C)).array() > 1e-8 - 1.0).all();
-    }
-    if (!feasible) return false;
     ++passes;
 #pragma omp parallel for schedule(dynamic) num_threads(o.threads)
     for (int b = 0; b < B; ++b) bt[b] = detail::single_terms(blocks[b], th);
@@ -245,7 +236,7 @@ inline SingleFit fit_strat_single(const std::vector<SingleBlock>& blocks, double
   theta[C] = g0; theta[C + 1] = e0;
   std::vector<SingleTerms> cur(B), trial(B), best(B);
   Total tc, tt, tb;
-  if (!pass(theta, cur, tc)) throw std::runtime_error("flat start is not admissible");
+  pass(theta, cur, tc);
 
   double best_cv = -std::numeric_limits<double>::infinity();
   int worse = 0;

@@ -1,6 +1,10 @@
 // Bottom layer: symmetric block-banded matrices of block bandwidth 2 (a chain of blocks where block i
 // couples to i+1 and i+2) and their Cholesky factor, solves, log-determinant and selected inverse.
-// Storage is the lower band: D[i] = A(i,i), L1[i] = A(i+1,i), L2[i] = A(i+2,i).
+// Storage is the lower band: D[i] = A(i,i), L1[i] = A(i+1,i), L2[i] = A(i+2,i). FP32 throughout
+// [PI's call: "全部用你说的FP16计算，FP32累加，尽量降低内存"]; log-determinants are summed in double.
+// The recursions run block after block (each block needs the ones before); the work inside a block is BLAS /
+// LAPACK (Eigen products and triangular solves go to BLAS: -DEIGEN_USE_BLAS), multithreaded when the caller
+// raises the BLAS threads (set_blas_threads).
 #ifndef GCORREML_BAND_CHOL_HPP
 #define GCORREML_BAND_CHOL_HPP
 
@@ -8,16 +12,19 @@
 #include <cmath>
 #include <stdexcept>
 #include <vector>
+#include "linalg.hpp"
 
 namespace gcorreml {
 
 using Eigen::MatrixXd;
 using Eigen::VectorXd;
+using Eigen::MatrixXf;
+using Eigen::VectorXf;
 
 struct BandMat {
   std::vector<int> k;                 // block sizes
   std::vector<int> off;               // block offsets in the stacked vector (size n + 1)
-  std::vector<MatrixXd> D, L1, L2;    // D[i]: k_i x k_i; L1[i]: k_{i+1} x k_i; L2[i]: k_{i+2} x k_i
+  std::vector<MatrixXf> D, L1, L2;    // D[i]: k_i x k_i; L1[i]: k_{i+1} x k_i; L2[i]: k_{i+2} x k_i
   int n() const { return static_cast<int>(k.size()); }
   int dim() const { return off.back(); }
   void resize(const std::vector<int>& ks) {
@@ -25,19 +32,19 @@ struct BandMat {
     const int nb = static_cast<int>(k.size());
     off.assign(nb + 1, 0);
     for (int i = 0; i < nb; ++i) off[i + 1] = off[i] + k[i];
-    D.assign(nb, MatrixXd());
-    L1.assign(std::max(nb - 1, 0), MatrixXd());
-    L2.assign(std::max(nb - 2, 0), MatrixXd());
-    for (int i = 0; i < nb; ++i) D[i] = MatrixXd::Zero(k[i], k[i]);
-    for (int i = 0; i + 1 < nb; ++i) L1[i] = MatrixXd::Zero(k[i + 1], k[i]);
-    for (int i = 0; i + 2 < nb; ++i) L2[i] = MatrixXd::Zero(k[i + 2], k[i]);
+    D.assign(nb, MatrixXf());
+    L1.assign(std::max(nb - 1, 0), MatrixXf());
+    L2.assign(std::max(nb - 2, 0), MatrixXf());
+    for (int i = 0; i < nb; ++i) D[i] = MatrixXf::Zero(k[i], k[i]);
+    for (int i = 0; i + 1 < nb; ++i) L1[i] = MatrixXf::Zero(k[i + 1], k[i]);
+    for (int i = 0; i + 2 < nb; ++i) L2[i] = MatrixXf::Zero(k[i + 2], k[i]);
   }
 };
 
 // Y = A X for symmetric banded A (X: dim x r).
-inline MatrixXd band_symv(const BandMat& A, const MatrixXd& X) {
+inline MatrixXf band_symv(const BandMat& A, const MatrixXf& X) {
   const int nb = A.n();
-  MatrixXd Y = MatrixXd::Zero(X.rows(), X.cols());
+  MatrixXf Y = MatrixXf::Zero(X.rows(), X.cols());
   for (int i = 0; i < nb; ++i) {
     const auto xi = X.middleRows(A.off[i], A.k[i]);
     Y.middleRows(A.off[i], A.k[i]).noalias() += A.D[i].selfadjointView<Eigen::Lower>() * xi;
@@ -54,19 +61,17 @@ inline MatrixXd band_symv(const BandMat& A, const MatrixXd& X) {
 }
 
 // In place: A -> its lower Cholesky factor L (same band). D[i] holds L_ii (lower triangle).
-// Returns false when A is not positive definite.
-inline bool band_chol(BandMat& A) {
+inline bool band_chol(BandMat& A, double jitter = 1e-6) {
   const int nb = A.n();
   for (int i = 0; i < nb; ++i) {
-    MatrixXd S = A.D[i];
+    MatrixXf S = A.D[i];
     if (i >= 1) S.noalias() -= A.L1[i - 1] * A.L1[i - 1].transpose();
     if (i >= 2) S.noalias() -= A.L2[i - 2] * A.L2[i - 2].transpose();
-    Eigen::LLT<MatrixXd> llt(S);
-    if (llt.info() != Eigen::Success) return false;
-    A.D[i] = llt.matrixL();
+    potrf_lower(S, jitter);  // LAPACK; numerical fallback only [PI: no checks]
+    A.D[i] = std::move(S);
     const auto Li = A.D[i].triangularView<Eigen::Lower>();
     if (i + 1 < nb) {
-      MatrixXd B = A.L1[i];
+      MatrixXf B = A.L1[i];
       if (i >= 1) B.noalias() -= A.L2[i - 1] * A.L1[i - 1].transpose();  // L(i+1,i-1) L(i,i-1)'
       A.L1[i] = Li.solve(B.transpose()).transpose();  // B L_ii^{-T}
     }
@@ -77,12 +82,12 @@ inline bool band_chol(BandMat& A) {
 
 inline double band_logdet(const BandMat& L) {
   double s = 0;
-  for (int i = 0; i < L.n(); ++i) s += 2.0 * L.D[i].diagonal().array().log().sum();
+  for (int i = 0; i < L.n(); ++i) s += 2.0 * L.D[i].diagonal().cast<double>().array().log().sum();
   return s;
 }
 
 // X <- L^{-T} X (L from band_chol): with A = L L', Cov(L^{-T} g) = A^{-1} for g ~ N(0, I).
-inline void band_solve_lt(const BandMat& L, MatrixXd& X) {
+inline void band_solve_lt(const BandMat& L, MatrixXf& X) {
   const int nb = L.n();
   for (int i = nb - 1; i >= 0; --i) {
     auto xi = X.middleRows(L.off[i], L.k[i]);
@@ -93,7 +98,7 @@ inline void band_solve_lt(const BandMat& L, MatrixXd& X) {
 }
 
 // X <- A^{-1} X with A = L L' (L from band_chol).
-inline void band_solve(const BandMat& L, MatrixXd& X) {
+inline void band_solve(const BandMat& L, MatrixXf& X) {
   const int nb = L.n();
   for (int i = 0; i < nb; ++i) {  // forward: L y = x
     auto xi = X.middleRows(L.off[i], L.k[i]);
@@ -105,8 +110,8 @@ inline void band_solve(const BandMat& L, MatrixXd& X) {
 }
 
 // Dense copy of a symmetric banded matrix (for small chains and checks).
-inline MatrixXd band_dense(const BandMat& A) {
-  MatrixXd M = MatrixXd::Zero(A.dim(), A.dim());
+inline MatrixXf band_dense(const BandMat& A) {
+  MatrixXf M = MatrixXf::Zero(A.dim(), A.dim());
   for (int i = 0; i < A.n(); ++i) {
     M.block(A.off[i], A.off[i], A.k[i], A.k[i]) = A.D[i].selfadjointView<Eigen::Lower>();
     if (i + 1 < A.n()) {
@@ -127,7 +132,7 @@ inline BandMat band_selinv(const BandMat& L) {
   const int nb = L.n();
   BandMat Z;
   Z.resize(L.k);
-  auto zget = [&](int r, int c) -> MatrixXd {  // band block Z(r,c), |r-c| <= 2
+  auto zget = [&](int r, int c) -> MatrixXf {  // band block Z(r,c), |r-c| <= 2
     if (r == c) return Z.D[r];
     if (r > c) return r - c == 1 ? Z.L1[c] : Z.L2[c];
     return (c - r == 1 ? Z.L1[r] : Z.L2[r]).transpose();
@@ -136,18 +141,18 @@ inline BandMat band_selinv(const BandMat& L) {
     const auto Li = L.D[i].triangularView<Eigen::Lower>();
     // off-diagonal blocks Z(j,i), j = i+2 then i+1
     for (int j = std::min(i + 2, nb - 1); j > i; --j) {
-      MatrixXd acc = MatrixXd::Zero(L.k[j], L.k[i]);
+      MatrixXf acc = MatrixXf::Zero(L.k[j], L.k[i]);
       if (i + 1 < nb) acc.noalias() -= zget(j, i + 1) * L.L1[i];
       if (i + 2 < nb) acc.noalias() -= zget(j, i + 2) * L.L2[i];
-      MatrixXd Zji = Li.transpose().solve(acc.transpose()).transpose();  // acc L_ii^{-1}
+      MatrixXf Zji = Li.transpose().solve(acc.transpose()).transpose();  // acc L_ii^{-1}
       if (j - i == 1) Z.L1[i] = Zji; else Z.L2[i] = Zji;
     }
     // diagonal block Z(i,i) = (L_ii^{-T} - sum_m Z(i,m) L(m,i)) L_ii^{-1}
-    MatrixXd Linv = Li.solve(MatrixXd::Identity(L.k[i], L.k[i]));
-    MatrixXd acc = Linv.transpose();
+    MatrixXf Linv = Li.solve(MatrixXf::Identity(L.k[i], L.k[i]));
+    MatrixXf acc = Linv.transpose();
     if (i + 1 < nb) acc.noalias() -= Z.L1[i].transpose() * L.L1[i];
     if (i + 2 < nb) acc.noalias() -= Z.L2[i].transpose() * L.L2[i];
-    MatrixXd Zii = acc * Linv;
+    MatrixXf Zii = acc * Linv;
     Z.D[i] = 0.5 * (Zii + Zii.transpose());
   }
   return Z;

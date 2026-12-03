@@ -78,12 +78,17 @@ inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
   if (tau0) {
     mu = bd.lam.cwiseMax(0.0);
   } else {
-    if (!block_F(bd, tau, Q)) return r;
-    eigh_inplace(Q, mu);
+    MatrixXf Qf;
+    if (!block_F(bd, tau, Qf)) return r;
+    VectorXf muf;
+    eigh_inplace(Qf, muf);
+    Q = Qf.cast<double>();  // [my call] the fm modules still compute in double (not yet converted)
+    mu = muf.cast<double>();
     mu = mu.cwiseMax(0.0);
   }
   const int K = static_cast<int>(mu.size());
   const int m = static_cast<int>(bd.Ac.rows());
+  const MatrixXd Acd = bd.Ac.cast<double>();
   const MatrixXd v = tau0 ? bd.W : MatrixXd(Q.transpose() * bd.W);
 
   // Dmat(i, t) = 1 / (mu_i delta_t + 1); u_i = X (Dmat_i o (X' v_i))
@@ -100,8 +105,8 @@ inline FmBlockMinque fm_block_minque(const BlockData& bd, const VectorXd& tau,
   MatrixXd Aw(m, NK);
   for (int kk = 0; kk < NK; ++kk) {
     VectorXd w = VectorXd::Ones(m);
-    if (kers[kk].c1 >= 0) w = w.cwiseProduct(bd.Ac.col(kers[kk].c1).array().matrix() + VectorXd::Constant(m, abar[kers[kk].c1]));
-    if (kers[kk].c2 >= 0) w = w.cwiseProduct(bd.Ac.col(kers[kk].c2).array().matrix() + VectorXd::Constant(m, abar[kers[kk].c2]));
+    if (kers[kk].c1 >= 0) w = w.cwiseProduct(Acd.col(kers[kk].c1).array().matrix() + VectorXd::Constant(m, abar[kers[kk].c1]));
+    if (kers[kk].c2 >= 0) w = w.cwiseProduct(Acd.col(kers[kk].c2).array().matrix() + VectorXd::Constant(m, abar[kers[kk].c2]));
     Aw.col(kk) = w;
   }
 

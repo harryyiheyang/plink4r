@@ -10,8 +10,6 @@
 #include "fit_flat.hpp"
 #include "single_data.hpp"
 
-extern "C" void openblas_set_num_threads(int) __attribute__((weak));
-
 using namespace gcorreml;
 
 namespace {
@@ -94,7 +92,6 @@ int main(int argc, char** argv) try {
   Args a = parse(argc, argv);
   if (a.threads <= 0) a.threads = std::max(1u, std::thread::hardware_concurrency());
   a.so.threads = a.threads;
-  if (openblas_set_num_threads) openblas_set_num_threads(1);  // blocks run in parallel, BLAS stays serial
 
   SingleData D = load_single(a.eigen_dir, a.snps, a.sumstats, a.annot_cols, a.thresh, a.threads);
   const int B = static_cast<int>(D.blocks.size());

@@ -7,7 +7,7 @@
 #define GCORREML_BAND_GPU_CUH
 
 #include <vector>
-#include "../band_chol.hpp"
+#include "../band16.hpp"
 #include "gpu_core.cuh"
 
 namespace gcorreml {
@@ -19,9 +19,9 @@ struct BandGpu {
   int n() const { return static_cast<int>(k.size()); }
   int dim() const { return off.back(); }
   void shape(const std::vector<int>& ks);                  // allocate (contents undefined)
-  void upload(Ctx& c, const BandMat& A);                     // host double -> device float
+  void upload(Ctx& c, const Factor16& F);                    // Omega = Phi' Phi from the host FP16 factor (formed on the device)
   void copy_from(Ctx& c, const BandGpu& A);                  // device copy, same shape
-  BandMat download(Ctx& c) const;                            // device float -> host double (checks)
+  BandMat download(Ctx& c) const;                            // device -> host FP32 (checks)
 };
 
 // A -> its lower Cholesky factor (in place); false when A is not positive definite.

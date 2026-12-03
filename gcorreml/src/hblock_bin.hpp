@@ -12,12 +12,25 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <algorithm>
 #include <vector>
 
 namespace gcorreml {
 
-// Leading ki x kj corner of H_<i>_<j>.bin.
-inline Eigen::MatrixXd read_h_block(const std::string& path, int i, int j, int ki, int kj) {
+// Leading ki x kj corner of H_<i>_<j>.bin, kept as stored: int16 with one scale per column.
+struct H16 {
+  int ki = 0, kj = 0;
+  std::vector<std::int16_t> q;  // ki * kj, column-major
+  std::vector<float> scale;     // kj
+  Eigen::MatrixXf to_float() const {
+    Eigen::MatrixXf H(ki, kj);
+    for (int c = 0; c < kj; ++c)
+      for (int r = 0; r < ki; ++r) H(r, c) = static_cast<float>(q[static_cast<std::size_t>(c) * ki + r]) * scale[c];
+    return H;
+  }
+};
+
+inline H16 read_h16(const std::string& path, int i, int j, int ki, int kj) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
   if (!in) throw std::runtime_error("cannot open " + path);
   const std::uint64_t size = static_cast<std::uint64_t>(in.tellg());
@@ -31,16 +44,20 @@ inline Eigen::MatrixXd read_h_block(const std::string& path, int i, int j, int k
     throw std::runtime_error("bad dimensions in " + path);
   if (size != 16ull + 4ull * Kj + 2ull * static_cast<std::uint64_t>(Ki) * Kj)
     throw std::runtime_error("unknown H layout (size mismatch): " + path);
+  H16 h;
+  h.ki = ki;
+  h.kj = kj;
   std::vector<float> scale(Kj);
   in.read(reinterpret_cast<char*>(scale.data()), 4 * static_cast<std::streamsize>(Kj));
+  h.scale.assign(scale.begin(), scale.begin() + kj);
+  h.q.resize(static_cast<std::size_t>(ki) * kj);
   std::vector<std::int16_t> col(Ki);
-  Eigen::MatrixXd H(ki, kj);
   for (int c = 0; c < kj; ++c) {
     in.read(reinterpret_cast<char*>(col.data()), 2 * static_cast<std::streamsize>(Ki));
     if (!in) throw std::runtime_error("short read: " + path);
-    for (int r = 0; r < ki; ++r) H(r, c) = static_cast<double>(col[r]) * scale[c];
+    std::copy(col.begin(), col.begin() + ki, h.q.begin() + static_cast<std::size_t>(c) * ki);
   }
-  return H;
+  return h;
 }
 
 }  // namespace gcorreml

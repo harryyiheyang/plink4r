@@ -9,6 +9,7 @@
 #include <iostream>
 #include <sstream>
 
+#include "omp_err.hpp"
 #include "eigen_bin.hpp"
 #include "fit_flat.hpp"
 #include "fit_strat.hpp"
@@ -126,8 +127,9 @@ inline int run(int argc, char** argv) try {
   std::vector<BlockData> bd(B);
   std::vector<VectorXd> lam(B);
   std::vector<MatrixXd> W(B);
+  OmpErr oe;
 #pragma omp parallel for schedule(dynamic) num_threads(a.threads) reduction(+ : m_tot)
-  for (int b = 0; b < B; ++b) {
+  for (int b = 0; b < B; ++b) oe.run([&] {
     EigenBlock16 eb = read_eigen_block16(a.eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin",
                                          a.thresh);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
@@ -146,21 +148,22 @@ inline int run(int argc, char** argv) try {
       bd[b].Y = std::move(eb.Y);
       bd[b].Ac.resize(eb.m, C);
       for (int i = 0; i < eb.m; ++i)
-        for (int c = 0; c < C; ++c) bd[b].Ac(i, c) = panel.annot[b][i][c];
+        for (int c = 0; c < C; ++c) bd[b].Ac(i, c) = static_cast<float>(panel.annot[b][i][c]);
     }
-  }
+  });
+  oe.rethrow();
   VectorXd abar = VectorXd::Zero(C), vmult = VectorXd::Ones(C);
   if (C > 0) {  // center annotations at the global means
     VectorXd nonzero = VectorXd::Zero(C);
     for (int b = 0; b < B; ++b) {
-      abar += bd[b].Ac.colwise().sum().transpose();
+      abar += bd[b].Ac.cast<double>().colwise().sum().transpose();
       nonzero += (bd[b].Ac.array() != 0.0).cast<double>().colwise().sum().matrix().transpose();
     }
     abar /= m_tot;
     // sparse annotations (coverage <= 1%) are barely penalized: prior variance x 100  [PI's call]
     for (int c = 0; c < C; ++c)
       if (nonzero[c] / m_tot <= 0.01) vmult[c] = 100.0;
-    for (int b = 0; b < B; ++b) bd[b].Ac.rowwise() -= abar.transpose();
+    for (int b = 0; b < B; ++b) bd[b].Ac.rowwise() -= abar.cast<float>().transpose();
     std::cerr << "annotation means:";
     for (int c = 0; c < C; ++c)
       std::cerr << " " << a.annot_cols[c] << "=" << abar[c]

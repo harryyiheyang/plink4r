@@ -5,8 +5,8 @@
 //   1. per annotation c (sequentially): the SNPs with a_jc != 0 are scaled so their realized
 //      sum of beta_j' Omega^{-1} beta_j equals its expectation sum d_j T / m_tot;
 //   2. total: beta_j <- Lo chol(sum beta beta')^{-1} beta_j, so sum beta beta' = Omega exactly;
-//   3. noise: the same multivariate standardization over all eigenpairs, so the realized
-//      error covariance is exactly E.
+//   3. noise: each trait's noise is scaled so that its realized variance is exactly E_tt; the
+//      correlations between traits are left as drawn [PI's call: "只需要缩放到diagonal满足要求"].
 // Per block (R = U Lam U', the stored truncated basis):
 //   z_t = sqrt(n_t) R beta_t + U Lam^{1/2} g_t,  g rows iid N(0, E).
 // Truth (Omega, E, tau, n) is fixed inside and written next to the .ma files.
@@ -104,9 +104,13 @@ int main(int argc, char** argv) try {
   std::vector<VectorXd> Xr1(fm_rank1 ? B : 0);  // xi (m) rank-1 factor scores
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(
-        eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", 0.0);
-    const int m = eb.m, k = eb.k;
+    const EigenHead eh = [&] {
+      const std::string path = eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin";
+      std::ifstream in(path, std::ios::binary | std::ios::ate);
+      if (!in) throw std::runtime_error("cannot open " + path);
+      return read_eigen_head(in, path, 0.0);
+    }();
+    const int m = eh.m, k = eh.k;
     if (m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": row mismatch");
     std::mt19937_64 rng(0x9e3779b97f4a7c15ull * (seed + 1) + panel.blocks[b]);
@@ -169,16 +173,20 @@ int main(int argc, char** argv) try {
     k_tot += Gb[b].rows();
   }
   const MatrixXd Mb = Lo * MatrixXd(Eigen::LLT<MatrixXd>(S).matrixL()).inverse();
-  const MatrixXd Mg = Le * MatrixXd(Eigen::LLT<MatrixXd>(Sg / k_tot).matrixL()).inverse();
+  // noise [PI's call: "只需要缩放到diagonal满足要求"]: each trait's noise variance is scaled to E_tt exactly;
+  // the correlations between traits are left as drawn.
+  MatrixXd Mg = MatrixXd::Zero(T, T);
+  for (int t = 0; t < T; ++t) Mg(t, t) = std::sqrt(E(t, t) / (Sg(t, t) / k_tot));
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
     Bb[b] = Bb[b] * Mb.transpose();  // sum beta beta' = Omega exactly
-    Gb[b] = Gb[b] * Mg.transpose();  // sum g g' = k_tot E exactly
+    Gb[b] = Gb[b] * Mg;  // diag(sum g g') = k_tot diag(E) exactly
   }
   std::cerr << "rescale check: |sum bb' - Omega|_max = "
             << (Mb * S * Mb.transpose() - Om).cwiseAbs().maxCoeff()
-            << ", |sum gg'/k - E|_max = "
-            << (Mg * (Sg / k_tot) * Mg.transpose() - E).cwiseAbs().maxCoeff() << "\n";
+            << ", max |diag(sum gg'/k - E)| = "
+            << (Mg * (Sg / k_tot) * Mg - E).diagonal().cwiseAbs().maxCoeff()
+            << ", max |offdiag(sum gg'/k - E)| = " << ((Mg * (Sg / k_tot) * Mg - E).cwiseAbs().maxCoeff()) << "\n";
 
   VectorXd asum = VectorXd::Zero(C);  // sum_j a_jc / m_tot (uncentered)
   if (fm_dir) {
@@ -234,15 +242,10 @@ int main(int argc, char** argv) try {
   std::vector<MatrixXd> Zb(B);
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(
+    const EigenBlock16 eb = read_eigen_block16(
         eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", 0.0);
-    const int k = eb.k;
-    MatrixXd g = Gb[b];
-    MatrixXd Ub = eb.U.transpose() * Bb[b];                     // k x T
-    for (int i = 0; i < k; ++i) Ub.row(i) *= eb.lam[i];         // Lam U' beta
-    for (int i = 0; i < k; ++i) g.row(i) *= std::sqrt(eb.lam[i]);
-    MatrixXd z = eb.U * (Ub * n.cwiseSqrt().asDiagonal() + g);  // m x T
-    Zb[b] = z;
+    // z = U (Lam U' beta sqrt(n) + Lam^{1/2} g) = Y' (Y beta sqrt(n) + g), Y = Lam^{1/2} U' in 16 bits
+    Zb[b] = mul16t(eb, mul16(eb, Bb[b]) * n.cwiseSqrt().asDiagonal() + Gb[b]);  // m x T
     Bb[b].resize(0, 0); Gb[b].resize(0, 0);
   }
 

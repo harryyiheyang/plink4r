@@ -9,6 +9,7 @@
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include "omp_err.hpp"
 #include "band_panel.hpp"
 #include "eigen_bin.hpp"
 #include "fit_flat.hpp"
@@ -24,6 +25,7 @@ namespace entry_detail {
 struct Args {
   std::string eigen_dir, snps, out = "gcorreml";
   std::vector<std::string> sumstats, annot_cols;
+  std::string omega_dir;           // Omega files (gcorreml_omega); default: the eigen directory
   double thresh = 0, ridge = 0;
   int maxit = 60, threads = 0;
   double tol = 1e-8;
@@ -51,6 +53,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--out") a.out = need(i);
     else if (k == "--thresh") a.thresh = std::stod(need(i));
     else if (k == "--ridge") a.ridge = std::stod(need(i));
+    else if (k == "--omega-dir") a.omega_dir = need(i);
     else if (k == "--maxit") a.maxit = std::stoi(need(i));
     else if (k == "--tol") a.tol = std::stod(need(i));
     else if (k == "--threads") a.threads = std::stoi(need(i));
@@ -59,7 +62,7 @@ Args parse(int argc, char** argv) {
   if (a.eigen_dir.empty() || a.snps.empty() || a.sumstats.empty())
     throw std::runtime_error(
         "usage: gcorreml_full --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]\n"
-        "        [--out prefix] [--thresh x] [--threads n] [--ridge 0] [--maxit 60] [--tol 1e-8]");
+        "        [--out prefix] [--thresh x] [--omega-dir DIR] [--threads n] [--ridge 0] [--maxit 60] [--tol 1e-8]");
   if (!a.annot_cols.empty())
     throw std::runtime_error("the stratified fit (--annot-cols) with cross-block LD is not implemented yet");
   return a;
@@ -91,9 +94,10 @@ inline int run(int argc, char** argv) try {
   std::vector<VectorXd> lam(B);
   std::vector<MatrixXd> W(B);
   std::vector<int> kk(B);
+  OmpErr oe;
 #pragma omp parallel for schedule(dynamic) num_threads(a.threads) reduction(+ : m_tot)
-  for (int b = 0; b < B; ++b) {
-    EigenBlock eb = read_eigen_block(a.eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", a.thresh);
+  for (int b = 0; b < B; ++b) oe.run([&] {
+    EigenBlock16 eb = read_eigen_block16(a.eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", a.thresh);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": eigen.bin rows " +
                                std::to_string(eb.m) + " != snp table rows " + std::to_string(panel.snp[b].size()));
@@ -101,25 +105,25 @@ inline int run(int argc, char** argv) try {
     MatrixXd Z(eb.m, T);
     for (int t = 0; t < T; ++t)
       for (int i = 0; i < eb.m; ++i) Z(i, t) = ss[t].z[b][i];
-    MatrixXd w = eb.U.transpose() * Z;
-    for (int i = 0; i < eb.k; ++i) w.row(i) /= std::sqrt(eb.lam[i]);
+    const MatrixXd w = project16(eb, Z);
     lam[b] = eb.lam; W[b] = w; kk[b] = eb.k;
-  }
+  });
+  oe.rethrow();
   // chains, Markov precision, x = Om w
-  std::vector<LdChain> chains = read_ld_chains(a.eigen_dir, panel.blocks, kk, a.ridge, a.threads);
+  std::vector<LdChain> chains = read_ld_chains(a.eigen_dir, a.omega_dir.empty() ? a.eigen_dir : a.omega_dir, panel.blocks, kk, a.thresh, a.ridge, a.threads);
   std::vector<FullChain> fc(chains.size());
   long K = 0;
   for (std::size_t c = 0; c < chains.size(); ++c) {
-    const LdChain& ch = chains[c];
-    fc[c].Om = ch.Om;
+    LdChain& ch = chains[c];
     fc[c].lam.resize(ch.Om.dim());
-    MatrixXd w(ch.Om.dim(), T);
+    MatrixXf w(ch.Om.dim(), T);
     for (std::size_t i = 0; i < ch.idx.size(); ++i) {
-      fc[c].lam.segment(ch.Om.off[i], ch.k[i]) = lam[ch.idx[i]];
-      w.middleRows(ch.Om.off[i], ch.k[i]) = W[ch.idx[i]];
+      fc[c].lam.segment(ch.Om.off[i], ch.k[i]) = lam[ch.idx[i]].cast<float>();
+      w.middleRows(ch.Om.off[i], ch.k[i]) = W[ch.idx[i]].cast<float>();
     }
     fc[c].X = band_symv(ch.Om, w);
     K += ch.Om.dim();
+    fc[c].Om = std::move(ch.Om);
   }
   std::cerr << "read+project+LD: " << secs(t_start) << " s; " << B << " blocks in " << chains.size()
             << " LD chain(s), " << K << " eigenpairs\n";

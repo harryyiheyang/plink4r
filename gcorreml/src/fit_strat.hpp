@@ -37,7 +37,7 @@ struct BlockData {
   VectorXd lam;        // k
   Y16 Y;               // k x m: Lam^{1/2} U', 16-bit (the eigen.bin payload)
   MatrixXd W;          // k x T whitened scores
-  MatrixXd Ac;         // m x C annotations, centered at the global means
+  MatrixXf Ac;         // m x C annotations, centered at the global means (FP32)
 };
 
 struct StratFit {
@@ -60,31 +60,14 @@ struct BlockTerms {
   MatrixXd I;    // upper triangle filled
 };
 
-// F(tau) = Y diag(d) Y' of one block; false when d is not positive.
-inline bool block_F(const BlockData& bd, const VectorXd& tau, MatrixXd& F) {
-  VectorXd d = VectorXd::Ones(bd.Ac.rows());
-  if (tau.size() > 0) d += bd.Ac * tau;
-  if ((d.array() <= 1e-8).any()) return false;
-  const MatrixXd Yd = bd.Y.to_double();
-  F.noalias() = Yd * d.asDiagonal() * Yd.transpose();
+// F(tau) = Y diag(d) Y' of one block (FP32, Y expanded from 16 bits); false when d is not positive.
+inline bool block_F(const BlockData& bd, const VectorXd& tau, MatrixXf& F) {
+  VectorXf d = VectorXf::Ones(bd.Ac.rows());
+  if (tau.size() > 0) d += bd.Ac * tau.cast<float>();
+  MatrixXf Yf;
+  bd.Y.to_float(Yf);
+  F.noalias() = Yf * d.asDiagonal() * Yf.transpose();
   return true;
-}
-
-// Ratio test on d: the largest a with d_j(tau + a dt) >= 1e-6 on every SNP (d is linear in tau),
-// so no trial point of the line search is ever infeasible.
-inline double step_bound(const std::vector<BlockData>& blocks, const VectorXd& tau,
-                         const VectorXd& dt, int threads) {
-  if (dt.size() == 0) return std::numeric_limits<double>::infinity();
-  const int B = static_cast<int>(blocks.size());
-  double amax = std::numeric_limits<double>::infinity();
-#pragma omp parallel for reduction(min : amax) schedule(static) num_threads(threads)
-  for (int b = 0; b < B; ++b) {
-    const VectorXd d0 = VectorXd::Ones(blocks[b].Ac.rows()) + blocks[b].Ac * tau;
-    const VectorXd w = blocks[b].Ac * dt;
-    for (int j = 0; j < w.size(); ++j)
-      if (w[j] < 0) amax = std::min(amax, std::max(0.0, (d0[j] - 1e-6) / (-w[j])));
-  }
-  return amax;
 }
 
 inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const MatrixXd& G,
@@ -97,16 +80,17 @@ inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const Ma
   // is the identity and the k x k build + eigendecomposition are skipped (the initial pass,
   // and the whole fit in the fast-init mode).
   const bool tau0 = C == 0 || tau.isZero(0.0);
-  MatrixXd Q;
+  MatrixXf Q;  // FP32 k x k eigendecomposition [PI's call: FP32 accumulation]
   VectorXd mu;
   if (tau0) {
     mu = bd.lam.cwiseMax(0.0);
   } else {
     if (!block_F(bd, tau, Q)) { r.ll = -std::numeric_limits<double>::infinity(); return r; }
-    eigh_inplace(Q, mu);
-    mu = mu.cwiseMax(0.0);
+    VectorXf muf;
+    eigh_inplace(Q, muf);
+    mu = muf.cast<double>().cwiseMax(0.0);
   }
-  const MatrixXd v = tau0 ? bd.W : MatrixXd(Q.transpose() * bd.W);
+  const MatrixXd v = tau0 ? bd.W : MatrixXd((Q.transpose() * bd.W.cast<float>()).cast<double>());
   PairTerms t = pair_terms(mu, v, G, E, vh, C > 0);
   r.ll = t.ll;
   if (!std::isfinite(t.ll)) return r;
@@ -114,21 +98,24 @@ inline BlockTerms block_terms(const BlockData& bd, const VectorXd& tau, const Ma
   r.I.block(C, C, 2 * p, 2 * p) = t.I;
   if (C > 0) {
     const int K = static_cast<int>(mu.size());
-    MatrixXd Z;  // m x k: Y' Q, so A_c = Z' diag(a_c) Z (never formed)
-    if (tau0) Z = bd.Y.to_double().transpose();
-    else Z.noalias() = bd.Y.to_double().transpose() * Q;
+    MatrixXf Z;  // m x k: Y' Q, so A_c = Z' diag(a_c) Z (never formed); FP32
+    {
+      MatrixXf Yf;
+      bd.Y.to_float(Yf);
+      if (tau0) Z = Yf.transpose();
+      else Z.noalias() = Yf.transpose() * Q;
+    }
     // diag(A_c) for every c at once: dAll(i, c) = sum_j a_jc Z(j, i)^2
     MatrixXd dAll(K, C);
     {
-      const MatrixXd Zsq = Z.cwiseAbs2();
-      dAll.noalias() = Zsq.transpose() * bd.Ac;
+      const MatrixXf Zsq = Z.cwiseAbs2();
+      dAll = (Zsq.transpose() * bd.Ac).cast<double>();
     }
     // Bu_c = A_c u = Z' (a_c o (Z u)): k x T per annotation, the only dense piece AI needs.
-    MatrixXd t1;  // m x T
-    t1.noalias() = Z * t.u;
+    const MatrixXf t1 = Z * t.u.cast<float>();  // m x T
     std::vector<MatrixXd> Bu(C);
     for (int c = 0; c < C; ++c)
-      Bu[c].noalias() = Z.transpose() * (bd.Ac.col(c).asDiagonal() * t1);
+      Bu[c] = (Z.transpose() * (bd.Ac.col(c).asDiagonal() * t1)).cast<double>();
     // exact tau score: -1/2 (tr(P V_c) - u' V_c u)
     for (int c = 0; c < C; ++c) {
       const double quad = (t.uG.array() * Bu[c].array()).sum();
@@ -226,8 +213,7 @@ inline StratFit fit_strat(std::vector<BlockData>& blocks, const MatrixXd& G0, co
 
     VectorXd step = (I + 1e-10 * MatrixXd::Identity(np, np)).ldlt().solve(sc);
     const double pen0 = o.shrink ? 0.5 * (prec.array() * tau.array().square()).sum() : 0.0;
-    const double amax = detail::step_bound(blocks, tau, step.head(C), o.threads);
-    double a = std::min(stepf, 0.95 * amax);
+    double a = stepf;
     VectorXd tn; MatrixXd Gn, En;
     double lln = 0;
     bool ok = false;

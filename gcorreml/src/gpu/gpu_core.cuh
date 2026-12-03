@@ -84,6 +84,8 @@ void trsm_left(Ctx& c, bool trans, int m, int n, const float* L, int ldl, float*
 
 // Element kernels.
 void add_diag(Ctx& c, int n, float* A, int lda, const float* v, float gamma);   // A_ii += gamma v_i
+void add_scalar_diag(Ctx& c, int n, float* A, int lda, float eps);              // A_ii += eps
+double diag_sum(Ctx& c, int n, const float* A, int lda);                        // sum_i A_ii
 void set_identity(Ctx& c, int n, float* A, int lda);
 void copy2d(Ctx& c, int rows, int cols, const float* A, int lda, float* B, int ldb);
 void symmetrize_lower(Ctx& c, int n, float* A, int lda);                       // A <- (A + A')/2 from both triangles

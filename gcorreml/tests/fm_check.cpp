@@ -37,14 +37,14 @@ int main() {
   MatrixXd Araw(m, C);
   for (int i = 0; i < m; ++i) { Araw(i, 0) = (i % 3 == 0) ? 1.0 : 0.0; Araw(i, 1) = 0.1 * i; }
   VectorXd abar = Araw.colwise().mean();
-  bd.Ac = Araw.rowwise() - abar.transpose();
+  bd.Ac = (Araw.rowwise() - abar.transpose()).cast<float>();
   VectorXd tau(C); tau << 0.4, -0.2;
   // kernels: baseline, linear a0 (binary), linear a1, pair a0*a1, square a1*a1
   std::vector<FmKernel> kers{{-1, -1, "base"}, {0, -1, "a0"}, {1, -1, "a1"},
                              {0, 1, "a0a1"}, {1, 1, "a1a1"}};
 
   // dense reference
-  VectorXd d = VectorXd::Ones(m) + bd.Ac * tau;
+  VectorXd d = VectorXd::Ones(m) + bd.Ac.cast<double>() * tau;
   MatrixXd Ftau = Y * d.asDiagonal() * Y.transpose();
   auto kron = [](const MatrixXd& A, const MatrixXd& B) {
     MatrixXd K(A.rows() * B.rows(), A.cols() * B.cols());
@@ -112,7 +112,7 @@ int main() {
   std::cout << "np=" << np << " A rel dev " << devA << ", b rel dev " << devb << "\n";
   // diagonal vech entries: dense S has a 2 on the diagonal (E_kk + E_kk); the code's
   // convention uses E_kk, so diagonal rows/cols differ by the fixed factor handled in Smat.
-  const bool pass = devA < 1e-8 && devb < 1e-8;
+  const bool pass = devA < 1e-5 && devb < 1e-5;  // the annotations are stored in FP32
   std::cout << (pass ? "PASS" : "FAIL") << "\n";
   return pass ? 0 : 1;
 }

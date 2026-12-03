@@ -2,6 +2,8 @@
 // fit_flat_full.hpp with every per-trait banded operation on the GPU (band_gpu: FP16-input / FP32
 // products, FP32 factor and solves); likelihood, scores and AI are summed in double on the host.
 // Same model, rotation, score, AI and step as fit_flat_full; traits run one after another on one GPU.
+// One chain at a time is on the device (genome-scale: the whole band does not fit on one GPU): per
+// likelihood or terms pass every chain is uploaded once and shared by the T rotated traits.
 #ifndef GCORREML_FIT_FLAT_FULL_GPU_CUH
 #define GCORREML_FIT_FLAT_FULL_GPU_CUH
 
@@ -17,16 +19,11 @@ struct FullChainGpu {
   Buf<float> lam;  // stacked eigenvalues (dim)
 };
 
-inline std::vector<FullChainGpu> upload_chains(Ctx& c, const std::vector<FullChain>& ch) {
-  std::vector<FullChainGpu> g(ch.size());
-  for (std::size_t i = 0; i < ch.size(); ++i) {
-    g[i].Om.upload(c, ch[i].Om);
-    const int K = ch[i].Om.dim();
-    g[i].lam.resize(K);
-    std::vector<float> h(ch[i].lam.data(), ch[i].lam.data() + K);
-    check_cuda(cudaMemcpy(g[i].lam.p, h.data(), sizeof(float) * K, cudaMemcpyHostToDevice), "upload lam");
-  }
-  return g;
+inline void upload_chain(Ctx& c, const FullChain& ch, FullChainGpu& g) {
+  g.Om.upload(c, ch.Om);
+  const int K = ch.Om.dim();
+  g.lam.resize(K);
+  check_cuda(cudaMemcpy(g.lam.p, ch.lam.data(), sizeof(float) * K, cudaMemcpyHostToDevice), "upload lam");
 }
 
 namespace detail_gpu {
@@ -38,41 +35,39 @@ inline bool shifted_factor(Ctx& c, const FullChainGpu& g, double gamma, BandGpu&
   return band_chol(c, L);
 }
 
-// X (K x r host double) -> A^{-1} X with the factor L.
-inline MatrixXd solve_host(Ctx& c, const BandGpu& L, const MatrixXd& X, Buf<float>& buf) {
+// X (K x r host FP32) -> A^{-1} X with the factor L.
+inline MatrixXf solve_host(Ctx& c, const BandGpu& L, const MatrixXf& X, Buf<float>& buf) {
   const int K = static_cast<int>(X.rows()), r = static_cast<int>(X.cols());
   buf.resize((std::size_t)K * r);
-  std::vector<float> h(X.data(), X.data() + X.size());
-  check_cuda(cudaMemcpyAsync(buf.p, h.data(), sizeof(float) * h.size(), cudaMemcpyHostToDevice, c.stream), "up");
+  check_cuda(cudaMemcpyAsync(buf.p, X.data(), sizeof(float) * X.size(), cudaMemcpyHostToDevice, c.stream), "up");
   band_solve(c, L, buf.p, r);
-  check_cuda(cudaMemcpyAsync(h.data(), buf.p, sizeof(float) * h.size(), cudaMemcpyDeviceToHost, c.stream), "down");
+  MatrixXf Y(K, r);
+  check_cuda(cudaMemcpyAsync(Y.data(), buf.p, sizeof(float) * Y.size(), cudaMemcpyDeviceToHost, c.stream), "down");
   c.sync();
-  MatrixXd Y(K, r);
-  for (std::size_t t = 0; t < h.size(); ++t) Y.data()[t] = h[t];
   return Y;
 }
 
-inline double full_ll(Ctx& c, const std::vector<FullChain>& ch, const std::vector<FullChainGpu>& g,
-                      const gcorreml::detail::Rotation& r) {
+inline double full_ll(Ctx& c, const std::vector<FullChain>& ch, const gcorreml::detail::Rotation& r) {
   if (!r.ok) return -std::numeric_limits<double>::infinity();
   const int T = static_cast<int>(r.gamma.size());
   double ll = 0, K = 0;
   BandGpu L;
   Buf<float> buf;
+  FullChainGpu g;
   for (std::size_t ci = 0; ci < ch.size(); ++ci) {
     K += ch[ci].Om.dim();
+    upload_chain(c, ch[ci], g);
     for (int t = 0; t < T; ++t) {
-      if (!shifted_factor(c, g[ci], r.gamma[t], L)) return -std::numeric_limits<double>::infinity();
-      const MatrixXd xt = ch[ci].X * r.M.row(t).transpose();
-      const MatrixXd u = solve_host(c, L, xt, buf);
-      ll += -0.5 * (band_logdet(c, L) + xt.col(0).dot(u.col(0)));
+      if (!shifted_factor(c, g, r.gamma[t], L)) return -std::numeric_limits<double>::infinity();
+      const MatrixXf xt = ch[ci].X * r.M.row(t).transpose().cast<float>();
+      const MatrixXf u = solve_host(c, L, xt, buf);
+      ll += -0.5 * (band_logdet(c, L) + xt.col(0).cast<double>().dot(u.col(0).cast<double>()));
     }
   }
   return ll - 0.5 * K * r.logdetE;
 }
 
-inline gcorreml::detail::FullTerms full_terms(Ctx& c, const std::vector<FullChain>& ch,
-                                              const std::vector<FullChainGpu>& g, const MatrixXd& G,
+inline gcorreml::detail::FullTerms full_terms(Ctx& c, const std::vector<FullChain>& ch, const MatrixXd& G,
                                               const MatrixXd& E, const Vech& vh) {
   gcorreml::detail::FullTerms out;
   const gcorreml::detail::Rotation r = gcorreml::detail::rotate(G, E);
@@ -84,41 +79,44 @@ inline gcorreml::detail::FullTerms full_terms(Ctx& c, const std::vector<FullChai
   double ll = 0, Ktot = 0;
   BandGpu L;
   Buf<float> buf;
+  FullChainGpu g;
   for (int ci = 0; ci < NC; ++ci) {
     const FullChain& C = ch[ci];
+    upload_chain(c, C, g);
     const int K = C.Om.dim();
     Ktot += K;
-    MatrixXd Ut(K, T);
+    MatrixXf Ut(K, T);
     for (int t = 0; t < T; ++t) {  // pass 1: factor, log-det, solve, trace of the inverse against Lam
-      if (!shifted_factor(c, g[ci], r.gamma[t], L)) return out;
-      const MatrixXd xt = C.X * r.M.row(t).transpose();
-      const MatrixXd u = solve_host(c, L, xt, buf);
+      if (!shifted_factor(c, g, r.gamma[t], L)) return out;
+      const MatrixXf xt = C.X * r.M.row(t).transpose().cast<float>();
+      const MatrixXf u = solve_host(c, L, xt, buf);
       Ut.col(t) = u.col(0);
-      const double tl = band_selinv_trace(c, L, g[ci].lam.p);
-      ll += -0.5 * (band_logdet(c, L) + xt.col(0).dot(u.col(0)));
+      const double tl = band_selinv_trace(c, L, g.lam.p);
+      ll += -0.5 * (band_logdet(c, L) + xt.col(0).cast<double>().dot(u.col(0).cast<double>()));
       trL[t] += tl;
       trO[t] += K - r.gamma[t] * tl;
     }
-    const MatrixXd U = Ut * r.M;
-    const MatrixXd LU = C.lam.asDiagonal() * U;
-    const MatrixXd OU = band_symv(C.Om, U);
-    QL.noalias() += U.transpose() * LU;
-    QO.noalias() += U.transpose() * OU;
-    std::vector<MatrixXd> Ra(2 * p);
+    const MatrixXf U = Ut * r.M.cast<float>();
+    const MatrixXf LU = C.lam.asDiagonal() * U;
+    const MatrixXf OU = band_symv(C.Om, U);
+    QL.noalias() += (U.transpose() * LU).cast<double>();
+    QO.noalias() += (U.transpose() * OU).cast<double>();
+    std::vector<MatrixXf> Ra(2 * p);
+    const MatrixXf Mt = r.M.transpose().cast<float>();
     for (int a = 0; a < 2 * p; ++a) {
-      const MatrixXd& B = a < p ? LU : OU;
+      const MatrixXf& B = a < p ? LU : OU;
       const int k = vh.ki[a % p], l = vh.li[a % p];
-      MatrixXd Va = MatrixXd::Zero(K, T);
+      MatrixXf Va = MatrixXf::Zero(K, T);
       Va.col(k) += B.col(l);
       if (k != l) Va.col(l) += B.col(k);
-      Ra[a] = Va * r.M.transpose();
+      Ra[a] = Va * Mt;
     }
     for (int t = 0; t < T; ++t) {  // pass 2: AI += R_t' S_t^{-1} R_t / 2
-      shifted_factor(c, g[ci], r.gamma[t], L);
-      MatrixXd R(K, 2 * p);
+      shifted_factor(c, g, r.gamma[t], L);
+      MatrixXf R(K, 2 * p);
       for (int a = 0; a < 2 * p; ++a) R.col(a) = Ra[a].col(t);
-      const MatrixXd Y = solve_host(c, L, R, buf);
-      out.AI.noalias() += 0.5 * R.transpose() * Y;
+      const MatrixXf Y = solve_host(c, L, R, buf);
+      out.AI.noalias() += 0.5 * (R.transpose() * Y).cast<double>();
     }
   }
   out.AI = 0.5 * (out.AI + out.AI.transpose()).eval();
@@ -140,7 +138,6 @@ inline gcorreml::detail::FullTerms full_terms(Ctx& c, const std::vector<FullChai
 // G0, E0: starting values (the block-diagonal flat fit). Same iteration as fit_flat_full.
 inline FlatFullFit fit_flat_full(Ctx& c, const std::vector<FullChain>& ch, const MatrixXd& G0, const MatrixXd& E0,
                                  int maxit, double tol) {
-  const std::vector<FullChainGpu> g = upload_chains(c, ch);
   const int T = static_cast<int>(G0.rows());
   Vech vh(T);
   const int p = vh.p;
@@ -150,8 +147,8 @@ inline FlatFullFit fit_flat_full(Ctx& c, const std::vector<FullChain>& ch, const
   gcorreml::detail::FullTerms tm;
   for (int it = 0; it < maxit; ++it) {
     out.iters = it + 1;
-    tm = detail_gpu::full_terms(c, ch, g, G, E, vh);
-    if (!tm.ok) throw std::runtime_error("fit_flat_full (GPU): covariance not positive definite at the current point");
+    tm = detail_gpu::full_terms(c, ch, G, E, vh);
+    if (!tm.ok) break;  // E not positive definite at a trial point: stop at the last accepted point
     const VectorXd step = (tm.AI + 1e-10 * MatrixXd::Identity(2 * p, 2 * p)).ldlt().solve(tm.sc);
     MatrixXd Gn, En;
     double lln = -std::numeric_limits<double>::infinity();
@@ -163,7 +160,7 @@ inline FlatFullFit fit_flat_full(Ctx& c, const std::vector<FullChain>& ch, const
         Gn(vh.ki[a], vh.li[a]) += st[a]; Gn(vh.li[a], vh.ki[a]) = Gn(vh.ki[a], vh.li[a]);
         En(vh.ki[a], vh.li[a]) += st[p + a]; En(vh.li[a], vh.ki[a]) = En(vh.ki[a], vh.li[a]);
       }
-      lln = detail_gpu::full_ll(c, ch, g, gcorreml::detail::rotate(Gn, En));
+      lln = detail_gpu::full_ll(c, ch, gcorreml::detail::rotate(Gn, En));
       ok = std::isfinite(lln) && lln >= tm.ll - 1e-9 * (1.0 + std::abs(tm.ll));
     }
     if (!ok) break;
@@ -173,7 +170,7 @@ inline FlatFullFit fit_flat_full(Ctx& c, const std::vector<FullChain>& ch, const
     ll_old = lln;
   }
   out.G = G; out.E = E;
-  tm = detail_gpu::full_terms(c, ch, g, G, E, vh);
+  tm = detail_gpu::full_terms(c, ch, G, E, vh);
   out.ll = tm.ll;
   out.cov_ml = (tm.AI + 1e-10 * MatrixXd::Identity(2 * p, 2 * p)).ldlt().solve(MatrixXd::Identity(2 * p, 2 * p));
   return out;

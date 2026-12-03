@@ -1,5 +1,6 @@
 // Basic functions (GPU): see band_gpu.cuh. Same recursions as band_chol.hpp.
 #include <algorithm>
+#include <cmath>
 #include "band_gpu.cuh"
 
 namespace gcorreml {
@@ -20,18 +21,15 @@ void BandGpu::shape(const std::vector<int>& ks) {
 }
 
 namespace {
-void up(Ctx& c, const MatrixXd& M, Buf<float>& b) {
-  std::vector<float> h(M.size());
-  for (Eigen::Index t = 0; t < M.size(); ++t) h[t] = static_cast<float>(M.data()[t]);
-  check_cuda(cudaMemcpyAsync(b.p, h.data(), sizeof(float) * h.size(), cudaMemcpyHostToDevice, c.stream), "upload");
-  c.sync();  // h is released on return
+void up(Ctx& c, const Mat16& M16, Buf<float>& b) {
+  const MatrixXf M = M16.to_float();
+  check_cuda(cudaMemcpyAsync(b.p, M.data(), sizeof(float) * M.size(), cudaMemcpyHostToDevice, c.stream), "upload");
+  c.sync();  // M is released on return
 }
-MatrixXd down(Ctx& c, const Buf<float>& b, int r, int cc) {
-  std::vector<float> h((std::size_t)r * cc);
-  check_cuda(cudaMemcpyAsync(h.data(), b.p, sizeof(float) * h.size(), cudaMemcpyDeviceToHost, c.stream), "download");
+MatrixXf down(Ctx& c, const Buf<float>& b, int r, int cc) {
+  MatrixXf M(r, cc);
+  check_cuda(cudaMemcpyAsync(M.data(), b.p, sizeof(float) * M.size(), cudaMemcpyDeviceToHost, c.stream), "download");
   c.sync();
-  MatrixXd M(r, cc);
-  for (std::size_t t = 0; t < h.size(); ++t) M.data()[t] = h[t];
   return M;
 }
 void dcopy(Ctx& c, const Buf<float>& a, Buf<float>& b, std::size_t n) {
@@ -39,11 +37,35 @@ void dcopy(Ctx& c, const Buf<float>& a, Buf<float>& b, std::size_t n) {
 }
 }  // namespace
 
-void BandGpu::upload(Ctx& c, const BandMat& A) {
-  shape(A.k);
-  for (int i = 0; i < n(); ++i) up(c, A.D[i], D[i]);
-  for (int i = 0; i + 1 < n(); ++i) up(c, A.L1[i], L1[i]);
-  for (int i = 0; i + 2 < n(); ++i) up(c, A.L2[i], L2[i]);
+void BandGpu::upload(Ctx& c, const Factor16& F) {
+  // Omega = Phi' Phi formed on the device from the 16-bit factor (gemm16), block by block of the band:
+  //   D[i] = P0[i]'P0[i] + P1[i+1]'P1[i+1] + P2[i+2]'P2[i+2],  L1[i] = P0[i+1]'P1[i+1] + P1[i+2]'P2[i+2],
+  //   L2[i] = P0[i+2]'P2[i+2]
+  shape(F.k);
+  const int nb = n();
+  std::vector<Buf<float>> P0(nb), P1(nb), P2(nb);
+  for (int t = 0; t < nb; ++t) {
+    P0[t].resize((std::size_t)k[t] * k[t]);
+    up(c, F.P0[t], P0[t]);
+    if (t >= 1) { P1[t].resize((std::size_t)k[t] * k[t - 1]); up(c, F.P1[t], P1[t]); }
+    if (t >= 2) { P2[t].resize((std::size_t)k[t] * k[t - 2]); up(c, F.P2[t], P2[t]); }
+  }
+  for (int i = 0; i < nb; ++i) {
+    const int ki = k[i];
+    gemm16(c, true, false, ki, ki, ki, 1.f, P0[i].p, ki, P0[i].p, ki, 0.f, D[i].p, ki);
+    if (i + 1 < nb) gemm16(c, true, false, ki, ki, k[i + 1], 1.f, P1[i + 1].p, k[i + 1], P1[i + 1].p, k[i + 1], 1.f, D[i].p, ki);
+    if (i + 2 < nb) gemm16(c, true, false, ki, ki, k[i + 2], 1.f, P2[i + 2].p, k[i + 2], P2[i + 2].p, k[i + 2], 1.f, D[i].p, ki);
+    if (i + 1 < nb) {
+      const int k1 = k[i + 1];
+      gemm16(c, true, false, k1, ki, k1, 1.f, P0[i + 1].p, k1, P1[i + 1].p, k1, 0.f, L1[i].p, k1);
+      if (i + 2 < nb) gemm16(c, true, false, k1, ki, k[i + 2], 1.f, P1[i + 2].p, k[i + 2], P2[i + 2].p, k[i + 2], 1.f, L1[i].p, k1);
+    }
+    if (i + 2 < nb) {
+      const int k2 = k[i + 2];
+      gemm16(c, true, false, k2, ki, k2, 1.f, P0[i + 2].p, k2, P2[i + 2].p, k2, 0.f, L2[i].p, k2);
+    }
+  }
+  c.sync();
 }
 
 void BandGpu::copy_from(Ctx& c, const BandGpu& A) {
@@ -69,7 +91,16 @@ bool band_chol(Ctx& c, BandGpu& A) {
     float* S = A.D[i].p;
     if (i >= 1) gemm16(c, false, true, ki, ki, A.k[i - 1], -1.f, A.L1[i - 1].p, ki, A.L1[i - 1].p, ki, 1.f, S, ki);
     if (i >= 2) gemm16(c, false, true, ki, ki, A.k[i - 2], -1.f, A.L2[i - 2].p, ki, A.L2[i - 2].p, ki, 1.f, S, ki);
-    if (!potrf(c, ki, S, ki)) return false;
+    // numerical fallback, no decision logic: on a rounding failure, retry with a diagonal jitter (x10 per retry)
+    Buf<float> keep((std::size_t)ki * ki);
+    check_cuda(cudaMemcpyAsync(keep.p, S, sizeof(float) * ki * ki, cudaMemcpyDeviceToDevice, c.stream), "d2d");
+    double eps = 1e-6 * std::abs(diag_sum(c, ki, S, ki)) / ki;
+    while (!potrf(c, ki, S, ki)) {
+      check_cuda(cudaMemcpyAsync(S, keep.p, sizeof(float) * ki * ki, cudaMemcpyDeviceToDevice, c.stream), "d2d");
+      add_scalar_diag(c, ki, S, ki, static_cast<float>(eps));
+      check_cuda(cudaMemcpyAsync(keep.p, S, sizeof(float) * ki * ki, cudaMemcpyDeviceToDevice, c.stream), "d2d");
+      eps *= 10;
+    }
     if (i + 1 < nb) {
       const int k1 = A.k[i + 1];
       // L1[i] = (A(i+1,i) - L(i+1,i-1) L(i,i-1)') L_ii^{-T}

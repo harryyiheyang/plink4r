@@ -67,6 +67,9 @@ __global__ void k_to_half(const float* A, int rows, int cols, int ld, float s, _
 __global__ void k_add_diag(int n, float* A, int lda, const float* v, float g) {
   for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) A[i + (std::size_t)i * lda] += g * v[i];
 }
+__global__ void k_add_scalar_diag(int n, float* A, int lda, float e) {
+  for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) A[i + (std::size_t)i * lda] += e;
+}
 __global__ void k_set_identity(int n, float* A, int lda) {
   const std::size_t N = (std::size_t)n * n;
   for (std::size_t t = blockIdx.x * (std::size_t)blockDim.x + threadIdx.x; t < N; t += (std::size_t)gridDim.x * blockDim.x) {
@@ -171,6 +174,19 @@ void trsm_left(Ctx& c, bool trans, int m, int n, const float* L, int ldl, float*
 
 void add_diag(Ctx& c, int n, float* A, int lda, const float* v, float gamma) {
   k_add_diag<<<nblk(n), TPB, 0, c.stream>>>(n, A, lda, v, gamma);
+}
+void add_scalar_diag(Ctx& c, int n, float* A, int lda, float eps) {
+  k_add_scalar_diag<<<nblk(n), TPB, 0, c.stream>>>(n, A, lda, eps);
+}
+double diag_sum(Ctx& c, int n, const float* A, int lda) {
+  Buf<float> d(n);
+  k_diag<<<nblk(n), TPB, 0, c.stream>>>(n, A, lda, d.p);
+  std::vector<float> h(n);
+  check_cuda(cudaMemcpyAsync(h.data(), d.p, sizeof(float) * n, cudaMemcpyDeviceToHost, c.stream), "memcpy");
+  c.sync();
+  double s = 0;
+  for (float x : h) s += x;
+  return s;
 }
 void set_identity(Ctx& c, int n, float* A, int lda) {
   k_set_identity<<<nblk((std::size_t)n * n), TPB, 0, c.stream>>>(n, A, lda);
