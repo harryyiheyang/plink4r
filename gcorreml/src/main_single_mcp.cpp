@@ -68,7 +68,7 @@ Args parse(int argc, char** argv) {
     throw std::runtime_error(
         "usage: gcorreml_single_mcp --eigen DIR --snps snp_table.tsv --sumstats trait.ma --kernels XK_DIR --annot-cols c1,c2,...\n"
         "        [--out prefix] [--thresh 0.995 (0: all stored)] [--threads n] [--maxit 100] [--newton-tol 1e-3]\n"
-        "        [--threshold bh|by|bonferroni|universal] [--alpha 0.01]\n"
+        "        [--threshold by|bh|bonferroni|universal] [--alpha 0.1]\n"
         "        [--mcp-gamma 2] [--cbh-rounds 10]\n"
         "        [--cd-sweeps 200] [--step-init 1] [--step-min 0.1] [--step-max 1]");
   return a;

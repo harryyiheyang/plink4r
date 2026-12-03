@@ -41,8 +41,8 @@ struct McpOpts {
   // threshold rule [PI: "用BH，BY和最强惩罚的阈值，我们分别做一下"], on the one-sided score-test p-values of the
   // annotations at the start (z_k = s_k / sqrt(J_kk)): "universal" sqrt(2 log K); "bonferroni" z_{1 - alpha/K};
   // "bh" z_{1 - r alpha/K}, r the Benjamini-Hochberg count (Bonferroni when r = 0); "by" the same with alpha / H_K
-  std::string threshold = "bh";  // [PI: "默认 BH"]
-  double alpha = 0.01;          // BH level [PI: "删除地板p"; "默认BH+0.01"]
+  std::string threshold = "by";  // [PI: "OK，所以是BY0.1好，这里改"]
+  double alpha = 0.1;           // FDR level (no floor) [PI: "删除地板p"; BY 0.1 better than BH 0.01 at h2 0.2]
   double gamma = 2;             // MCP concavity [PI: "改gamma=3", then "2"]
   int cd_sweeps = 200;          // coordinate-descent sweeps of the step direction (at most)
   double step_init = 1.0, step_min = 0.1, step_max = 1.0;  // dynamic step length [PI's rule]
