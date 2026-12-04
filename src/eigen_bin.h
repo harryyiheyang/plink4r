@@ -87,5 +87,54 @@ inline EigenBlock read_eigen_block(const std::string& path, double thresh) {
   return b;
 }
 
+// A block of the plink4r layout as stored: U kept as its int16 q (m x k, column-major, u = q * scale), no float U.
+struct EigenBlockQ16 {
+  int m = 0, k = 0;
+  double sum_lambda = 0;
+  float file_thresh = 0;
+  Eigen::VectorXf lambda;
+  Eigen::VectorXf scale;        // scale[j] of the kept columns
+  std::vector<std::int16_t> q;  // m x k, column-major
+};
+
+// Copy of read_eigen_block, edited: the plink4r layout only (the SBayesRC layout is an error), q and scale kept as read.
+inline EigenBlockQ16 read_eigen_block_q16(const std::string& path, double thresh) {
+  std::ifstream in(path.c_str(), std::ios::binary | std::ios::ate);
+  if (!in) throw std::runtime_error("cannot open " + path);
+  const std::uint64_t size = static_cast<std::uint64_t>(in.tellg());
+  in.seekg(0);
+  int32_t m = 0, kf = 0;
+  read_n(in, &m, 1, path);
+  read_n(in, &kf, 1, path);
+  if (m <= 0 || kf <= 0 || kf > m) throw std::runtime_error("bad dimensions: " + path);
+  const std::uint64_t sz_p4r = 20ull + 12ull * kf + 2ull * m * kf;
+  if (size != sz_p4r) throw std::runtime_error("not the plink4r int16 eigen.bin layout (size mismatch): " + path);
+  EigenBlockQ16 b;
+  b.m = m;
+  std::vector<double> lam(kf);
+  std::vector<float> scale(kf);
+  read_n(in, &b.sum_lambda, 1, path);
+  read_n(in, &b.file_thresh, 1, path);
+  read_n(in, lam.data(), kf, path);
+  read_n(in, scale.data(), kf, path);
+  int k = kf;
+  if (thresh > 0) {
+    if (thresh > b.file_thresh + 1e-6) throw std::runtime_error("thresh exceeds the file cutoff: " + path);
+    double cum = 0;
+    for (int j = 0; j < kf; ++j) {
+      cum += lam[j];
+      if (cum >= thresh * b.sum_lambda) { k = j + 1; break; }
+    }
+  }
+  b.k = k;
+  b.lambda.resize(k);
+  for (int j = 0; j < k; ++j) b.lambda[j] = static_cast<float>(lam[j]);
+  b.scale.resize(k);
+  for (int j = 0; j < k; ++j) b.scale[j] = scale[j];
+  b.q.resize(static_cast<std::size_t>(m) * k);
+  read_n(in, b.q.data(), b.q.size(), path);
+  return b;
+}
+
 }  // namespace plink4r
 #endif

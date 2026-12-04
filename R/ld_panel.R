@@ -8,8 +8,9 @@
 #   ldminfo.bed         one header line, then row N = block N: chr, start, end (a block holds the SNPs with
 #                       start <= position < end), then any further columns
 #   block<N>.eigen.bin  the eigen factor of the LD of block N (src/eigen_bin.h)
-#   H_<a>_<b>.bin       the cross-block LD of blocks a < b of one chromosome, b - a = 1 or 2 (src/ld_cross_bin.h);
-#                       read only when a genotype_fill() window spans 2 or 3 blocks
+#   H_<t-1>_<t>.bin     optional: the cross-block LD of consecutive blocks t - 1, t (src/ld_cross_bin.h). Blocks joined by
+#                       these files form a run (.ld_runs); blocks of different runs are independent. Read by
+#                       genotype_fill() when a window spans several blocks of a run
 # A user's file need not share the panel's allele order, IDs or build: .ld_align() matches every panel SNP to
 # the file by chromosome code (R/chr.R), position and the allele pair, and records the orientation as a sign
 # (+1: the file counts the panel's A1, -1: it counts A2). Panel SNPs absent from the file are not carried into an
@@ -24,6 +25,16 @@
 
 # The cross-block LD file H_<a>_<b>.bin of blocks a < b of a panel folder (the one place that names these files).
 .ld_cross_file <- function(ld_dir, a, b) file.path(path.expand(ld_dir), paste0("H_", a, "_", b, ".bin"))
+
+# Runs of panel blocks: blocks = increasing block numbers of one chromosome -> the run number (1, 2, ...) of each. A run
+# is a maximal set of consecutive blocks joined by their H_<b-1>_<b>.bin; a block starts a new run when the block before
+# it is not in `blocks` or that file is absent (a panel without H files: one block per run).
+.ld_runs <- function(ld_dir, blocks) {
+  n <- length(blocks)
+  if (n < 2L) return(rep(1L, n))
+  join <- diff(blocks) == 1L & file.exists(.ld_cross_file(ld_dir, blocks[-n], blocks[-1L]))
+  cumsum(c(1L, !join))
+}
 
 # Panel SNP table, optionally only some blocks. ref: a data.frame or parquet path in place of the folder's table;
 # NULL (or a folder) reads snpinfo.parquet of ld_dir. With `blocks` only those blocks are scanned (the table is

@@ -3,10 +3,10 @@
 // Eigen picks its SIMD width at preprocessing time from __AVX2__ / __FMA__ / __AVX512F__, which R's default
 // package flags never define, so Eigen products in ordinary translation units run on SSE2. This file is
 // compiled four times by src/Makevars (generic flags, -mavx2 -mfma, AVX-512, and AVX-512 with VNNI), each copy with
-// PLINK4R_LA_ISA set and with the Eigen namespace renamed to Eigen_<isa>, so that the copies of every
-// Eigen template are distinct symbols and the linker never mixes them (no ODR clash between ISA copies).
-// Only Eigen and plain arrays are used here (no std containers, no Rcpp): nothing in this file is an inline
-// function shared with the rest of the package.
+// PLINK4R_LA_ISA set and with the Eigen namespace renamed to Eigen_<isa> (and that of i16.hpp, gcorreml, to
+// gcorreml_<isa>), so that the copies of every Eigen template are distinct symbols and the linker never mixes them
+// (no ODR clash between ISA copies). Only Eigen and plain arrays are used here (no std containers, no Rcpp): nothing
+// in this file is an inline function shared with the rest of the package.
 #ifndef PLINK4R_LA_ISA
 #error "PLINK4R_LA_ISA must be defined (generic, avx2, avx512 or avx512vnni)"
 #endif
@@ -24,6 +24,10 @@
 #include <immintrin.h>
 #elif defined(__SSE2__)
 #include <emmintrin.h>
+#endif
+#if defined(__SSE2__)
+#define gcorreml PLINK4R_CAT(gcorreml_, PLINK4R_LA_ISA)
+#include "i16.hpp"
 #endif
 
 namespace {
@@ -127,6 +131,166 @@ int build_C(const float* U, int ld_m, int k, const float* lambda, double delta, 
   }
   return 0;
 }
+
+// Route D of a window over >= 2 blocks of a run (impute_ld_chainD.h): copy of the direct branch of build_C, from a dense R
+// (m x m, column-major; delta is added to its diagonal in place): Cholesky of R + delta I, then the solve by column slices,
+// C = I - delta (R + delta I)^{-1}.
+int build_C_chainD(float* R, int m, double delta, float* Cout, int threads, char* err) {
+  const int T = threads > 0 ? threads : 1;
+  if (m <= 0) { set_err(err, "no working rows"); return 1; }
+  if (!(delta > 0)) { set_err(err, "delta must be > 0"); return 1; }
+  MapM Rw(R, m, m), C(Cout, m, m);
+  Rw.diagonal().array() += static_cast<float>(delta);
+  Eigen::LLT<MatF> llt(Rw);
+  if (llt.info() != Eigen::Success) { set_err(err, "Cholesky of R_SS + delta I failed"); return 1; }
+  by_columns(m, T, [&](int c0, int nc) {
+    MatF E = MatF::Zero(m, nc);
+    for (int c = 0; c < nc; ++c) E(c0 + c, c) = 1.0f;
+    llt.solveInPlace(E);
+    C.middleCols(c0, nc) = -static_cast<float>(delta) * E;
+    for (int c = 0; c < nc; ++c) C(c0 + c, c0 + c) += 1.0f;
+  });
+  return 0;
+}
+
+#if defined(__SSE2__)
+constexpr int kGramSlice = 512;  // working rows per float32 sum of an int16 Gram (i16.hpp); the slices are added in double
+
+// Route L: C = I - delta (R + delta I)^{-1} over the working rows of a run of nb >= 2 consecutive blocks
+// (impute_ld_chainL.h build_impute_ld_chainL), R = G M G': G = blockdiag(G_t), G_t = Q_t' diag(d_t) (n_t x k_t; Q_t the int16
+// of U_t on the working rows of block t, k_t x n_t row-major; d_t = scale sqrt(lambda)), M the Markov chain of the
+// whitened latents with lag-1 blocks H_t = H_{t,t+1} (k_t x k_{t+1}). The Woodbury route of build_C (k <= |S|) in the
+// K = sum k_t latents, block by block:
+//   C = G A^{-1} G',  A = delta M^{-1} + blockdiag(G_t'G_t)  (K x K, block tridiagonal)
+//   M^{-1}: (t,t) = [t < nb-1] X_t H_t' + ([t > 0] ? N_{t-1}^{-1} : I),  (t,t+1) = -X_t;  N_t = I - H_t'H_t, X_t = H_t N_t^{-1}
+//   A = L L':  L_tt = chol(A_tt - L_{t,t-1} L_{t,t-1}'),  L_{t+1,t}' = L_tt^{-1} A_{t,t+1}
+//   W = L^{-1} G' (block forward substitution, by row slices of G);  C = W'W (lower triangle, then mirrored).
+// G_t'G_t = diag(d_t) Q_t Q_t' diag(d_t): int16 x int16 dot products (i16.hpp) on slices of kGramSlice working rows, the
+// slices added in double. N_t, A and L are double; W and C float. Returns 0, or 1 on error (also when the Cholesky of an
+// N_t or of a block of A fails: M not positive definite in double).
+int build_C_chainL(int nb, const int* k, const int* n, const std::int16_t* const* Q, const float* const* d,
+                   const double* const* H, double delta, float* Cout, int threads, char* err) {
+  using MatD = Eigen::MatrixXd;
+  using MapD = Eigen::Map<MatD>;
+  using MapCD = Eigen::Map<const MatD>;
+  const int T = threads > 0 ? threads : 1;
+  if (nb < 2) { set_err(err, "build_C_chainL needs >= 2 blocks"); return 1; }
+  if (!(delta > 0)) { set_err(err, "delta must be > 0"); return 1; }
+  // offsets of block t in the latents (ko), in the working rows (mo), of L_tt in Lb (lo) and of L_{t+1,t}' in Xb (xo)
+  Eigen::Matrix<Eigen::Index, Eigen::Dynamic, 1> ko(nb + 1), mo(nb + 1), lo(nb + 1), xo(nb);
+  ko[0] = mo[0] = lo[0] = xo[0] = 0;
+  for (int t = 0; t < nb; ++t) {
+    if (k[t] <= 0 || n[t] < 0) { set_err(err, "bad block sizes"); return 1; }
+    ko[t + 1] = ko[t] + k[t]; mo[t + 1] = mo[t] + n[t];
+    lo[t + 1] = lo[t] + static_cast<Eigen::Index>(k[t]) * k[t];
+    if (t + 1 < nb) xo[t + 1] = xo[t] + static_cast<Eigen::Index>(k[t]) * k[t + 1];
+  }
+  const int K = static_cast<int>(ko[nb]), m = static_cast<int>(mo[nb]);
+  if (m <= 0) { set_err(err, "no working rows"); return 1; }
+  Eigen::VectorXd Lb(lo[nb]), Xb(xo[nb - 1]);
+  MatD Ni;  // N_{t-1}^{-1}
+  for (int t = 0; t < nb; ++t) {
+    const int kt = k[t], nt = n[t], k1 = t + 1 < nb ? k[t + 1] : 0;
+    MatD A = MatD::Zero(kt, kt);
+    if (nt > 0) {  // G_t'G_t, lower triangle, then mirrored
+      const std::int16_t* q = Q[t];
+#ifdef _OPENMP
+#pragma omp parallel num_threads(T)
+#endif
+      {
+        VecF buf(kt);
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic, 4)
+#endif
+        for (int i = 0; i < kt; ++i)
+          for (int c0 = 0; c0 < nt; c0 += kGramSlice) {
+            gcorreml::dot_rows_i16(q + static_cast<std::ptrdiff_t>(i) * nt + c0, q + c0, static_cast<std::size_t>(nt), i, kt,
+                                   std::min(kGramSlice, nt - c0), buf.data());
+            for (int j = i; j < kt; ++j) A(j, i) += buf[j - i];
+          }
+      }
+      for (int i = 0; i < kt; ++i)
+        for (int j = i; j < kt; ++j) A(i, j) = A(j, i) *= static_cast<double>(d[t][i]) * d[t][j];
+    }
+    if (t > 0) A += delta * Ni;
+    else A.diagonal().array() += delta;
+    MatD Xt;  // X_t' = N_t^{-1} H_t' (k1 x kt)
+    if (k1) {
+      MapCD Ht(H[t], kt, k1);
+      MatD N = MatD::Identity(k1, k1);
+      by_columns(k1, T, [&](int c0, int nc) { N.middleCols(c0, nc).noalias() -= Ht.transpose() * Ht.middleCols(c0, nc); });
+      Eigen::LLT<MatD> ln(N);
+      if (ln.info() != Eigen::Success) { set_err(err, "M not positive definite (Cholesky of I - H'H failed)"); return 1; }
+      Xt.resize(k1, kt);
+      by_columns(kt, T, [&](int c0, int nc) {
+        MatD Y = Ht.middleRows(c0, nc).transpose();
+        ln.solveInPlace(Y);
+        Xt.middleCols(c0, nc) = Y;
+      });
+      Ni.resize(k1, k1);
+      by_columns(k1, T, [&](int c0, int nc) {
+        MatD E = MatD::Zero(k1, nc);
+        for (int c = 0; c < nc; ++c) E(c0 + c, c) = 1.0;
+        ln.solveInPlace(E);
+        Ni.middleCols(c0, nc) = E;
+      });
+      by_columns(kt, T, [&](int c0, int nc) {
+        A.middleCols(c0, nc).noalias() += (delta * Xt.transpose()) * Ht.middleRows(c0, nc).transpose();
+      });
+    }
+    if (t > 0) {
+      MapCD Lx(Xb.data() + xo[t - 1], k[t - 1], kt);
+      by_columns(kt, T, [&](int c0, int nc) { A.middleCols(c0, nc).noalias() -= Lx.transpose() * Lx.middleCols(c0, nc); });
+    }
+    Eigen::LLT<MatD> lt(A);
+    if (lt.info() != Eigen::Success) { set_err(err, "M not positive definite (Cholesky of delta M^-1 + G'G failed)"); return 1; }
+    MapD(Lb.data() + lo[t], kt, kt) = lt.matrixLLT();
+    if (k1) {
+      MapD Lx(Xb.data() + xo[t], kt, k1);
+      by_columns(k1, T, [&](int c0, int nc) {
+        MatD Y = (-delta) * Xt.middleRows(c0, nc).transpose();
+        lt.matrixL().solveInPlace(Y);
+        Lx.middleCols(c0, nc) = Y;
+      });
+    }
+  }
+  // V = W' (m x K): row a = L^{-1} G'_a; a working row of block s has zeros in the latents of blocks < s
+  MatF V(m, K);
+  by_columns(m, T, [&](int r0, int nr) {
+    int s = 0;
+    for (int r = r0; r < r0 + nr;) {
+      while (mo[s + 1] <= r) ++s;
+      const int ks = k[s], ns = n[s], i0 = r - static_cast<int>(mo[s]);
+      const int w = std::min(r0 + nr, static_cast<int>(mo[s + 1])) - r;
+      MatD Y(ks, w);
+      for (int j = 0; j < ks; ++j) {
+        const std::int16_t* qj = Q[s] + static_cast<std::ptrdiff_t>(j) * ns + i0;
+        const double dj = d[s][j];
+        for (int i = 0; i < w; ++i) Y(j, i) = qj[i] * dj;
+      }
+      V.block(r, 0, w, ko[s]).setZero();
+      for (int t = s; t < nb; ++t) {
+        if (t > s) Y = -(MapCD(Xb.data() + xo[t - 1], k[t - 1], k[t]).transpose() * Y);
+        MapCD(Lb.data() + lo[t], k[t], k[t]).triangularView<Eigen::Lower>().solveInPlace(Y);
+        V.block(r, ko[t], w, k[t]) = Y.transpose().cast<float>();
+      }
+      r += w;
+    }
+  });
+  MapM C(Cout, m, m);
+  by_columns(m, T, [&](int c0, int nc) {
+    int s = 0;
+    while (mo[s + 1] <= c0) ++s;
+    const Eigen::Index k0 = ko[s];  // rows c0 .. of V are 0 in the latents before block s
+    C.block(c0, c0, m - c0, nc).noalias() = V.block(c0, k0, m - c0, K - k0) * V.block(c0, k0, nc, K - k0).transpose();
+  });
+  mirror_lower(C, m, T);
+  return 0;
+}
+#define PLINK4R_LA_CHAINL build_C_chainL
+#else
+#define PLINK4R_LA_CHAINL nullptr
+#endif
 
 // Out (M x N, leading dim ldo) = A (M x K, leading dim lda) * B (K x N, leading dim ldb); single thread.
 void sgemm_nn(const float* A, int M, int K, int lda, const float* B, int N, int ldb, float* Out, int ldo) {
@@ -615,4 +779,4 @@ float plane_dot(const float* col, const unsigned char* het, const unsigned char*
 #define PLINK4R_STR2(x) #x
 #define PLINK4R_STR(x) PLINK4R_STR2(x)
 extern const plink4r::LaFns PLINK4R_LA_TABLE;
-const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, PLINK4R_STR(PLINK4R_LA_ISA)};
+const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, build_C_chainD, PLINK4R_LA_CHAINL, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, PLINK4R_STR(PLINK4R_LA_ISA)};

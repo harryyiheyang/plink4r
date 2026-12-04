@@ -97,12 +97,16 @@ geno_table_samples_cpp <- function(ptr) {
     .Call(`_plink4r_geno_table_samples_cpp`, ptr)
 }
 
-genotype_fill_ld_cpp <- function(ptr, var_idx, eigen_file, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, rows, dosage_step) {
-    invisible(.Call(`_plink4r_genotype_fill_ld_cpp`, ptr, var_idx, eigen_file, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, rows, dosage_step))
+genotype_fill_chainD_cpp <- function(ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step) {
+    invisible(.Call(`_plink4r_genotype_fill_chainD_cpp`, ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step))
 }
 
-genotype_fill_ld_span_cpp <- function(ptr, var_idx, block, rows, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, dosage_step) {
-    invisible(.Call(`_plink4r_genotype_fill_ld_span_cpp`, ptr, var_idx, block, rows, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, dosage_step))
+genotype_fill_chainL_cpp <- function(ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step) {
+    invisible(.Call(`_plink4r_genotype_fill_chainL_cpp`, ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step))
+}
+
+genotype_fill_ld_cpp <- function(ptr, var_idx, eigen_file, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, rows, dosage_step) {
+    invisible(.Call(`_plink4r_genotype_fill_ld_cpp`, ptr, var_idx, eigen_file, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, rows, dosage_step))
 }
 
 gwas_kin_stream_cpp <- function(file, out, statistic, sample_idx, null, threads, mem_gb, block) {
@@ -115,6 +119,10 @@ gxe_kin_stream_cpp <- function(file, out, sample_idx, null, E, n_exp, threads, m
 
 geno_haplotype_cpp <- function(file, variants, samples, threads) {
     .Call(`_plink4r_geno_haplotype_cpp`, file, variants, samples, threads)
+}
+
+ld_block_k_cpp <- function(files, thresh) {
+    .Call(`_plink4r_ld_block_k_cpp`, files, thresh)
 }
 
 reml_tau_binomial_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_iter, max_eval, mu_eps, start_iter, h_window, f_tol, rank_tol, proj) {

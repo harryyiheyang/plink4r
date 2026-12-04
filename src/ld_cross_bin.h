@@ -1,4 +1,4 @@
-// H_<a>_<b>.bin reader: the cross-block LD factor of two blocks a < b of one chromosome (b - a = 1 or 2) of a plink4r
+// H_<a>_<b>.bin reader: the cross-block LD factor of two consecutive blocks a, b = a + 1 of one chain of a plink4r
 // panel (the file is named by R: .ld_cross_file). With F_t = U_t diag(sqrt(lambda_t)) of block t (eigen_bin.h), the
 // panel LD between the two blocks is R_ab = F_a H F_b'. Layout:
 //   int32 a; int32 b; int32 k_a; int32 k_b; float32 scale[k_b]; int16 H[k_a * k_b] (col-major, h = q * scale[col])

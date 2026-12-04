@@ -15,6 +15,14 @@ constexpr int kIgemmPad = 32;  // columns igemm_tn may read past M and N (above 
 struct LaFns {
   int (*build_C)(const float* U, int ld_m, int k, const float* lambda, double delta, const int* rows, int nrows,
                  float* C, int threads, char* err);
+  // route D of a window over >= 2 blocks (la_kernel.cpp: build_C_chainD): C = I - delta (R + delta I)^{-1} from a dense R
+  // (m x m, column-major; overwritten: delta is added to its diagonal)
+  int (*build_C_chainD)(float* R, int m, double delta, float* C, int threads, char* err);
+  // route L of a window over nb >= 2 blocks in its K = sum k latents (la_kernel.cpp: build_C_chainL): Q[t] the int16 of U_t
+  // on its n[t] working rows (k[t] x n[t] row-major), d[t] = scale sqrt(lambda) (k[t]), H[t] = H_{t,t+1} (k[t] x k[t+1],
+  // column-major). Returns 0, or 1 on error (also when M is not positive definite). nullptr without SSE2.
+  int (*build_C_chainL)(int nb, const int* k, const int* n, const std::int16_t* const* Q, const float* const* d,
+                        const double* const* H, double delta, float* C, int threads, char* err);
   void (*sgemm_nn)(const float* A, int M, int K, int lda, const float* B, int N, int ldb, float* Out, int ldo);
   int (*sumstat_block)(const float* U, int m, int k, const float* lambda, const int* typed, int nt, const float* z,
                        const int* miss, int nm, float delta, float* zout, float* info, char* err);
