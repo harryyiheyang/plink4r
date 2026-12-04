@@ -43,7 +43,9 @@ SRC_gcorreml_eigen_bins := src/main_eigen_bins.cpp
 SRC_gcorreml_omega  := src/main_omega.cpp
 SRC_annot_subset    := sim/annot_subset.cpp
 SRC_gcorreml_xkernel := src/main_xkernel.cpp
-CPU_PROGS := gcorreml gcorreml_omega gcorreml_xkernel gcorreml_block gcorreml_full gcorreml_single gcorreml_single_mcp gcorreml_block_cutoff gcorreml_eigen_bins simz simz_band band_compare band16_check omega_check annot_subset
+SRC_gcorreml_fm_x   := src/main_fm_x.cpp
+SRC_simz_fmx        := sim/simz_fmx.cpp
+CPU_PROGS := gcorreml gcorreml_omega gcorreml_xkernel gcorreml_fm_x simz_fmx gcorreml_block gcorreml_full gcorreml_single gcorreml_single_mcp gcorreml_block_cutoff gcorreml_eigen_bins simz simz_band band_compare band16_check omega_check annot_subset
 GPU_PROGS := gcorreml_full_gpu
 
 define CPU_RULE
@@ -76,11 +78,14 @@ mpi: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_mpi)
 # unit checks, built for the machine at hand (run them there; band16_check is built per machine class above,
 # since jobs run it)
 TEST_FLAGS := $(BASE_CXXFLAGS) $(CPU_BLAS) -march=native
-tests: build/test/band_check build/test/fm_check build/test/cv_check_single
+tests: build/test/band_check build/test/fm_check build/test/fmx_check build/test/cv_check_single
 build/test/band_check: tests/band_check.cpp $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
 build/test/fm_check: tests/fm_check.cpp $(HDRS)
+	@mkdir -p build/test
+	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
+build/test/fmx_check: tests/fmx_check.cpp $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
 build/test/cv_check_single: test/cv_check_single.cpp $(HDRS)
