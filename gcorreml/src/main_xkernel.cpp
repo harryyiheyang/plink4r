@@ -1,5 +1,7 @@
 // gcorreml_xkernel: builds and stores the cross-block kernels of every block (xkern.hpp, formula (*)) for one panel,
-// eigen cutoff and annotation set [PI: "用 B"]; trait-free, built once and read by gcorreml_single_mcp --kernels.
+// eigen cutoff and annotation set [PI: "用 B"]; trait-free, built once and read by gcorreml_single_mcp --kernels. Kernels
+// int16 (kern16.hpp), built by int16 x int16 products with float32 accumulation (i16.hpp), written as GCXK0002, as
+// PartitionPRS's copy (ppr_gc_xkernel.cpp) [PI: "隔壁更新了工具：cpu是int16-->fp32，我们跟着"].
 // Steps: (1) the block kernels F_x^(v) of every block (add_kernels); (2) per block t, its neighbours within --band
 // blocks on the same chromosome (those with a band file H_<min>_<max>.bin in the panel), Ft_x^(t) by (*), written to
 // <out>/block<b>.xk.bin. Output also <out>/xkernels.tsv (the settings) and a line per block on stderr at the end.
@@ -84,7 +86,7 @@ int main(int argc, char** argv) try {
   for (int q = 0; q < B; ++q) oe.run([&] {
     const int t = order[q], bt = panel.blocks[t];
     std::vector<const AddBlock*> nb;
-    std::vector<MatrixXf> H;
+    std::vector<RowsI16> H;
     std::vector<int> after;
     for (int d = -band; d <= band; ++d) {
       if (d == 0) continue;
@@ -92,16 +94,15 @@ int main(int argc, char** argv) try {
       if (it == at.end()) continue;
       const int v = it->second, bv = bt + d;
       if (!file_exists(band_path(eigen_dir, std::min(bt, bv), std::max(bt, bv)))) continue;  // other chromosome
-      if (d < 0) H.push_back(read_band(eigen_dir, bv, bt, kk[v], kk[t], static_cast<float>(band_scale)).transpose());
-      else H.push_back(read_band(eigen_dir, bt, bv, kk[t], kk[v], static_cast<float>(band_scale)));
+      H.push_back(read_band_rows(eigen_dir, bt, bv, kk[t], kk[v], static_cast<float>(band_scale)));
       nb.push_back(&base[v]);
       if (d > 0) after.push_back(bv);
     }
     const AddBlock x = cross_kernels(base[t], nb, H, dense_min);
     write_xkern(out + "/block" + std::to_string(bt) + ".xk.bin", bt, x, after, thresh);
     nn[t] = static_cast<int>(nb.size());
-    double by = 2.0 * x.F0.h.size();
-    for (int c = 0; c < K; ++c) by += 2.0 * x.Fd[c].h.size() + 4.0 * x.Gc[c].size();
+    double by = 2.0 * x.F0.q.size() + 4.0 * x.F0.d.size();
+    for (int c = 0; c < K; ++c) by += 2.0 * x.Fd[c].q.size() + 4.0 * x.Fd[c].d.size() + 2.0 * x.Gc[c].q.size() + 4.0 * x.Gc[c].s.size();
     bytes += by;
   });
   oe.rethrow();

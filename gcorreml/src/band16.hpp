@@ -34,32 +34,6 @@ struct Mat16 {
   }
 };
 
-// A symmetric n x n matrix in 16 bits, its lower triangle only, packed by columns [PI: "批准下三角"]: column j holds
-// rows j..n-1 from offset j n - j (j - 1) / 2; n (n + 1) / 2 entries, half of a Mat16.
-struct Sym16 {
-  int n = 0;
-  float inv_scale = 1.f;            // value = h / scale
-  std::vector<Eigen::half> h;
-  bool empty() const { return h.empty(); }
-  static std::size_t off(int n, int j) {
-    return static_cast<std::size_t>(j) * n - static_cast<std::size_t>(j) * (j - 1) / 2;
-  }
-  // from the lower triangle of M; largest |entry| mapped near 2^f16_exp (as Mat16)
-  static Sym16 from(const MatrixXf& M, int f16_exp = 14) {
-    Sym16 m;
-    m.n = static_cast<int>(M.rows());
-    float mx = 0.f;
-    for (int j = 0; j < m.n; ++j) mx = std::max(mx, M.col(j).tail(m.n - j).cwiseAbs().maxCoeff());
-    const float s = mx > 0 ? std::ldexp(1.0f, f16_exp - static_cast<int>(std::ceil(std::log2(mx)))) : 1.f;
-    m.inv_scale = 1.f / s;
-    m.h.resize(static_cast<std::size_t>(m.n) * (m.n + 1) / 2);
-    std::size_t t = 0;
-    for (int j = 0; j < m.n; ++j)
-      for (int i = j; i < m.n; ++i) m.h[t++] = Eigen::half(M(i, j) * s);
-    return m;
-  }
-};
-
 // The Markov factor Phi of Omega (band_omega.hpp) in 16 bits; Omega = Phi' Phi stays positive semi-definite.
 struct Factor16 {
   std::vector<int> k, off;

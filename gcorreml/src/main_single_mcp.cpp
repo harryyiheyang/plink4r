@@ -135,6 +135,7 @@ int main(int argc, char** argv) try {
     // the cross-block kernels (gcorreml_xkernel) [PI: "用 B"]
     nbr_no[b] = read_xkern(a.kernels + "/block" + std::to_string(panel.blocks[b]) + ".xk.bin", panel.blocks[b], eb.k, K,
                            a.thresh, blocks[b]);
+    make_packr(blocks[b]);   // kernels with the block's shared scaling (add_terms.hpp)
   });
   oe.rethrow();
   std::vector<std::vector<int>> nbr(B);  // the correlated blocks after b (indices)
@@ -152,10 +153,10 @@ int main(int argc, char** argv) try {
   {  // what the blocks hold (GB): F_0, dense F_c, factor G_c, annotation index
     double f0 = 0, fd = 0, gc = 0, ix = 0, kk = 0;
     for (const AddBlock& bd : blocks) {
-      f0 += 2.0 * bd.F0.h.size();
+      f0 += 2.0 * bd.F0r.q.size() + 4.0 * bd.F0r.g.size();
       kk += static_cast<double>(bd.w.size()) * bd.w.size();
-      for (const Sym16& F : bd.Fd) fd += 2.0 * F.h.size();
-      for (const MatrixXf& G : bd.Gc) gc += 4.0 * G.size();
+      for (const auto& F : bd.Fdr) fd += 2.0 * F.q.size() + 4.0 * F.g.size();
+      for (const ColsI16& G : bd.Gc) gc += 2.0 * G.q.size() + 4.0 * G.s.size();
       for (const auto& v : bd.idx) ix += 8.0 * v.size();
     }
     const double G = 1073741824.0;
