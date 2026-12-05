@@ -155,6 +155,7 @@ int build_C_chainD(float* R, int m, double delta, float* Cout, int threads, char
 
 #if defined(__SSE2__)
 constexpr int kGramSlice = 512;  // working rows per float32 sum of an int16 Gram (i16.hpp); the slices are added in double
+constexpr int kGramTile = 128;   // latents a side of a tile of an int16 Gram (i16.hpp gemm_abt_i16: one cache block of B)
 
 // Route L: C = I - delta (R + delta I)^{-1} over the working rows of a run of nb >= 2 consecutive blocks
 // (impute_ld_chainL.h build_impute_ld_chainL), R = G M G': G = blockdiag(G_t), G_t = Q_t' diag(d_t) (n_t x k_t; Q_t the int16
@@ -165,9 +166,9 @@ constexpr int kGramSlice = 512;  // working rows per float32 sum of an int16 Gra
 //   M^{-1}: (t,t) = [t < nb-1] X_t H_t' + ([t > 0] ? N_{t-1}^{-1} : I),  (t,t+1) = -X_t;  N_t = I - H_t'H_t, X_t = H_t N_t^{-1}
 //   A = L L':  L_tt = chol(A_tt - L_{t,t-1} L_{t,t-1}'),  L_{t+1,t}' = L_tt^{-1} A_{t,t+1}
 //   W = L^{-1} G' (block forward substitution, by row slices of G);  C = W'W (lower triangle, then mirrored).
-// G_t'G_t = diag(d_t) Q_t Q_t' diag(d_t): int16 x int16 dot products (i16.hpp) on slices of kGramSlice working rows, the
-// slices added in double. N_t, A and L are double; W and C float. Returns 0, or 1 on error (also when the Cholesky of an
-// N_t or of a block of A fails: M not positive definite in double).
+// G_t'G_t = diag(d_t) Q_t Q_t' diag(d_t): int16 x int16 products (i16.hpp gemm_abt_i16) on tiles of kGramTile latents and
+// slices of kGramSlice working rows, the slices added in double. N_t, A and L are double; W and C float. Returns 0, or 1
+// on error (also when the Cholesky of an N_t or of a block of A fails: M not positive definite in double).
 int build_C_chainL(int nb, const int* k, const int* n, const std::int16_t* const* Q, const float* const* d,
                    const double* const* H, double delta, float* Cout, int threads, char* err) {
   using MatD = Eigen::MatrixXd;
@@ -192,22 +193,30 @@ int build_C_chainL(int nb, const int* k, const int* n, const std::int16_t* const
   for (int t = 0; t < nb; ++t) {
     const int kt = k[t], nt = n[t], k1 = t + 1 < nb ? k[t + 1] : 0;
     MatD A = MatD::Zero(kt, kt);
-    if (nt > 0) {  // G_t'G_t, lower triangle, then mirrored
+    if (nt > 0) {  // G_t'G_t, lower triangle by tiles of kGramTile x kGramTile latents, then mirrored
       const std::int16_t* q = Q[t];
+      const int nbt = (kt + kGramTile - 1) / kGramTile;
 #ifdef _OPENMP
 #pragma omp parallel num_threads(T)
 #endif
       {
-        VecF buf(kt);
+        VecF buf(static_cast<Eigen::Index>(kGramTile) * kGramTile);
 #ifdef _OPENMP
-#pragma omp for schedule(dynamic, 4)
+#pragma omp for schedule(dynamic, 1)
 #endif
-        for (int i = 0; i < kt; ++i)
+        for (int p = 0; p < nbt * nbt; ++p) {
+          const int bi = p / nbt, bj = p % nbt;
+          if (bj > bi) continue;  // tile (bi, bj): rows i of tile bi, columns j of tile bj, j <= i
+          const int i0 = bi * kGramTile, j0 = bj * kGramTile;
+          const int mi = std::min(kGramTile, kt - i0), mj = std::min(kGramTile, kt - j0);
           for (int c0 = 0; c0 < nt; c0 += kGramSlice) {
-            gcorreml::dot_rows_i16(q + static_cast<std::ptrdiff_t>(i) * nt + c0, q + c0, static_cast<std::size_t>(nt), i, kt,
-                                   std::min(kGramSlice, nt - c0), buf.data());
-            for (int j = i; j < kt; ++j) A(j, i) += buf[j - i];
+            gcorreml::gemm_abt_i16(q + static_cast<std::ptrdiff_t>(i0) * nt + c0, static_cast<std::size_t>(nt), mi,
+                                   q + static_cast<std::ptrdiff_t>(j0) * nt + c0, static_cast<std::size_t>(nt), mj,
+                                   std::min(kGramSlice, nt - c0), buf.data(), static_cast<std::size_t>(mj));
+            for (int i = 0; i < mi; ++i)
+              for (int j = 0; j < mj && j0 + j <= i0 + i; ++j) A(i0 + i, j0 + j) += buf[static_cast<Eigen::Index>(i) * mj + j];
           }
+        }
       }
       for (int i = 0; i < kt; ++i)
         for (int j = i; j < kt; ++j) A(i, j) = A(j, i) *= static_cast<double>(d[t][i]) * d[t][j];

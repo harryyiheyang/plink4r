@@ -74,63 +74,114 @@ inline float dot_i16(const std::int16_t* a, const std::int16_t* b, int n) {
   return s;
 }
 
-// out[r] = sum_i a_i b_r[i] for four vectors b_0..b_3 (a loaded once per step)
-inline void dot4_i16(const std::int16_t* a, const std::int16_t* b0, const std::int16_t* b1, const std::int16_t* b2,
-                     const std::int16_t* b3, int n, float* out) {
-  int i = 0;
-  float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+// Products of int16 matrices, C = A B' (A: ma rows, B: nb rows, n entries a row, both row-major), each entry the sum
+// dot_i16 forms: the same vector lanes in the same order, the same reduction and the same scalar tail, so an entry equals
+// dot_i16(a_i, b_j, n) bit for bit. Register block: MR rows of A by 4 rows of B (AVX-512: MR = 4, 16 accumulators of
+// the 32 zmm; AVX2 and SSE2: MR = 3, 12 of the 16 ymm / xmm), the MR vectors of A loaded once per step for MR * 4
+// products. Cache block: the rows of B are taken GEMM_I16_NB at a time, a tile of B kept in L2 while every row of A
+// passes over it; n is not split (that would change the sums), so callers keep n per call to a slice (<= 2048 entries).
+constexpr int GEMM_I16_NB = 128;
 #if defined(__AVX512BW__)
-  __m512 c0 = _mm512_setzero_ps(), c1 = c0, c2 = c0, c3 = c0;
-  for (; i + 32 <= n; i += 32) {
-    const __m512i va = _mm512_loadu_si512((const void*)(a + i));
-    c0 = _mm512_add_ps(c0, _mm512_cvtepi32_ps(_mm512_madd_epi16(va, _mm512_loadu_si512((const void*)(b0 + i)))));
-    c1 = _mm512_add_ps(c1, _mm512_cvtepi32_ps(_mm512_madd_epi16(va, _mm512_loadu_si512((const void*)(b1 + i)))));
-    c2 = _mm512_add_ps(c2, _mm512_cvtepi32_ps(_mm512_madd_epi16(va, _mm512_loadu_si512((const void*)(b2 + i)))));
-    c3 = _mm512_add_ps(c3, _mm512_cvtepi32_ps(_mm512_madd_epi16(va, _mm512_loadu_si512((const void*)(b3 + i)))));
-  }
-  s0 = _mm512_reduce_add_ps(c0); s1 = _mm512_reduce_add_ps(c1); s2 = _mm512_reduce_add_ps(c2); s3 = _mm512_reduce_add_ps(c3);
+constexpr int GEMM_I16_MR = 4;
+#define GCORREML_I16_W 32
+#define GCORREML_I16_VI __m512i
+#define GCORREML_I16_VF __m512
+#define GCORREML_I16_LOAD(p) _mm512_loadu_si512((const void*)(p))
+#define GCORREML_I16_ZERO() _mm512_setzero_ps()
+#define GCORREML_I16_FMA(acc, x, y) acc = _mm512_add_ps(acc, _mm512_cvtepi32_ps(_mm512_madd_epi16(x, y)))
+inline float gcorreml_i16_reduce(__m512 v) { return _mm512_reduce_add_ps(v); }
 #elif defined(__AVX2__)
-  __m256 c0 = _mm256_setzero_ps(), c1 = c0, c2 = c0, c3 = c0;
-  for (; i + 16 <= n; i += 16) {
-    const __m256i va = _mm256_loadu_si256((const __m256i*)(a + i));
-    c0 = _mm256_add_ps(c0, _mm256_cvtepi32_ps(_mm256_madd_epi16(va, _mm256_loadu_si256((const __m256i*)(b0 + i)))));
-    c1 = _mm256_add_ps(c1, _mm256_cvtepi32_ps(_mm256_madd_epi16(va, _mm256_loadu_si256((const __m256i*)(b1 + i)))));
-    c2 = _mm256_add_ps(c2, _mm256_cvtepi32_ps(_mm256_madd_epi16(va, _mm256_loadu_si256((const __m256i*)(b2 + i)))));
-    c3 = _mm256_add_ps(c3, _mm256_cvtepi32_ps(_mm256_madd_epi16(va, _mm256_loadu_si256((const __m256i*)(b3 + i)))));
-  }
+constexpr int GEMM_I16_MR = 3;
+#define GCORREML_I16_W 16
+#define GCORREML_I16_VI __m256i
+#define GCORREML_I16_VF __m256
+#define GCORREML_I16_LOAD(p) _mm256_loadu_si256((const __m256i*)(p))
+#define GCORREML_I16_ZERO() _mm256_setzero_ps()
+#define GCORREML_I16_FMA(acc, x, y) acc = _mm256_add_ps(acc, _mm256_cvtepi32_ps(_mm256_madd_epi16(x, y)))
+inline float gcorreml_i16_reduce(__m256 v) {
   alignas(32) float t[8];
-  _mm256_store_ps(t, c0); for (int j = 0; j < 8; ++j) s0 += t[j];
-  _mm256_store_ps(t, c1); for (int j = 0; j < 8; ++j) s1 += t[j];
-  _mm256_store_ps(t, c2); for (int j = 0; j < 8; ++j) s2 += t[j];
-  _mm256_store_ps(t, c3); for (int j = 0; j < 8; ++j) s3 += t[j];
-#else
-  __m128 c0 = _mm_setzero_ps(), c1 = c0, c2 = c0, c3 = c0;
-  for (; i + 8 <= n; i += 8) {
-    const __m128i va = _mm_loadu_si128((const __m128i*)(a + i));
-    c0 = _mm_add_ps(c0, _mm_cvtepi32_ps(_mm_madd_epi16(va, _mm_loadu_si128((const __m128i*)(b0 + i)))));
-    c1 = _mm_add_ps(c1, _mm_cvtepi32_ps(_mm_madd_epi16(va, _mm_loadu_si128((const __m128i*)(b1 + i)))));
-    c2 = _mm_add_ps(c2, _mm_cvtepi32_ps(_mm_madd_epi16(va, _mm_loadu_si128((const __m128i*)(b2 + i)))));
-    c3 = _mm_add_ps(c3, _mm_cvtepi32_ps(_mm_madd_epi16(va, _mm_loadu_si128((const __m128i*)(b3 + i)))));
-  }
-  alignas(16) float t[4];
-  _mm_store_ps(t, c0); for (int j = 0; j < 4; ++j) s0 += t[j];
-  _mm_store_ps(t, c1); for (int j = 0; j < 4; ++j) s1 += t[j];
-  _mm_store_ps(t, c2); for (int j = 0; j < 4; ++j) s2 += t[j];
-  _mm_store_ps(t, c3); for (int j = 0; j < 4; ++j) s3 += t[j];
-#endif
-  for (; i < n; ++i) {
-    const std::int32_t x = a[i];
-    s0 += (float)(x * b0[i]); s1 += (float)(x * b1[i]); s2 += (float)(x * b2[i]); s3 += (float)(x * b3[i]);
-  }
-  out[0] = s0; out[1] = s1; out[2] = s2; out[3] = s3;
+  _mm256_store_ps(t, v);
+  float s = 0;
+  for (int j = 0; j < 8; ++j) s += t[j];
+  return s;
 }
+#else
+constexpr int GEMM_I16_MR = 3;
+#define GCORREML_I16_W 8
+#define GCORREML_I16_VI __m128i
+#define GCORREML_I16_VF __m128
+#define GCORREML_I16_LOAD(p) _mm_loadu_si128((const __m128i*)(p))
+#define GCORREML_I16_ZERO() _mm_setzero_ps()
+#define GCORREML_I16_FMA(acc, x, y) acc = _mm_add_ps(acc, _mm_cvtepi32_ps(_mm_madd_epi16(x, y)))
+inline float gcorreml_i16_reduce(__m128 v) {
+  alignas(16) float t[4];
+  _mm_store_ps(t, v);
+  float s = 0;
+  for (int j = 0; j < 4; ++j) s += t[j];
+  return s;
+}
+#endif
 
-// out[r] = a . row(r) for rows r0..r1-1 of an int16 row-major matrix (ld entries per row), four at a time
-inline void dot_rows_i16(const std::int16_t* a, const std::int16_t* rows, std::size_t ld, int r0, int r1, int n, float* out) {
-  int r = r0;
-  for (; r + 4 <= r1; r += 4)
-    dot4_i16(a, rows + ld * r, rows + ld * (r + 1), rows + ld * (r + 2), rows + ld * (r + 3), n, out + (r - r0));
-  for (; r < r1; ++r) out[r - r0] = dot_i16(a, rows + ld * r, n);
+// one register block: c[r * ldc + q] = a_r . b_q for r < GEMM_I16_MR, q < 4
+inline void gemm_i16_block(const std::int16_t* const* a, const std::int16_t* const* b, int n, float* c, std::size_t ldc) {
+  GCORREML_I16_VF acc[GEMM_I16_MR][4];
+#pragma GCC unroll 4
+  for (int r = 0; r < GEMM_I16_MR; ++r)
+#pragma GCC unroll 4
+    for (int q = 0; q < 4; ++q) acc[r][q] = GCORREML_I16_ZERO();
+  int i = 0;
+  for (; i + GCORREML_I16_W <= n; i += GCORREML_I16_W) {
+    GCORREML_I16_VI va[GEMM_I16_MR];
+#pragma GCC unroll 4
+    for (int r = 0; r < GEMM_I16_MR; ++r) va[r] = GCORREML_I16_LOAD(a[r] + i);
+#pragma GCC unroll 4
+    for (int q = 0; q < 4; ++q) {
+      const GCORREML_I16_VI vb = GCORREML_I16_LOAD(b[q] + i);
+#pragma GCC unroll 4
+      for (int r = 0; r < GEMM_I16_MR; ++r) GCORREML_I16_FMA(acc[r][q], va[r], vb);
+    }
+  }
+  float s[GEMM_I16_MR][4];
+#pragma GCC unroll 4
+  for (int r = 0; r < GEMM_I16_MR; ++r)
+#pragma GCC unroll 4
+    for (int q = 0; q < 4; ++q) s[r][q] = gcorreml_i16_reduce(acc[r][q]);
+  for (; i < n; ++i)
+    for (int r = 0; r < GEMM_I16_MR; ++r) {
+      const std::int32_t x = a[r][i];
+      for (int q = 0; q < 4; ++q) s[r][q] += (float)(x * b[q][i]);
+    }
+  for (int r = 0; r < GEMM_I16_MR; ++r)
+    for (int q = 0; q < 4; ++q) c[ldc * r + q] = s[r][q];
+}
+#undef GCORREML_I16_W
+#undef GCORREML_I16_VI
+#undef GCORREML_I16_VF
+#undef GCORREML_I16_LOAD
+#undef GCORREML_I16_ZERO
+#undef GCORREML_I16_FMA
+
+// C[i * ldc + j] = A_i . B_j for i < ma, j < nb (A_i = A + lda * i, B_j = B + ldb * j, n entries); single-threaded,
+// callers split the work. The rows left over by the register block (ma mod MR, nb mod 4) are dot_i16.
+inline void gemm_abt_i16(const std::int16_t* A, std::size_t lda, int ma, const std::int16_t* B, std::size_t ldb, int nb,
+                         int n, float* C, std::size_t ldc) {
+  for (int j0 = 0; j0 < nb; j0 += GEMM_I16_NB) {
+    const int j1 = std::min(nb, j0 + GEMM_I16_NB);
+    int i = 0;
+    for (; i + GEMM_I16_MR <= ma; i += GEMM_I16_MR) {
+      const std::int16_t* a[GEMM_I16_MR];
+      for (int r = 0; r < GEMM_I16_MR; ++r) a[r] = A + lda * (i + r);
+      int j = j0;
+      for (; j + 4 <= j1; j += 4) {
+        const std::int16_t* b[4] = {B + ldb * j, B + ldb * (j + 1), B + ldb * (j + 2), B + ldb * (j + 3)};
+        gemm_i16_block(a, b, n, C + ldc * i + j, ldc);
+      }
+      for (; j < j1; ++j)
+        for (int r = 0; r < GEMM_I16_MR; ++r) C[ldc * (i + r) + j] = dot_i16(a[r], B + ldb * j, n);
+    }
+    for (; i < ma; ++i)
+      for (int j = j0; j < j1; ++j) C[ldc * i + j] = dot_i16(A + lda * i, B + ldb * j, n);
+  }
 }
 
 }  // namespace gcorreml
