@@ -44,7 +44,8 @@ writeBin(as.integer(bid), bf["b99"], size = 2, endian = "little")
 anyann <- rowSums(A) > 0
 skip <- ave(anyann, g, FUN = any) & !anyann & sz > 1
 pc <- exp(drop(A %*% log(e_c))); pc[skip] <- 0
-pc <- pmin(ncau * pc / sum(pc), 1)
+sc <- uniroot(function(x) sum(pmin(x * pc, 1)) - ncau, c(0, ncau / min(pc[pc > 0])))$root
+pc <- pmin(sc * pc, 1)
 
 # ---- truth per replicate
 B <- matrix(0, M, nrep); Z <- matrix(0, M, nrep); gv <- numeric(nrep)
