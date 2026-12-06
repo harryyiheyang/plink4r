@@ -327,6 +327,7 @@ struct FitState {  // warm start carried between fits (cutoff chain)
 
 struct FitOut {
   std::vector<double> beta;  // Rao-Blackwell posterior mean after burn-in
+  std::vector<double> pip;   // Rao-Blackwell posterior inclusion probability (1 - phi of the zero class) after burn-in
   FitState st;
   std::vector<double> tr_vg, tr_nnz, tr_s2;
 };
@@ -395,7 +396,8 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     rc[b].resize(ka);
     for (int t = 0; t < ka; ++t) rc[b][t] = (float)(cc[b][t] * r[t]);
   }
-  std::vector<double> logpi((size_t)M * K), phi((size_t)M * K, 0.0), rb(M, 0.0), bsum(M, 0.0);
+  std::vector<double> logpi((size_t)M * K), phi((size_t)M * K, 0.0), rb(M, 0.0), bsum(M, 0.0), psum(M, 0.0);
+  const int k0 = (int)(std::find(c.gam.begin(), c.gam.end(), 0.0) - c.gam.begin());  // zero class (K: none)
   std::vector<double> Sg((size_t)L * M, 0.0), Fs((size_t)L * M, 0.0), gA((size_t)L * q), GA((size_t)L * q * q);
   std::vector<std::vector<double>> Hc;
   int nsum = 0;
@@ -484,12 +486,16 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       }
     out.tr_vg.push_back(vg); out.tr_nnz.push_back(nnz); out.tr_s2.push_back(s2);
     if (it > burn) {
-      for (int64_t j = 0; j < M; ++j) bsum[j] += rb[j];
+      for (int64_t j = 0; j < M; ++j) {
+        bsum[j] += rb[j];
+        psum[j] += k0 < K ? 1 - phi[(size_t)j * K + k0] : 1.0;
+      }
       ++nsum;
     }
   }
   out.beta.resize(M);
-  for (int64_t j = 0; j < M; ++j) out.beta[j] = bsum[j] / std::max(nsum, 1);
+  out.pip.resize(M);
+  for (int64_t j = 0; j < M; ++j) { out.beta[j] = bsum[j] / std::max(nsum, 1); out.pip[j] = psum[j] / std::max(nsum, 1); }
   out.st.beta_last.resize(M);
   for (int b = 0; b < nb; ++b) std::copy(mb[b].begin(), mb[b].end(), out.st.beta_last.begin() + off[b]);
   out.st.theta = th;
@@ -755,7 +761,7 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
     Rcpp::NumericMatrix theta(c.gam.size() - 1, q);
     for (int l = 0; l < theta.nrow(); ++l) for (int a = 0; a < q; ++a) theta(l, a) = r.st.theta[(size_t)l * q + a];
     return Rcpp::List::create(
-        Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["chain"] = chain,
+        Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
         Rcpp::_["cutoff"] = cutoffs[ich], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
         Rcpp::_["nnz"] = nnz, Rcpp::_["main_seconds"] = main_sec, Rcpp::_["n_bins"] = (double)n_bins,
         Rcpp::_["suppressed"] = Rcpp::LogicalVector(sup.begin(), sup.end()),

@@ -35,7 +35,8 @@
 #' @param control [sbayesrc_control()].
 #' @param threads OpenMP threads (0: [plink4r_resources()]).
 #' @param output optional output path (.parquet or text).
-#' @return data.table: CHR, BP37, BP38, A1, A2, A1Freq, Block, Index, BETA (per A1 allele), BETA_STD; attributes `chain` (one row
+#' @return data.table: CHR, BP37, BP38, A1, A2, A1Freq, Block, Index, BETA (per A1 allele), BETA_STD, PIP (Rao-Blackwell
+#'   posterior inclusion probability of the main fit after burn-in); attributes `chain` (one row
 #'   per cutoff), `cutoff` (chosen), `theta` (levels x (intercept, annotations)), `sigma2`, `nnz` (mean number of
 #'   nonzero effects after burn-in), `trace` of the main fit, `n_bins` and `n_suppressed` (LD-bin suppression), and
 #'   column SUPPRESSED (TRUE: held at 0 by the suppression).
@@ -61,7 +62,7 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
                   nrow(d$x), n_sup, res$n_bins, res$cutoff, res$sigma2, res$nnz,
                   as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   out <- d$x[, .(CHR, BP37, BP38, A1, A2, A1Freq, Block, Index)]
-  out[, `:=`(BETA = res$BETA, BETA_STD = res$BETA_STD,
+  out[, `:=`(BETA = res$BETA, BETA_STD = res$BETA_STD, PIP = res$PIP,
              SUPPRESSED = if (length(res$suppressed)) res$suppressed else FALSE)]
   th <- res$theta
   dimnames(th) <- list(paste0("level", seq_len(nrow(th))), c("intercept", colnames(A)))
