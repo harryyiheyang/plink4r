@@ -1,5 +1,7 @@
-// eigen.bin reader (the file of a block is named by R: .ld_block_file). Two layouts, told apart by file size:
+// eigen.bin reader (the file of a block is named by R: .ld_block_file). Three layouts, told apart by file size:
 //  SBayesRC : int32 m; int32 k; float32 sumLambda; float32 thresh; float32 lam[k]; float32 U[m*k] (col-major)
+//  SBayesRC int16 (ukbEUR_Imputed_new): int32 m; int32 k; float32 sumLambda; float32 thresh; float32 lam[k];
+//             float32 scale[k]; int16 U[m*k] (col-major, u = q*scale)
 //  plink4r  : int32 m; int32 k; float64 sumLambda; float32 thresh; float64 lam[k]; float32 scale[k]; int16 U[m*k] (col-major, u = q*scale)
 #ifndef PLINK4R_EIGEN_BIN_H
 #define PLINK4R_EIGEN_BIN_H
@@ -39,6 +41,7 @@ inline EigenBlock read_eigen_block(const std::string& path, double thresh) {
   if (m <= 0 || kf <= 0 || kf > m) throw std::runtime_error("bad dimensions: " + path);
   const std::uint64_t sz_sbrc = 16ull + 4ull * kf + 4ull * m * kf;
   const std::uint64_t sz_p4r = 20ull + 12ull * kf + 2ull * m * kf;
+  const std::uint64_t sz_s16 = 16ull + 8ull * kf + 2ull * m * kf;
   EigenBlock b;
   b.m = m;
   std::vector<double> lam(kf);
@@ -49,6 +52,17 @@ inline EigenBlock read_eigen_block(const std::string& path, double thresh) {
     read_n(in, &b.sum_lambda, 1, path);
     read_n(in, &b.file_thresh, 1, path);
     read_n(in, lam.data(), kf, path);
+    scale.resize(kf);
+    read_n(in, scale.data(), kf, path);
+  } else if (size == sz_s16) {
+    p4r = true;
+    float s = 0;
+    read_n(in, &s, 1, path);
+    b.sum_lambda = s;
+    read_n(in, &b.file_thresh, 1, path);
+    std::vector<float> lf(kf);
+    read_n(in, lf.data(), kf, path);
+    for (int j = 0; j < kf; ++j) lam[j] = lf[j];
     scale.resize(kf);
     read_n(in, scale.data(), kf, path);
   } else if (size == sz_sbrc) {

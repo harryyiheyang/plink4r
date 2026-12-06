@@ -1,5 +1,7 @@
 // One eigen.bin block in its int16 form, rows restricted to given SNPs (bottom layer of sbayesrc.cpp).
 // plink4r layout: q (m x k, column-major int16), scale (k), lambda (k, double), sumLambda, file cutoff, read as is.
+// SBayesRC int16 layout (float32 header: sumLambda, cutoff, lambda (k), scale (k); then q, m x k column-major int16,
+// U = q * scale, as in ukbEUR_Imputed_new): read as is.
 // SBayesRC layout (float32 U): quantized per column exactly as write_eigen_bin() does (scale = max |U_.t| / 32767,
 // q = round(U / scale)), so both layouts give the same in-memory form.
 // Q is returned row-major over the kept rows (one SNP = ld = k int16 values), c_t = scale_t sqrt(max(lambda_t, 0)),
@@ -50,6 +52,20 @@ inline Block16 read_block16(const std::string& path, const std::vector<int>& kee
     read_n(in, &B.sum_lambda, 1, path);
     read_n(in, &B.file_cut, 1, path);
     read_n(in, B.lambda.data(), k, path);
+    read_n(in, scale.data(), k, path);
+    std::vector<int16_t> col(m);
+    for (int t = 0; t < k; ++t) {
+      read_n(in, col.data(), m, path);
+      for (int r = 0; r < B.nk; ++r) B.Q[static_cast<std::size_t>(r) * k + t] = col[keep[r]];
+    }
+  } else if (size == 16ull + 8ull * k + 2ull * m * k) {
+    float s = 0;
+    read_n(in, &s, 1, path);
+    B.sum_lambda = s;
+    read_n(in, &B.file_cut, 1, path);
+    std::vector<float> lf(k);
+    read_n(in, lf.data(), k, path);
+    for (int t = 0; t < k; ++t) B.lambda[t] = lf[t];
     read_n(in, scale.data(), k, path);
     std::vector<int16_t> col(m);
     for (int t = 0; t < k; ++t) {
