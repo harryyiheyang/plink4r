@@ -37,8 +37,9 @@
 #' @param output optional output path (.parquet or text).
 #' @return data.table: CHR, BP37, BP38, A1, A2, A1Freq, Block, Index, BETA (per A1 allele), BETA_STD, PIP (Rao-Blackwell
 #'   posterior inclusion probability of the main fit after burn-in); attributes `chain` (one row
-#'   per cutoff), `cutoff` (chosen), `theta` (levels x (intercept, annotations)), `sigma2`, `nnz` (mean number of
-#'   nonzero effects after burn-in), `trace` of the main fit, `n_bins` and `n_suppressed` (LD-bin suppression), and
+#'   per cutoff), `cutoff` (chosen), `record` (list of iteration x SNP matrices beta, rb, pip and iteration x
+#'   coefficient matrix theta of the main fit; see `record`), `theta` (levels x (intercept, annotations)), `sigma2`, `nnz` (mean number of
+#'   nonzero effects after burn-in), `trace` of the main fit (vg, nnz, sigma2, beta_bhat = sampled beta' bhat per iteration), `n_bins` and `n_suppressed` (LD-bin suppression), and
 #'   column SUPPRESSED (TRUE: held at 0 by the suppression).
 #' @export
 sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL, control = sbayesrc_control(),
@@ -72,6 +73,7 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
   attr(out, "sigma2") <- res$sigma2
   attr(out, "nnz") <- res$nnz
   attr(out, "trace") <- data.table::as.data.table(res$trace)
+  attr(out, "record") <- res$record
   attr(out, "n_bins") <- res$n_bins
   attr(out, "n_suppressed") <- n_sup
   .prs_write(out, output)
@@ -84,6 +86,11 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
 #' @param cutoffs eigen variance cutoffs of the chain, run in this order (the largest is the SBayesRC base).
 #' @param chain_iter,chain_burn iterations per chain level and burn-in of its posterior mean.
 #' @param main_iter,main_burn iterations and burn-in of the main fit.
+#' @param main_thin the posterior means of the main fit use every main_thin-th iteration after the burn-in (the first
+#'   one included).
+#' @param record rows of the output (1-based, the fitted SNPs in the order Block, Index) whose sampled beta,
+#'   Rao-Blackwell mean and inclusion probability are kept at every main-fit iteration (attribute `record`, with the
+#'   annotation coefficients theta per iteration; columns of theta: level-major, intercept first).
 #' @param rel_r_min SBayesRC rule threshold on |r / r_base|.
 #' @param bin_r2 r2 threshold of the LD bins of the suppression (selects `ld_dir`/ldbin<bin_r2>.bin).
 #' @param train_frac,pseudo_seed pseudo training proportion and its random seed.
@@ -108,7 +115,7 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
 #' @return a list.
 #' @export
 sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995, 0.999), chain_iter = 10L, chain_burn = NULL,
-                             main_iter = 80L, main_burn = 30L, rel_r_min = 1.25, bin_r2 = 0.95,
+                             main_iter = 80L, main_burn = 30L, main_thin = 1L, record = integer(0), rel_r_min = 1.25, bin_r2 = 0.95,
                              train_frac = 0.9, pseudo_seed = 22,
                              seed = 1, gam = c(0, 1e-3, 1e-2, 1e-1, 1), pi0 = NULL, ve = 1, nu = 4, hess_every = 5L,
                              slope_start = 5L, warm = 10L, ridge_prec = 1, ssl_ratio = 10, ssl_l1 = 0.5,
@@ -120,7 +127,8 @@ sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995, 0.999), chain_i
   if (is.null(pi0)) pi0 <- c(0.99, rep(0.01 / (K - 1), K - 1))
   if (is.null(chain_burn)) chain_burn <- chain_iter %/% 2L
   list(cutoffs = as.numeric(cutoffs), chain_iter = as.integer(chain_iter), chain_burn = as.integer(chain_burn),
-       main_iter = as.integer(main_iter), main_burn = as.integer(main_burn), rel_r_min = as.numeric(rel_r_min), bin_r2 = as.numeric(bin_r2),
+       main_iter = as.integer(main_iter), main_burn = as.integer(main_burn), main_thin = as.integer(main_thin),
+       record = as.integer(record), rel_r_min = as.numeric(rel_r_min), bin_r2 = as.numeric(bin_r2),
        train_frac = as.numeric(train_frac), pseudo_seed = as.numeric(pseudo_seed), seed = as.numeric(seed),
        gam = as.numeric(gam), pi0 = as.numeric(pi0), ve = as.numeric(ve), nu = as.numeric(nu),
        hess_every = as.integer(hess_every), slope_start = as.integer(slope_start), warm = as.integer(warm),

@@ -328,13 +328,17 @@ struct FitState {  // warm start carried between fits (cutoff chain)
 struct FitOut {
   std::vector<double> beta;  // Rao-Blackwell posterior mean after burn-in
   std::vector<double> pip;   // Rao-Blackwell posterior inclusion probability (1 - phi of the zero class) after burn-in
+  // per-iteration record (main fit only): rec_* are niter x nrec (iteration-major) for the recorded SNPs: sampled beta,
+  // Rao-Blackwell mean, 1 - phi of the zero class; tr_theta niter x (L q); tr_bb = beta' bhat of the sampled beta
+  std::vector<double> rec_beta, rec_rb, rec_pip, tr_theta, tr_bb;
   FitState st;
   std::vector<double> tr_vg, tr_nnz, tr_s2;
 };
 
 FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const std::vector<int>& kact,
            const std::vector<std::vector<double>>& W, double n, const std::vector<double>& F, int q, int niter, int burn,
-           const FitState* init, const std::vector<char>& sup, const Ctl& c, Rng& rng, int threads) {
+           const FitState* init, const std::vector<char>& sup, const Ctl& c, Rng& rng, int threads, int thin = 1,
+           const std::vector<int64_t>& rec = std::vector<int64_t>(), const std::vector<double>* bh = nullptr) {
   const int nb = (int)P.size();
   const int64_t M = off[nb];
   const bool any_sup = !sup.empty();
@@ -404,6 +408,12 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   bool first = true;
   FitOut out;
   rng.restart_fit();
+  // recorded SNPs: block and row inside it
+  std::vector<int> rec_b(rec.size()), rec_r(rec.size());
+  for (std::size_t i = 0; i < rec.size(); ++i) {
+    rec_b[i] = (int)(std::upper_bound(off.begin(), off.end(), rec[i]) - off.begin()) - 1;
+    rec_r[i] = (int)(rec[i] - off[rec_b[i]]);
+  }
   std::vector<double> cnts((size_t)nb * K), ssbs(nb);
   std::vector<unsigned long long> seeds(nb);
   for (int it = 1; it <= niter; ++it) {
@@ -485,7 +495,22 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
         vg += x * x;
       }
     out.tr_vg.push_back(vg); out.tr_nnz.push_back(nnz); out.tr_s2.push_back(s2);
-    if (it > burn) {
+    if (!rec.empty() || bh) {
+      for (std::size_t i = 0; i < rec.size(); ++i) {
+        const int64_t j = rec[i];
+        out.rec_beta.push_back(mb[rec_b[i]][rec_r[i]]);
+        out.rec_rb.push_back(rb[j]);
+        out.rec_pip.push_back(k0 < K ? 1 - phi[(size_t)j * K + k0] : 1.0);
+      }
+      out.tr_theta.insert(out.tr_theta.end(), th.begin(), th.end());
+      if (bh) {
+        double bb = 0;
+        for (int b = 0; b < nb; ++b)
+          for (int r = 0; r < (int)mb[b].size(); ++r) bb += mb[b][r] * (*bh)[off[b] + r];
+        out.tr_bb.push_back(bb);
+      }
+    }
+    if (it > burn && (it - burn - 1) % thin == 0) {
       for (int64_t j = 0; j < M; ++j) {
         bsum[j] += rb[j];
         psum[j] += k0 < K ? 1 - phi[(size_t)j * K + k0] : 1.0;
@@ -567,6 +592,15 @@ std::vector<int> kcut(const std::vector<Block16>& P, double cut) {
   return k;
 }
 
+// niter x ncol matrix from an iteration-major vector
+Rcpp::NumericMatrix rec_mat(const std::vector<double>& v, int niter, int ncol) {
+  Rcpp::NumericMatrix m(niter, ncol);
+  if ((int64_t)v.size() != (int64_t)niter * ncol) return Rcpp::NumericMatrix(0, ncol);
+  for (int i = 0; i < niter; ++i)
+    for (int j = 0; j < ncol; ++j) m(i, j) = v[(size_t)i * ncol + j];
+  return m;
+}
+
 Ctl read_ctl(const Rcpp::List& x) {
   Ctl c;
   c.gam = Rcpp::as<std::vector<double>>(x["gam"]);
@@ -617,6 +651,8 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
   const std::vector<double> cutoffs = Rcpp::as<std::vector<double>>(control["cutoffs"]);
   const int chain_iter = Rcpp::as<int>(control["chain_iter"]), chain_burn = Rcpp::as<int>(control["chain_burn"]);
   const int main_iter = Rcpp::as<int>(control["main_iter"]), main_burn = Rcpp::as<int>(control["main_burn"]);
+  const int main_thin = Rcpp::as<int>(control["main_thin"]);
+  const std::vector<int> rec1 = Rcpp::as<std::vector<int>>(control["record"]);
   const double train_frac = Rcpp::as<double>(control["train_frac"]), rel_r_min = Rcpp::as<double>(control["rel_r_min"]);
   const int nb = blocks.size();
   if (keep.size() != nb) Rcpp::stop("blocks and keep differ in length");
@@ -747,7 +783,13 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
       Rcpp::stop("chosen cutoff = smallest step %g (SBayesRC rule): widen the cutoff grid", cmin);
     // main fit on the full data at the chosen cutoff, warm from that level
     const auto t0 = std::chrono::steady_clock::now();
-    FitOut r = fit(P, off, kcut(P, cutoffs[ich]), W, N, F, q, main_iter, main_burn, &states[ich], sup, c, *rng, T);
+    std::vector<int64_t> rec;
+    for (int i : rec1) {
+      if (i < 1 || i > M) Rcpp::stop("record: index outside the fitted SNPs");
+      rec.push_back(i - 1);
+    }
+    FitOut r = fit(P, off, kcut(P, cutoffs[ich]), W, N, F, q, main_iter, main_burn, &states[ich], sup, c, *rng, T,
+                   main_thin, rec, &bh);
     const double main_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     Rcpp::NumericVector beta(M), bstd(M);
     for (int64_t j = 0; j < M; ++j) {
@@ -766,7 +808,12 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
         Rcpp::_["nnz"] = nnz, Rcpp::_["main_seconds"] = main_sec, Rcpp::_["n_bins"] = (double)n_bins,
         Rcpp::_["suppressed"] = Rcpp::LogicalVector(sup.begin(), sup.end()),
         Rcpp::_["trace"] = Rcpp::DataFrame::create(Rcpp::_["vg"] = r.tr_vg, Rcpp::_["nnz"] = r.tr_nnz,
-                                                   Rcpp::_["sigma2"] = r.tr_s2));
+                                                   Rcpp::_["sigma2"] = r.tr_s2, Rcpp::_["beta_bhat"] = r.tr_bb),
+        Rcpp::_["record"] = Rcpp::List::create(
+            Rcpp::_["beta"] = rec_mat(r.rec_beta, main_iter, (int)rec.size()),
+            Rcpp::_["rb"] = rec_mat(r.rec_rb, main_iter, (int)rec.size()),
+            Rcpp::_["pip"] = rec_mat(r.rec_pip, main_iter, (int)rec.size()),
+            Rcpp::_["theta"] = rec_mat(r.tr_theta, main_iter, (int)(theta.nrow() * q))));
   } catch (const std::exception& e) {
     Rcpp::stop(e.what());
   }
