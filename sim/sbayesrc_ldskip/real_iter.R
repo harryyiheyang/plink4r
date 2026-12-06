@@ -1,7 +1,7 @@
-# usage: Rscript real_iter.R <ld_dir> <annot_parquet> <freq_file> <gwas_tsv_gz> <N> <out_dir> [threads]
+# usage: Rscript real_iter.R <ld_dir> <annot_parquet> <freq_file> <gwas_tsv_gz> <N> <out_dir> [threads] [iters] [burn_frac]
 # Monte Carlo error of the short Gibbs + Rao-Blackwell fit on a real GWAS: sbayesrc() with the binary annotations and
-# LD-bin suppression at r2 >= 0.99, Gibbs seeds 1 and 2, main_iter 80 and 400 (burn-in 30 and 120); agreement of the
-# two seeds at each length.
+# LD-bin suppression at r2 >= 0.99, Gibbs seeds 1 and 2, main_iter in iters (default 100,800; burn-in
+# burn_frac of it, default 0.3); agreement of the two seeds at each length.
 # freq_file: Block, Index, A1Freq of the panel (A1 = the panel's A1). Only panel SNPs found in the GWAS are fitted.
 a <- commandArgs(TRUE); suppressPackageStartupMessages({library(plink4r); library(data.table)})
 ld <- a[1]; n <- as.numeric(a[5]); out <- a[6]; th <- if (length(a) > 6) as.integer(a[7]) else 16L
@@ -52,7 +52,8 @@ writeBin(as.integer(bid), bf["b99"], size = 2, endian = "little")
 ann <- data.table(tab[, .(Block, Index)], as.matrix(an[, bin_cols, with = FALSE]) / 100)
 
 # ---- fits: two Gibbs seeds at each main fit length
-iters <- c(80L, 400L); burns <- c(30L, 120L); seeds <- c(1, 2)
+iters <- as.integer(strsplit(if (length(a) > 7) a[8] else "100,800", ",")[[1]])
+burns <- as.integer(round(iters * (if (length(a) > 8) as.numeric(a[9]) else 0.3))); seeds <- c(1, 2)
 fit <- list(); sm <- list()
 for (l in seq_along(iters)) for (s in seeds) {
   ctl <- sbayesrc_control(main_iter = iters[l], main_burn = burns[l], seed = s)
@@ -76,8 +77,9 @@ for (l in seq_along(iters)) {
     prs_cor = sum(b1 * b2) / sqrt(sum(b1^2) * sum(b2^2)))
 }
 ag <- rbindlist(ag)
-x <- fit[["it400_s1"]]$BETA_STD; y <- fit[["it400_s2"]]$BETA_STD; z <- fit[["it80_s1"]]$BETA_STD
-ag[, cor_with_400avg := c(cor(z, (x + y) / 2), NA)]
+L <- max(iters)
+x <- fit[[paste0("it", L, "_s1")]]$BETA_STD; y <- fit[[paste0("it", L, "_s2")]]$BETA_STD
+ag[, cor_with_longest_avg := sapply(iters, function(it) cor(fit[[paste0("it", it, "_s1")]]$BETA_STD, (x + y) / 2))]
 fwrite(sm, file.path(out, "iter_summary.tsv"), sep = "\t")
 fwrite(ag, file.path(out, "iter_agreement.tsv"), sep = "\t")
 saveRDS(fit, file.path(out, "iter_fits.rds"))
