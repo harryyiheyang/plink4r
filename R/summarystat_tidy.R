@@ -68,7 +68,7 @@ summarystat_tidy <- function(gwas, ref, build = 37, freq_thresh = 0.2, N_sd_rang
   z <- -sign(t) * stats::qnorm(stats::pt(-abs(t), df = x$N - 2, log.p = TRUE), log.p = TRUE)
   p <- r[x$pi]
   out <- data.table::data.table(CHR = p$CHR, BP37 = p$BP37, BP38 = p$BP38, A1 = p$A1, A2 = p$A2, A1Freq = x$A1Freq,
-                                Z = z, N = x$N, INFO = x$INFO, Block = p$Block, Index = x$INFO)
+                                Z = z, N = x$N, INFO = x$INFO, Block = p$Block, Index = p$Index)
   data.table::setorder(out, Block, Index)
   message(nrow(out), " SNPs after tidy; ", nrow(r), " panel SNPs on the chromosomes of the GWAS (",
           formatC(100 * (1 - nrow(out) / nrow(r)), format = "f", digits = 2), "% missing)")
