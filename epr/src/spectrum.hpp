@@ -27,10 +27,24 @@ inline double epan_kernel(double x) {
   return a > 0 ? 3.0 / (4.0 * std::sqrt(5.0)) * a : 0.0;
 }
 
-inline double epan_hilbert(double x) {
+// Far from the kernel the two terms of the closed form cancel (each grows like x, their sum decays like 1/x) and the
+// closed form loses all its digits, so for |x| > far the moment series is used instead:
+//   Hk(x) = -(1/pi) sum_m mu_2m / x^(2m+1),   mu_2m = 3 5^m / ((2m+1)(2m+3))   (the even moments of k)
+inline double epan_hilbert(double x, double far = 10.0) {
   const double s5 = std::sqrt(5.0), pi = 3.14159265358979323846;
-  double v = -3.0 * x / (10.0 * pi);
   const double ax = std::abs(x);
+  if (ax > far) {
+    const double q = 5.0 / (x * x);
+    double s = 0, t = 1.0;   // t = (5 / x^2)^m
+    for (int m = 0; m < 60; ++m) {
+      const double term = 3.0 * t / ((2.0 * m + 1.0) * (2.0 * m + 3.0));
+      s += term;
+      if (term < 1e-17 * s) break;
+      t *= q;
+    }
+    return -s / (pi * x);
+  }
+  double v = -3.0 * x / (10.0 * pi);
   if (ax != s5) v += 3.0 / (4.0 * s5 * pi) * (1.0 - x * x / 5.0) * std::log(std::abs((s5 - x) / (s5 + x)));
   return v;
 }
