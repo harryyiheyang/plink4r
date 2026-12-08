@@ -44,3 +44,16 @@ Outputs: `prefix_blocks.tsv` (per block: m, r, c, rho at the first and last kept
 shares) and `prefix_profile.tsv` (rho by cumulative share of the trace, all blocks pooled). Files: `src/spectrum.hpp`
 (kernel, its Hilbert transform, `lw_spectrum`), `src/main_epr_spectrum.cpp` (entry). Check: `build/test/spectrum_check`
 (the closed-form Hilbert transform against the integral; a rank-r population in dimension p against `u' Sigma u`).
+
+## epr_panel_delta, epr_panel_h2: a corrected copy of the panel for gcorreml's unchanged programs
+
+`epr_panel_delta --eigen PANEL --out-dir DIR --n-ref N [--thresh 0.995]` writes `block<N>.eigen.bin` with the kept
+eigenvalues replaced by `delta_l` (eigenvectors as stored) and `H_<i>_<j>.bin` rescaled to the corrected whitening
+(row r by `rho_i[r]^(-1/2)`, column c by `rho_j[c]^(-1/2)`). Read the copy with `--thresh 0`.
+
+`epr_panel_h2 --eigen DIR --out-dir DIR [--thresh 0.995]` writes the missing `H_<i>_<i+2>.bin = H_{i,i+1} H_{i+1,i+2}`
+(first-order Markov chain of blocks) for panels that store adjacent blocks only, so that `gcorreml_omega` and
+`gcorreml_full(_gpu)` run on them; the fit must use the same `--thresh`.
+
+Check: `tests/panel_delta_check.py EPR_BUILD WORK [GCORREML_BUILD]` (files against an independent numpy computation;
+with gcorreml's build directory, `gcorreml_omega` and `gcorreml_full` end to end on the panel as is and corrected).
