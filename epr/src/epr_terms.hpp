@@ -1,17 +1,15 @@
 // EPR (Eigenspace Projection Regression), middle layer: the single-trait additive model of one LD block under LD
 // mismatch. A copy of gcorreml's add_terms (../../gcorreml/src/add_terms.hpp, commit ba8a9cc), edited
-// [PI: "我觉得你直接改它 ... 把我们最关心的LD mismatch参数n_eff和gamma考虑进去"]. gcorreml's model: per block the whitened
-// scores w = Lambda^{-1/2} U' z ~ N(0, K(v) + e I), K(v) = v_0 F_0 + sum_c v_c F_c (parameter-free kernels, v_0 > 0,
-// v_c >= 0). With a reference panel of effective size n_eff (nu = 1 / n_eff) the block's law becomes
-//   w ~ N(0, V),   V = P K(v) P + e_t P,   P = diag(rho_l),
-//   (a) rho_l = 1 before the tail (the leading eigenpairs up to the first whose cumulative share of the block's trace
-//       reaches tail_start), rho_l = (lambda_0 / lambda_l)^(1 - gamma_t) in the tail (lambda_0 the eigenvalue where the
-//       tail starts), gamma_t = 1 - 2 nu k_t / L, L = -log(1 - thresh), k_t the eigenpairs kept at the cutoff thresh;
-//   (b) e_t = a + nu (v_0 m_t + sum_c v_c n_tc): the intercept a plus nu times the block's own genetic variance
-//       (m_t SNPs, n_tc = sum of annotation c over them; v carries N, as in gcorreml).
-// theta = [v_0, v_1..v_K, a] (gcorreml's layout, its e replaced by a); nu is not in theta: it is held in the blocks
-// (epr_set_nu) and chosen by the entry's outer profile. nu = 0 is gcorreml's model exactly.
-// Computation: V = P^{1/2} (P^{1/2} K P^{1/2} + e_t I) P^{1/2}, so with wt = P^{-1/2} w and the kernels rescaled
+// [PI: "我觉得你直接改它"]. gcorreml's model: per block the whitened scores w = Lambda^{-1/2} U' z ~ N(0, K(v) + e I),
+// K(v) = v_0 F_0 + sum_c v_c F_c (parameter-free kernels, v_0 > 0, v_c >= 0). Under LD mismatch the block's law is
+//   w ~ N(0, V),   V = P K(v) P + e P,   P = diag(rho_l),
+//   rho_l = 1 before the tail (the leading eigenpairs up to the first whose cumulative share of the block's trace
+//   reaches tail_start), rho_l = (lambda_0 / lambda_l)^(1 - gamma) in the tail (lambda_0 the eigenvalue where the tail
+//   starts): the eigenvalue d_l = lambda_0^(1 - gamma) lambda_l^gamma replaces lambda_l there. gamma is one number for
+//   the whole genome [PI: "用universal的gamma而不是n_eff"], the tail starts at 0.95 by default [PI: "从0.95开始"].
+// theta = [v_0, v_1..v_K, e] (gcorreml's layout); gamma is not in theta: it is held in the blocks (epr_set_gamma) and
+// chosen by the entry's outer profile. gamma = 1 is gcorreml's model exactly.
+// Computation: V = P^{1/2} (P^{1/2} K P^{1/2} + e I) P^{1/2}, so with wt = P^{-1/2} w and the kernels rescaled
 // (r_l sqrt(rho_l) for the dense ones, sqrt(rho_l) on the rows of the factors) the pass is gcorreml's, and
 //   log L = -1/2 (log det Vt + wt' Vt^{-1} wt) - 1/2 sum_l log rho_l.
 #ifndef EPR_TERMS_HPP
@@ -25,19 +23,16 @@ struct EprBlock {
   AddBlock k;             // gcorreml's block: kernels (F0r, Fdr, Gc), their shared scaling k.r, whitened scores k.w
   VectorXd lam;           // the kept eigenvalues, descending
   double sum_lambda = 0;  // the trace of the block's LD
-  VectorXd cnt;           // K + 1: m_t, n_t1..n_tK
-  // for the current nu (epr_set_nu)
-  double nu = 0, gamma = 1, logrho = 0;  // logrho = sum_l log rho_l
+  // for the current gamma (epr_set_gamma)
+  double logrho = 0;      // sum_l log rho_l
   std::vector<float> sr;  // sqrt(rho_l)
   std::vector<float> r;   // k.r[l] sqrt(rho_l)
   VectorXd w;             // k.w[l] / sqrt(rho_l)
 };
 
-// Sets nu in a block: gamma_t, rho and the rescaled r and w (model (a) above). gamma_min bounds gamma_t from below.
-inline void epr_set_nu(EprBlock& bd, double nu, double thresh, double tail_start, double gamma_min) {
+// Sets gamma in a block: rho and the rescaled r and w.
+inline void epr_set_gamma(EprBlock& bd, double gamma, double tail_start) {
   const int k = static_cast<int>(bd.lam.size());
-  bd.nu = nu;
-  bd.gamma = std::max(gamma_min, 1.0 - 2.0 * nu * k / (-std::log(1.0 - thresh)));
   int l0 = k;  // where the tail starts
   double cum = 0;
   for (int l = 0; l < k; ++l) {
@@ -47,7 +42,7 @@ inline void epr_set_nu(EprBlock& bd, double nu, double thresh, double tail_start
   bd.sr.resize(k); bd.r.resize(k); bd.w.resize(k);
   bd.logrho = 0;
   for (int l = 0; l < k; ++l) {
-    const double lr = l > l0 ? (1.0 - bd.gamma) * std::log(bd.lam[l0] / bd.lam[l]) : 0.0;  // log rho_l
+    const double lr = l > l0 ? (1.0 - gamma) * std::log(bd.lam[l0] / bd.lam[l]) : 0.0;  // log rho_l
     bd.logrho += lr;
     bd.sr[l] = static_cast<float>(std::exp(0.5 * lr));
     bd.r[l] = bd.k.r[l] * bd.sr[l];
@@ -57,8 +52,8 @@ inline void epr_set_nu(EprBlock& bd, double nu, double thresh, double tail_start
 
 namespace detail {
 
-// One block at theta (see the header): gcorreml's add_terms on the rescaled kernels and scores, with the noise e_t and
-// its derivatives. Returns gcorreml's AddTerms (log L, score, average information over [v_0, v_1..v_K, a]).
+// One block at theta (see the header): gcorreml's add_terms on the rescaled kernels and scores. Returns gcorreml's
+// AddTerms (log L, score, average information over [v_0, v_1..v_K, e]).
 inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vector<char>* active = nullptr) {
   const int k = static_cast<int>(bd.w.size()), K = static_cast<int>(bd.k.Fdr.size()), np = K + 2, ie = K + 1;
   const float onef = 1.f;
@@ -66,9 +61,7 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
   AddTerms r;
   const double t_in = omp_get_wtime();
   r.sc = VectorXd::Zero(np);
-  // (b) the noise of the block: the intercept a plus nu times the block's own genetic variance
-  double e = th[ie];
-  for (int x = 0; x <= K; ++x) e += bd.nu * bd.cnt[x] * th[x];
+  const double e = th[ie];
   // V (lower triangle used): dense kernels added, factor kernels one column at a time
   MatrixXf V(k, k);
   using FMap = Eigen::Map<Eigen::VectorXf>;
@@ -205,14 +198,6 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
   double trVi = 0;
   for (int i = 0; i < k; ++i) trVi += Vi(i, i);
   term(ie, trVi, t);
-  // (b): dV/dv_x = F_x + nu cnt_x I, so the score and R_x of v_x gain nu cnt_x times the intercept's
-  for (int x = 0; x <= K; ++x) {
-    if (x >= 1 && active && !(*active)[x - 1]) continue;
-    const double f = bd.nu * bd.cnt[x];
-    if (f == 0) continue;
-    r.sc[x] += f * r.sc[ie];
-    R.col(x) += static_cast<float>(f) * t;
-  }
   // R_x = L^{-1} F_x t
   strsm_("L", "L", "N", "N", &k, &np, &onef, V.data(), &k, R.data(), &k);
   r.I = 0.5 * (R.transpose() * R).cast<double>();

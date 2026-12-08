@@ -1,12 +1,12 @@
 // EPR, middle layer, fit: gcorreml's MCP fit of the annotation components (../../gcorreml/src/fit_strat_mcp.hpp, commit
 // ba8a9cc; its header describes the objective, the threshold rules, the step and the conditional BH), copied and edited
-// for the EPR block law (epr_terms.hpp) at a fixed nu [PI: "我觉得你直接改它"]. Differences from the original:
+// for the EPR block law (epr_terms.hpp) at a fixed gamma [PI: "我觉得你直接改它"]. Differences from the original:
 //   - the blocks are EprBlock and every pass calls epr_terms;
 //   - blocks are independent [PI: "我们这个方法是不做2x2，只当块对角的（第一阶段）"]: J, the variance of the score, is the
 //     sum of the blocks' score outer products, with no neighbour terms;
 //   - the fit stops with an error when a block's V is not positive definite at the start.
 // The options and the result (McpOpts, McpFit) and allocate_baseline are gcorreml's.
-// fit_epr_base: the baseline-only fit (v_0 and a, every annotation at 0) used by the entry's profile over nu.
+// fit_epr_base: the baseline-only fit (v_0 and e, every annotation at 0) used by the entry's profile over gamma.
 #ifndef FIT_EPR_MCP_HPP
 #define FIT_EPR_MCP_HPP
 
@@ -16,7 +16,7 @@
 
 namespace gcorreml {
 
-// blocks: the data (kernels read, nu set); v0, e0: the start (baseline, intercept a).
+// blocks: the data (kernels read, gamma set); v0, e0: the start (baseline, intercept).
 inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double e0, int K, const McpOpts& o) {
   const int B = static_cast<int>(blocks.size()), np = K + 2, ie = K + 1;
   McpFit out;
@@ -272,7 +272,7 @@ struct EprBase {
   int passes = 0;
 };
 
-// Maximises the log-likelihood over v_0 and a with every annotation at 0 (blocks at their current nu): Newton steps
+// Maximises the log-likelihood over v_0 and e with every annotation at 0 (blocks at their current gamma): Newton steps
 // with the average information, the step halved until the log-likelihood does not decrease (down to step_min).
 inline EprBase fit_epr_base(const std::vector<EprBlock>& blocks, double v0, double a0, int K, const McpOpts& o) {
   const int B = static_cast<int>(blocks.size()), np = K + 2, ie = K + 1;

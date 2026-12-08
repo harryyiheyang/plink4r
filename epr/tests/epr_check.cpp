@@ -1,6 +1,6 @@
-// Unit check of epr_terms (one synthetic block): (1) at nu = 0 it returns gcorreml's add_terms; (2) at nu > 0 its
-// log-likelihood, score and average information agree with a direct double-precision computation of
-// V = P K P + e_t P from the float kernels (score also against finite differences of that log-likelihood).
+// Unit check of epr_terms (one synthetic block): (1) at gamma = 1 it returns gcorreml's add_terms; (2) at gamma < 1
+// its log-likelihood, score and average information agree with a direct double-precision computation of
+// V = P K P + e P from the float kernels (score also against finite differences of that log-likelihood).
 #include <iostream>
 #include <random>
 #include "epr_terms.hpp"
@@ -46,26 +46,24 @@ int main() {
   eb.k = ab;
   eb.lam = lam;
   eb.sum_lambda = trace;
-  eb.cnt = VectorXd::Zero(K + 1);
-  eb.cnt[0] = m;
-  for (int c = 0; c < K; ++c) eb.cnt[1 + c] = A.col(c).sum();
   VectorXd th(K + 2);
   th << 0.004, 0.02, 0.003, 0.006, 1.1;
   int bad = 0;
   auto rel = [](double x, double y) { return std::abs(x - y) / std::max(1e-12, std::max(std::abs(x), std::abs(y))); };
 
-  // (1) nu = 0
-  epr_set_nu(eb, 0.0, 0.995, 0.9, 0.0);
+  // (1) gamma = 1
+  epr_set_gamma(eb, 1.0, 0.95);
   const detail::AddTerms g0 = detail::add_terms(ab, th), e0 = detail::epr_terms(eb, th);
   const double d1 = std::max({std::abs(g0.ll - e0.ll), (g0.sc - e0.sc).cwiseAbs().maxCoeff(), (g0.I - e0.I).cwiseAbs().maxCoeff()});
-  std::cout << "(1) nu = 0: max |epr_terms - add_terms| over ll, score, AI = " << d1 << (d1 == 0 ? "  identical" : "  DIFFERENT") << "\n";
+  std::cout << "(1) gamma = 1: max |epr_terms - add_terms| over ll, score, AI = " << d1 << (d1 == 0 ? "  identical" : "  DIFFERENT") << "\n";
   bad += d1 != 0;
 
-  // (2) nu > 0 against the direct computation
-  const double nu = 1.0 / 250;
-  epr_set_nu(eb, nu, 0.995, 0.9, 0.0);
-  std::cout << "k " << k << ", gamma_t " << eb.gamma << ", sum log rho " << eb.logrho << ", nu h2-term at theta "
-            << nu * (eb.cnt[0] * th[0] + eb.cnt[1] * th[1] + eb.cnt[2] * th[2] + eb.cnt[3] * th[3]) << "\n";
+  // (2) gamma < 1 against the direct computation
+  const double gamma = 0.8;
+  epr_set_gamma(eb, gamma, 0.95);
+  int ntail = 0;
+  for (int l = 0; l < k; ++l) ntail += eb.sr[l] != 1.0f;
+  std::cout << "k " << k << ", gamma " << gamma << ", tail components " << ntail << ", sum log rho " << eb.logrho << "\n";
   std::vector<MatrixXd> F(K + 1);
   F[0] = Yq * Yq.transpose();
   for (int c = 0; c < K; ++c) F[1 + c] = Yq * A.col(c).asDiagonal() * Yq.transpose();
@@ -73,8 +71,8 @@ int main() {
   for (int l = 0; l < k; ++l) rho[l] = static_cast<double>(eb.sr[l]) * eb.sr[l];
   auto direct = [&](const VectorXd& t, VectorXd* sc, MatrixXd* AI) {
     MatrixXd Kv = MatrixXd::Zero(k, k);
-    double e = t[K + 1];
-    for (int x = 0; x <= K; ++x) { Kv += t[x] * F[x]; e += nu * eb.cnt[x] * t[x]; }
+    const double e = t[K + 1];
+    for (int x = 0; x <= K; ++x) Kv += t[x] * F[x];
     MatrixXd V = rho.asDiagonal() * Kv * rho.asDiagonal();
     V.diagonal() += e * rho;
     Eigen::LLT<MatrixXd> llt(V);
@@ -84,10 +82,7 @@ int main() {
     if (sc) {
       const MatrixXd Vi = llt.solve(MatrixXd::Identity(k, k));
       std::vector<MatrixXd> Dx(K + 2);
-      for (int x = 0; x <= K; ++x) {
-        Dx[x] = rho.asDiagonal() * F[x] * rho.asDiagonal();
-        Dx[x].diagonal() += nu * eb.cnt[x] * rho;
-      }
+      for (int x = 0; x <= K; ++x) Dx[x] = rho.asDiagonal() * F[x] * rho.asDiagonal();
       Dx[K + 1] = rho.asDiagonal();
       sc->resize(K + 2);
       MatrixXd Rm(k, K + 2);
