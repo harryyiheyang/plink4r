@@ -1,16 +1,15 @@
 # Synthetic panel (plink4r eigen.bin layout), snp table and one trait's summary statistics under the EPR truth, for
-# the end-to-end checks of epr (tests/run_checks.sh). Per block: w = P Y beta + sqrt(e) P^{1/2} g, beta_j ~ N(0, s_j),
-# s_j = v_0 + sum_c A_jc v_c, P = diag(rho) with one gamma for every block, rho as in src/epr_terms.hpp;
-# z = U Lambda^{1/2} w.
-# usage: sim_epr.py OUT_DIR SEED GAMMA(1: no mismatch) [B=200] [m=300] [n_ref=200] [TAIL_START=0.95]
+# the end-to-end checks of epr (tests/run_checks.sh). Per block: w = Y beta + sqrt(a) g, beta_j ~ N(0, s_j),
+# s_j = v_0 + sum_c A_jc v_c; z = U Lambda^{1/2} w + sqrt(tau2) eta, eta independent N(0, 1) per SNP, so that the
+# whitened scores carry tau2 / lambda_l as in src/epr_terms.hpp.
+# usage: sim_epr.py OUT_DIR SEED TAU2(0: gcorreml's model) [B=200] [m=300] [n_ref=200]
 import os, struct, sys
 import numpy as np
 
-out, seed, gam = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+out, seed, tau2 = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 B = int(sys.argv[4]) if len(sys.argv) > 4 else 200
 m = int(sys.argv[5]) if len(sys.argv) > 5 else 300
 n_ref = int(sys.argv[6]) if len(sys.argv) > 6 else 200
-tail_start = float(sys.argv[7]) if len(sys.argv) > 7 else 0.95
 thresh, stored = 0.995, 0.999
 N, h2, a = 3e4, 0.4, 1.05
 enrich = np.array([8.0, 2.0, 0.0])       # per-SNP variance of annotation c relative to the baseline's, added
@@ -54,16 +53,13 @@ with open(out + "/snp_table.tsv", "w") as st, open(out + "/trait.tsv", "w") as m
         lam, U, tr, k = blocks[b - 1]
         A = A_all[b - 1]
         s = v[0] + A @ v[1:]
-        l0 = int(np.argmax(np.cumsum(lam) >= tail_start * tr))
-        rho = np.ones(k)
-        rho[l0 + 1:] = (lam[l0] / lam[l0 + 1:]) ** (1 - gam)
         Y = np.sqrt(lam)[:, None] * U.T
-        w = rho * (Y @ (np.sqrt(s) * rng.standard_normal(m))) + np.sqrt(a * rho) * rng.standard_normal(k)
-        z = U @ (np.sqrt(lam) * w)
+        w = Y @ (np.sqrt(s) * rng.standard_normal(m)) + np.sqrt(a) * rng.standard_normal(k)
+        z = U @ (np.sqrt(lam) * w) + np.sqrt(tau2) * rng.standard_normal(m)
         for j in range(m):
             st.write(f"s{b}_{j}\t{b}\tA\tG\t" + "\t".join(str(int(x)) for x in A[j]) + "\n")
             ma.write(f"s{b}_{j}\tA\tG\t{int(N)}\t{z[j]:.8g}\n")
 with open(out + "/truth.tsv", "w") as f:
-    f.write("h2\ta\tgamma\ttail_start\tv0\t" + "\t".join("v_" + x for x in names) + "\t" + "\t".join("h2_" + x for x in names) + "\n")
-    f.write(f"{h2}\t{a}\t{gam}\t{tail_start}\t" + "\t".join(f"{x:.6g}" for x in v) + "\t" +
+    f.write("h2\ta\ttau2\th2_baseline\tv0\t" + "\t".join("v_" + x for x in names) + "\t" + "\t".join("h2_" + x for x in names) + "\n")
+    f.write(f"{h2}\t{a}\t{tau2}\t{v[0] * M / N:.6g}\t" + "\t".join(f"{x:.6g}" for x in v) + "\t" +
             "\t".join(f"{x:.6g}" for x in v[1:] * A_cat.sum(0) / N) + "\n")

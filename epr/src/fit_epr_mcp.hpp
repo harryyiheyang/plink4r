@@ -1,12 +1,14 @@
 // EPR, middle layer, fit: gcorreml's MCP fit of the annotation components (../../gcorreml/src/fit_strat_mcp.hpp, commit
 // ba8a9cc; its header describes the objective, the threshold rules, the step and the conditional BH), copied and edited
-// for the EPR block law (epr_terms.hpp) at a fixed gamma [PI: "我觉得你直接改它"]. Differences from the original:
-//   - the blocks are EprBlock and every pass calls epr_terms;
+// for the EPR block law (epr_terms.hpp) [PI: "我觉得你直接改它"]. Differences from the original:
+//   - the blocks are EprBlock and every pass calls epr_terms; theta has one more entry, tau2 (last), not penalised,
+//     kept >= 0, estimated unless fit_tau is false (then it stays at its start value; 0 is gcorreml's model);
 //   - blocks are independent [PI: "我们这个方法是不做2x2，只当块对角的（第一阶段）"]: J, the variance of the score, is the
 //     sum of the blocks' score outer products, with no neighbour terms;
 //   - the fit stops with an error when a block's V is not positive definite at the start.
 // The options and the result (McpOpts, McpFit) and allocate_baseline are gcorreml's.
-// fit_epr_base: the baseline-only fit (v_0 and e, every annotation at 0) used by the entry's profile over gamma.
+// fit_epr_base: the baseline-only fit (v_0, e and tau2, every annotation at 0): the start of the MCP fit, so that the
+// score tests of the annotations are taken under a null that already holds tau2.
 #ifndef FIT_EPR_MCP_HPP
 #define FIT_EPR_MCP_HPP
 
@@ -16,9 +18,10 @@
 
 namespace gcorreml {
 
-// blocks: the data (kernels read, gamma set); v0, e0: the start (baseline, intercept).
-inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double e0, int K, const McpOpts& o) {
-  const int B = static_cast<int>(blocks.size()), np = K + 2, ie = K + 1;
+// blocks: the data (kernels read, inverse eigenvalues set); v0, e0, tau0: the start (baseline, intercept, tau2).
+inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double e0, double tau0, bool fit_tau, int K,
+                          const McpOpts& o) {
+  const int B = static_cast<int>(blocks.size()), np = K + 3, ie = K + 1, it = K + 2;
   McpFit out;
   struct Total { double ll = 0; VectorXd sc; MatrixXd I; };
   std::vector<detail::AddTerms> cur(B), trial(B);
@@ -26,7 +29,7 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
   // blocks largest first, so the dynamic schedule does not end on a large block [PI: "批准...提速"]
   std::vector<int> order(B);
   for (int b = 0; b < B; ++b) order[b] = b;
-  std::sort(order.begin(), order.end(), [&](int x, int y) { return blocks[x].w.size() > blocks[y].w.size(); });
+  std::sort(order.begin(), order.end(), [&](int x, int y) { return blocks[x].k.w.size() > blocks[y].k.w.size(); });
   auto pass = [&](const VectorXd& th, std::vector<detail::AddTerms>& bt, Total& tot, bool all) {
     ++out.passes;
     const double t_in = omp_get_wtime();
@@ -41,8 +44,8 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
     out.pass_secs += omp_get_wtime() - t_in;
     return std::isfinite(tot.ll);
   };
-  std::vector<int> fr;  // free parameters (a fixed intercept excluded)
-  for (int i = 0; i < np; ++i) fr.push_back(i);
+  std::vector<int> fr;  // free parameters (a fixed tau2 excluded)
+  for (int i = 0; i < np; ++i) if (i != it || fit_tau) fr.push_back(i);
   // the variance of the score over the parameters use, from the blocks' scores of the last full pass
   auto score_var = [&](const std::vector<int>& use) {
     const int nf = static_cast<int>(use.size());
@@ -66,14 +69,22 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
   VectorXd theta = VectorXd::Zero(np);
   theta[0] = v0;
   theta[ie] = e0;
+  theta[it] = tau0;
+  // the free parameters off a boundary: tau2 at 0 is left out of the inference
+  auto frn = [&]() {
+    std::vector<int> u;
+    for (int i : fr) if (i != it || theta[it] > 0) u.push_back(i);
+    return u;
+  };
   Total tc, tt;
   if (!pass(theta, cur, tc, true)) throw std::runtime_error("fit_epr_mcp: a block's V is not positive definite at the start");
   // sandwich standard errors of the annotation components at the current (full) pass: conditional and marginal
   auto null_se = [&](VectorXd& sc_cond, VectorXd& sc_marg) {
-    const auto [C, J] = sandwich(tc.I, fr);
+    const std::vector<int> u = frn();
+    const auto [C, J] = sandwich(tc.I, u);
     sc_cond.resize(K); sc_marg.resize(K);
     std::vector<int> a_of(np, -1);
-    for (std::size_t a = 0; a < fr.size(); ++a) a_of[fr[a]] = static_cast<int>(a);
+    for (std::size_t a = 0; a < u.size(); ++a) a_of[u[a]] = static_cast<int>(a);
     for (int c = 0; c < K; ++c) {
       const int i = 1 + c, a = a_of[i];
       sc_cond[c] = std::sqrt(std::max(J(a, a), 1e-300)) / tc.I(i, i);
@@ -92,10 +103,11 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
   const VectorXd cse = out.se_cond;  // the MCP scale: conditional sandwich SE [PI: "mcp-se不需要是tuning"]
   // score-test z and one-sided p of every annotation at the start, and the threshold
   {
-    const auto [C, J] = sandwich(tc.I, fr);
+    const std::vector<int> u = frn();
+    const auto [C, J] = sandwich(tc.I, u);
     (void)C;
     std::vector<int> a_of(np, -1);
-    for (std::size_t a = 0; a < fr.size(); ++a) a_of[fr[a]] = static_cast<int>(a);
+    for (std::size_t a = 0; a < u.size(); ++a) a_of[u[a]] = static_cast<int>(a);
     out.z0.resize(K);
     for (int c = 0; c < K; ++c) out.z0[c] = tc.sc[1 + c] / std::sqrt(std::max(J(a_of[1 + c], a_of[1 + c]), 1e-300));
   }
@@ -154,7 +166,7 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
         if (H(i, i) <= 0) continue;
         const double g = sc[i] - w[i] - H.row(i).dot(x - th);
         double xi = x[i] + g / H(i, i);
-        if (i >= 1 && i <= K) xi = std::max(0.0, xi);
+        if ((i >= 1 && i <= K) || i == it) xi = std::max(0.0, xi);
         if (i == 0) xi = std::max(xi, 0.5 * x[0]);
         mx = std::max(mx, std::abs(xi - x[i]) * std::sqrt(H(i, i)));
         x[i] = xi;
@@ -182,6 +194,7 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
         while (true) {
           tn = theta + step_len * d;
           for (int c = 0; c < K; ++c) if (tn[1 + c] < 0) tn[1 + c] = 0;
+          if (tn[it] < 0) tn[it] = 0;
           ok = pass(tn, trial, tt, false);
           if (ok) { objn = Fobj(tn, tt.ll); ok = objn >= obj - 1e-9 * (1.0 + std::abs(obj)); }
           if (ok) { step_len = std::min(2 * step_len, o.step_max); break; }
@@ -209,7 +222,8 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
     VectorXd z(K);
     for (int c = 0; c < K; ++c) {
       std::vector<int> U;
-      for (int i : fr) if (i == 0 || i == ie || i == 1 + c || (i >= 1 && i <= K && theta[i] > 0)) U.push_back(i);
+      for (int i : fr)
+        if (i == 0 || i == ie || i == 1 + c || (i >= 1 && i <= K && theta[i] > 0) || (i == it && theta[it] > 0)) U.push_back(i);
       const int nu = static_cast<int>(U.size());
       int pos = 0;
       for (int a = 0; a < nu; ++a) if (U[a] == 1 + c) pos = a;
@@ -259,6 +273,7 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
       if (theta[i] <= 0) continue;
       out.selected[i - 1] = 1;
     }
+    if (i == it && theta[it] <= 0) continue;
     use.push_back(i);
   }
   out.score = tc.sc;
@@ -268,53 +283,66 @@ inline McpFit fit_epr_mcp(const std::vector<EprBlock>& blocks, double v0, double
 }
 
 struct EprBase {
-  double v0 = 0, a = 0, ll = 0;
+  double v0 = 0, a = 0, tau = 0, ll = 0;
   int passes = 0;
 };
 
-// Maximises the log-likelihood over v_0 and e with every annotation at 0 (blocks at their current gamma): Newton steps
-// with the average information, the step halved until the log-likelihood does not decrease (down to step_min).
-inline EprBase fit_epr_base(const std::vector<EprBlock>& blocks, double v0, double a0, int K, const McpOpts& o) {
-  const int B = static_cast<int>(blocks.size()), np = K + 2, ie = K + 1;
+// Maximises the log-likelihood over v_0, e and tau2 (tau2 >= 0; held at tau0 when fit_tau is false) with every
+// annotation at 0: Newton steps with the average information over the parameters off the boundary, the step halved
+// until the log-likelihood does not decrease (down to step_min).
+inline EprBase fit_epr_base(const std::vector<EprBlock>& blocks, double v0, double a0, double tau0, bool fit_tau, int K,
+                            const McpOpts& o) {
+  const int B = static_cast<int>(blocks.size()), np = K + 3;
+  const int idx[3] = {0, K + 1, K + 2};
   const std::vector<char> none(K, 0);
   EprBase out;
-  auto pass = [&](double v, double a, double& ll, Eigen::Vector2d& s, Eigen::Matrix2d& H) {
+  auto pass = [&](const Eigen::Vector3d& x, double& ll, Eigen::Vector3d& s, Eigen::Matrix3d& H) {
     ++out.passes;
     VectorXd th = VectorXd::Zero(np);
-    th[0] = v; th[ie] = a;
+    for (int i = 0; i < 3; ++i) th[idx[i]] = x[i];
     std::vector<detail::AddTerms> bt(B);
 #pragma omp parallel for schedule(dynamic) num_threads(o.threads)
     for (int b = 0; b < B; ++b) bt[b] = detail::epr_terms(blocks[b], th, &none);
     ll = 0; s.setZero(); H.setZero();
     for (int b = 0; b < B; ++b) {
       ll += bt[b].ll;
-      s[0] += bt[b].sc[0]; s[1] += bt[b].sc[ie];
-      H(0, 0) += bt[b].I(0, 0); H(0, 1) += bt[b].I(0, ie); H(1, 0) += bt[b].I(ie, 0); H(1, 1) += bt[b].I(ie, ie);
+      for (int i = 0; i < 3; ++i) {
+        s[i] += bt[b].sc[idx[i]];
+        for (int j = 0; j < 3; ++j) H(i, j) += bt[b].I(idx[i], idx[j]);
+      }
     }
     return std::isfinite(ll);
   };
-  double v = v0, a = a0, ll = 0;
-  Eigen::Vector2d s;
-  Eigen::Matrix2d H;
-  if (!pass(v, a, ll, s, H)) throw std::runtime_error("fit_epr_base: a block's V is not positive definite at the start");
-  for (int it = 0; it < o.maxit; ++it) {
-    const Eigen::Vector2d d = H.ldlt().solve(s);
+  Eigen::Vector3d x(v0, a0, tau0), s;
+  Eigen::Matrix3d H;
+  double ll = 0;
+  if (!pass(x, ll, s, H)) throw std::runtime_error("fit_epr_base: a block's V is not positive definite at the start");
+  for (int iter = 0; iter < o.maxit; ++iter) {
+    // tau2 moves when it is estimated and is either positive or pushed upward at 0
+    Eigen::Vector3d d = Eigen::Vector3d::Zero();
+    const Eigen::Vector2d d2 = H.topLeftCorner<2, 2>().ldlt().solve(s.head<2>());
+    bool with_tau = fit_tau;
+    if (with_tau) {
+      d = H.ldlt().solve(s);
+      if (x[2] <= 0 && d[2] <= 0) with_tau = false;
+    }
+    if (!with_tau) { d.head<2>() = d2; d[2] = 0; }
     if (0.5 * s.dot(d) < o.newton_tol) break;
     double step = o.step_max, lln = 0;
-    Eigen::Vector2d sn;
-    Eigen::Matrix2d Hn;
+    Eigen::Vector3d xn, sn;
+    Eigen::Matrix3d Hn;
     bool ok = false;
     while (true) {
-      const double vn = v + step * d[0], an = a + step * d[1];
-      ok = vn > 0 && pass(vn, an, lln, sn, Hn) && lln >= ll - 1e-9 * (1.0 + std::abs(ll));
+      xn = x + step * d;
+      if (xn[2] < 0) xn[2] = 0;
+      ok = xn[0] > 0 && pass(xn, lln, sn, Hn) && lln >= ll - 1e-9 * (1.0 + std::abs(ll));
       if (ok || step <= o.step_min) break;
       step = std::max(0.5 * step, o.step_min);
     }
     if (!ok) break;
-    v += step * d[0]; a += step * d[1];
-    ll = lln; s = sn; H = Hn;
+    x = xn; ll = lln; s = sn; H = Hn;
   }
-  out.v0 = v; out.a = a; out.ll = ll;
+  out.v0 = x[0]; out.a = x[1]; out.tau = x[2]; out.ll = ll;
   return out;
 }
 

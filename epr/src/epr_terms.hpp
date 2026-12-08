@@ -1,17 +1,12 @@
-// EPR (Eigenspace Projection Regression), middle layer: the single-trait additive model of one LD block under LD
-// mismatch. A copy of gcorreml's add_terms (../../gcorreml/src/add_terms.hpp, commit ba8a9cc), edited
+// EPR (Eigenspace Projection Regression), middle layer: the single-trait additive model of one LD block with an
+// additive noise term. A copy of gcorreml's add_terms (../../gcorreml/src/add_terms.hpp, commit ba8a9cc), edited
 // [PI: "我觉得你直接改它"]. gcorreml's model: per block the whitened scores w = Lambda^{-1/2} U' z ~ N(0, K(v) + e I),
-// K(v) = v_0 F_0 + sum_c v_c F_c (parameter-free kernels, v_0 > 0, v_c >= 0). Under LD mismatch the block's law is
-//   w ~ N(0, V),   V = P K(v) P + e P,   P = diag(rho_l),
-//   rho_l = 1 before the tail (the leading eigenpairs up to the first whose cumulative share of the block's trace
-//   reaches tail_start), rho_l = (lambda_0 / lambda_l)^(1 - gamma) in the tail (lambda_0 the eigenvalue where the tail
-//   starts): the eigenvalue d_l = lambda_0^(1 - gamma) lambda_l^gamma replaces lambda_l there. gamma is one number for
-//   the whole genome [PI: "用universal的gamma而不是n_eff"], the tail starts at 0.95 by default [PI: "从0.95开始"].
-// theta = [v_0, v_1..v_K, e] (gcorreml's layout); gamma is not in theta: it is held in the blocks (epr_set_gamma) and
-// chosen by the entry's outer profile. gamma = 1 is gcorreml's model exactly.
-// Computation: V = P^{1/2} (P^{1/2} K P^{1/2} + e I) P^{1/2}, so with wt = P^{-1/2} w and the kernels rescaled
-// (r_l sqrt(rho_l) for the dense ones, sqrt(rho_l) on the rows of the factors) the pass is gcorreml's, and
-//   log L = -1/2 (log det Vt + wt' Vt^{-1} wt) - 1/2 sum_l log rho_l.
+// K(v) = v_0 F_0 + sum_c v_c F_c (parameter-free kernels, v_0 > 0, v_c >= 0): the noise of z is taken to be exactly
+// proportional to the panel's LD. Here z may also carry a variance tau2 that is not proportional to the LD
+// (independent across SNPs on the z scale); after whitening it is tau2 / lambda_l on component l
+// [PI: "可不可以是1+theta1*lambda^gamma", "那请你修改"; exponent -1, on the noise only]:
+//   w ~ N(0, V),   V = K(v) + e I + tau2 Lambda^{-1}.
+// theta = [v_0, v_1..v_K, e, tau2]; tau2 = 0 is gcorreml's model exactly. The signal part is not changed.
 #ifndef EPR_TERMS_HPP
 #define EPR_TERMS_HPP
 
@@ -21,47 +16,27 @@ namespace gcorreml {
 
 struct EprBlock {
   AddBlock k;             // gcorreml's block: kernels (F0r, Fdr, Gc), their shared scaling k.r, whitened scores k.w
-  VectorXd lam;           // the kept eigenvalues, descending
-  double sum_lambda = 0;  // the trace of the block's LD
-  // for the current gamma (epr_set_gamma)
-  double logrho = 0;      // sum_l log rho_l
-  std::vector<float> sr;  // sqrt(rho_l)
-  std::vector<float> r;   // k.r[l] sqrt(rho_l)
-  VectorXd w;             // k.w[l] / sqrt(rho_l)
+  std::vector<float> il;  // 1 / lambda_l, the kept eigenvalues descending
 };
 
-// Sets gamma in a block: rho and the rescaled r and w.
-inline void epr_set_gamma(EprBlock& bd, double gamma, double tail_start) {
-  const int k = static_cast<int>(bd.lam.size());
-  int l0 = k;  // where the tail starts
-  double cum = 0;
-  for (int l = 0; l < k; ++l) {
-    cum += bd.lam[l];
-    if (cum >= tail_start * bd.sum_lambda) { l0 = l; break; }
-  }
-  bd.sr.resize(k); bd.r.resize(k); bd.w.resize(k);
-  bd.logrho = 0;
-  for (int l = 0; l < k; ++l) {
-    const double lr = l > l0 ? (1.0 - gamma) * std::log(bd.lam[l0] / bd.lam[l]) : 0.0;  // log rho_l
-    bd.logrho += lr;
-    bd.sr[l] = static_cast<float>(std::exp(0.5 * lr));
-    bd.r[l] = bd.k.r[l] * bd.sr[l];
-    bd.w[l] = bd.k.w[l] * std::exp(-0.5 * lr);
-  }
+// Sets the inverse eigenvalues of a block.
+inline void epr_set_lambda(EprBlock& bd, const VectorXd& lam) {
+  bd.il.resize(lam.size());
+  for (int l = 0; l < static_cast<int>(lam.size()); ++l) bd.il[l] = static_cast<float>(1.0 / lam[l]);
 }
 
 namespace detail {
 
-// One block at theta (see the header): gcorreml's add_terms on the rescaled kernels and scores. Returns gcorreml's
-// AddTerms (log L, score, average information over [v_0, v_1..v_K, e]).
+// One block at theta (see the header): gcorreml's add_terms with the diagonal e + tau2 / lambda_l. Returns gcorreml's
+// AddTerms (log L, score, average information over [v_0, v_1..v_K, e, tau2]).
 inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vector<char>* active = nullptr) {
-  const int k = static_cast<int>(bd.w.size()), K = static_cast<int>(bd.k.Fdr.size()), np = K + 2, ie = K + 1;
+  const int k = static_cast<int>(bd.k.w.size()), K = static_cast<int>(bd.k.Fdr.size()), np = K + 3, ie = K + 1, it = K + 2;
   const float onef = 1.f;
   const int inc = 1;
   AddTerms r;
   const double t_in = omp_get_wtime();
   r.sc = VectorXd::Zero(np);
-  const double e = th[ie];
+  const float e = static_cast<float>(th[ie]), tau = static_cast<float>(th[it]);
   // V (lower triangle used): dense kernels added, factor kernels one column at a time
   MatrixXf V(k, k);
   using FMap = Eigen::Map<Eigen::VectorXf>;
@@ -71,8 +46,8 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
     for (int j = 0; j < k; ++j) {
       const int len = k - j;
       const std::int16_t* p = F.q.data() + SymI16::off(k, j);
-      const float aj = a * F.g[j] * bd.r[j];
-      const float* rr = bd.r.data() + j;
+      const float aj = a * F.g[j] * bd.k.r[j];
+      const float* rr = bd.k.r.data() + j;
       float* v = V.data() + static_cast<std::size_t>(j) * k + j;
       if (first) for (int l = 0; l < len; ++l) v[l] = aj * rr[l] * static_cast<float>(p[l]);
       else for (int l = 0; l < len; ++l) v[l] += aj * rr[l] * static_cast<float>(p[l]);
@@ -81,7 +56,7 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
   // column t of a ColsI16 into col
   auto fac_col = [&](const ColsI16& G, int t) {
     const std::int16_t* p = G.col(t);
-    for (int l = 0; l < k; ++l) col[l] = G.s[t] * bd.sr[l] * static_cast<float>(p[l]);
+    for (int l = 0; l < k; ++l) col[l] = G.s[t] * static_cast<float>(p[l]);
   };
   add_sym(bd.k.F0r, static_cast<float>(th[0]), true);
   for (int c = 0; c < K; ++c) {
@@ -99,7 +74,8 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
       }
     }
   }
-  V.diagonal().array() += static_cast<float>(e);
+  if (tau == 0.f) V.diagonal().array() += e;
+  else for (int l = 0; l < k; ++l) V(l, l) += e + tau * bd.il[l];
   int info = 0;
   const double t_f = omp_get_wtime();
   spotrf_("L", &k, V.data(), &k, &info);
@@ -110,9 +86,9 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
   }
   double logdet = 0;
   for (int i = 0; i < k; ++i) logdet += 2.0 * std::log(static_cast<double>(V(i, i)));
-  Eigen::VectorXf a = bd.w.cast<float>();
+  Eigen::VectorXf a = bd.k.w.cast<float>();
   strsv_("L", "N", "N", &k, V.data(), &k, a.data(), &inc);   // L^{-1} w
-  r.ll = -0.5 * (logdet + a.cast<double>().squaredNorm()) - 0.5 * bd.logrho;
+  r.ll = -0.5 * (logdet + a.cast<double>().squaredNorm());
   Eigen::VectorXf t = a;
   strsv_("L", "T", "N", &k, V.data(), &k, t.data(), &inc);   // t = V^{-1} w
   MatrixXf Vi = V;
@@ -127,10 +103,10 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
   std::vector<float> ps(k), buf(k), vb(k), zf(k);
   for (int j = 0; j < k; ++j) {
     const int len = k - j;
-    for (int l = 0; l < len; ++l) buf[l] = bd.r[j + l] * bd.r[j] * Vi(j + l, j);
+    for (int l = 0; l < len; ++l) buf[l] = bd.k.r[j + l] * bd.k.r[j] * Vi(j + l, j);
     ps[j] = quant16(buf.data(), len, Pq.data() + SymI16::off(k, j));
   }
-  for (int l = 0; l < k; ++l) buf[l] = bd.r[l] * t[l];
+  for (int l = 0; l < k; ++l) buf[l] = bd.k.r[l] * t[l];
   const float us = quant16(buf.data(), k, uq.data());
   auto sweep_dense = [&](const AddBlock::PackR& F, double& tr, Eigen::VectorXf& y) {
     double s = 0;
@@ -160,7 +136,7 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
       for (int l = 1; l < k - j; ++l) acc[j + l] += static_cast<float>(static_cast<std::int32_t>(qa[l]) * vq[j]);
     }
     y.resize(k);
-    for (int l = 0; l < k; ++l) y[l] = bd.r[l] * (zf[l] + vs * acc[l]);
+    for (int l = 0; l < k; ++l) y[l] = bd.k.r[l] * (zf[l] + vs * acc[l]);
     tr = s;
   };
   MatrixXf R(k, np);
@@ -198,6 +174,10 @@ inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vec
   double trVi = 0;
   for (int i = 0; i < k; ++i) trVi += Vi(i, i);
   term(ie, trVi, t);
+  // tau2: dV = Lambda^{-1}
+  double trL = 0;
+  for (int i = 0; i < k; ++i) { trL += static_cast<double>(Vi(i, i)) * bd.il[i]; Ft[i] = bd.il[i] * t[i]; }
+  term(it, trL, Ft);
   // R_x = L^{-1} F_x t
   strsm_("L", "L", "N", "N", &k, &np, &onef, V.data(), &k, R.data(), &k);
   r.I = 0.5 * (R.transpose() * R).cast<double>();
