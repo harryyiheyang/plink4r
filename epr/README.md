@@ -26,3 +26,21 @@ tau2 = 0, and the baseline-only intercept and h2 at tau2 = 0), `prefix_component
 Checks: `make tests && build/test/epr_check` (one block: tau2 = 0 equals gcorreml's add_terms; tau2 > 0 against a
 direct computation); `tests/run_checks.sh WORK NREP` (synthetic panels: `epr --tau2 0` equals `gcorreml_single_mcp`;
 recovery of tau2, h2, the intercept and the baseline with and without the extra variance).
+
+## epr_spectrum: the panel's spectrum ahead of any GWAS
+
+For each `block<N>.eigen.bin` (eigenvalues only), with the block taken as low rank (the `r` eigenvalues kept at
+`--thresh`; the dropped ones are zeros) and `c = r / n_ref`:
+
+    delta(lambda) = lambda / { [pi c lambda f(lambda)]^2 + [1 - c - pi c lambda Hf(lambda)]^2 }
+
+`delta_l` is the population variance along the l-th sample eigenvector (Ledoit & Peche 2011); `f` and its Hilbert
+transform `Hf` come from the Epanechnikov kernel on the kept eigenvalues, bandwidth `lambda_j n_ref^(-bw)` (Ledoit &
+Wolf 2020), so nothing is iterated. `rho_l = delta_l / lambda_l` is 1 when the panel has no sampling error.
+
+    build/<isa>/epr_spectrum --eigen PANEL --n-ref N --out prefix [--thresh 0.995] [--bw 0.3333] [--shares ...] [--threads T]
+
+Outputs: `prefix_blocks.tsv` (per block: m, r, c, rho at the first and last kept direction and at the cumulative
+shares) and `prefix_profile.tsv` (rho by cumulative share of the trace, all blocks pooled). Files: `src/spectrum.hpp`
+(kernel, its Hilbert transform, `lw_spectrum`), `src/main_epr_spectrum.cpp` (entry). Check: `build/test/spectrum_check`
+(the closed-form Hilbert transform against the integral; a rank-r population in dimension p against `u' Sigma u`).
