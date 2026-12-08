@@ -25,9 +25,9 @@ int main(int argc, char** argv) try {
     const Factor16 F = build_ld_chain(argv[1], panel.blocks, ch, 0.0, threads);
     bool s = F.logdet_completion == ch.Om.logdet_completion;
     for (int t = 0; t < F.n(); ++t)
-      for (int p = 0; p < 3; ++p) {
-        const Mat16& a = (p == 0 ? F.P0 : p == 1 ? F.P1 : F.P2)[t];
-        const Mat16& b = (p == 0 ? ch.Om.P0 : p == 1 ? ch.Om.P1 : ch.Om.P2)[t];
+      for (int p = 0; p < 2; ++p) {
+        const Mat16& a = (p == 0 ? F.P0 : F.P1)[t];
+        const Mat16& b = (p == 0 ? ch.Om.P0 : ch.Om.P1)[t];
         s = s && a.rows == b.rows && a.cols == b.cols && a.inv_scale == b.inv_scale &&
             std::memcmp(a.h.data(), b.h.data(), 2 * a.h.size()) == 0;
       }

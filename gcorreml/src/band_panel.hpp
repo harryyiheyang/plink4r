@@ -1,6 +1,6 @@
 // Middle layer: the panel's LD chains. Consecutive panel blocks b, b+1 (by block number) whose
-// H_<b>_<b+1>.bin exists belong to one chain (one chromosome); a chain of three or more blocks also
-// needs H_<b>_<b+2>.bin. Per chain: the panel block indices, the eigen sizes k actually used and the
+// H_<b>_<b+1>.bin exists belong to one chain (one chromosome); only adjacent blocks are stored and used
+// [PI: "只有2x2没3x3"]. Per chain: the panel block indices, the eigen sizes k actually used and the
 // Markov precision Omega, kept as its factor Phi in 16 bits (band_omega.hpp, band16.hpp): built once per panel
 // from the stored band (build_ld_chain, gcorreml_omega) and read by every fit (read_ld_chains).
 #ifndef GCORREML_BAND_PANEL_HPP
@@ -49,15 +49,14 @@ inline Factor16 build_ld_chain(const std::string& dir, const std::vector<int>& b
                                int threads) {
   const int nb = static_cast<int>(ch.idx.size());
   auto num = [&](int i) { return blocks[ch.idx[i]]; };
-  std::vector<H16> R1(std::max(nb - 1, 0)), R2(std::max(nb - 2, 0));  // int16 as stored
+  std::vector<H16> R1(std::max(nb - 1, 0));  // H_{a,a+1}, int16 as stored
   OmpErr oe;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-  for (int i = 0; i < 2 * nb; ++i) oe.run([&] {
-    const int a = i / 2, s = 1 + i % 2;
-    if (a + s < nb) (s == 1 ? R1 : R2)[a] = read_h16(h_path(dir, num(a), num(a + s)), num(a), num(a + s), ch.k[a], ch.k[a + s]);
+  for (int a = 0; a < nb - 1; ++a) oe.run([&] {
+    R1[a] = read_h16(h_path(dir, num(a), num(a + 1)), num(a), num(a + 1), ch.k[a], ch.k[a + 1]);
   });
   oe.rethrow();
-  return Factor16::from(markov_factor(ch.k, [&](int i, int j) { return (j == i + 1 ? R1[i] : R2[i]).to_float(); }, ridge,
+  return Factor16::from(markov_factor(ch.k, [&](int i, int j) { (void)j; return R1[i].to_float(); }, ridge,
                                       1e-6, threads));
 }
 

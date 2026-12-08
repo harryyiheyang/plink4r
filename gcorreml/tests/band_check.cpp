@@ -48,20 +48,20 @@ int main(int argc, char** argv) {
   for (int i = 0; i < nb; ++i)
     for (int j = 0; j < nb; ++j) {
       const double d = (Sd.block(off[i], off[j], k[i], k[j]) - Rt.block(off[i], off[j], k[i], k[j])).cwiseAbs().maxCoeff();
-      if (std::abs(i - j) <= 2) err = std::max(err, d);
+      if (std::abs(i - j) <= 1) err = std::max(err, d);
       else fill = std::max(fill, Sd.block(off[i], off[j], k[i], k[j]).cwiseAbs().maxCoeff());
     }
   check("Omega^{-1} vs stored band, max abs", err, 1e-4);
   check("Omega min eigenvalue > 0 (reported as -min)", -Eigen::SelfAdjointEigenSolver<MatrixXd>(Omd).eigenvalues().minCoeff(), 0.0);
   std::cout << "completion fill beyond the band, max abs: " << fill << "\n";
-  // window identity: logdet(completion) = sum logdet(3-windows) - sum logdet(2-overlaps)
+  // window identity: logdet(completion) = sum logdet(2-windows) - sum logdet(the single blocks they share)
   auto ld = [&](int first, int w) {
     return 2.0 * Eigen::LLT<MatrixXd>(Rt.block(off[first], off[first], off[first + w] - off[first],
                                                 off[first + w] - off[first])).matrixLLT().diagonal().array().log().sum();
   };
   double wsum = 0;
-  for (int t = 0; t + 2 < nb; ++t) wsum += ld(t, 3);
-  for (int t = 1; t + 2 < nb; ++t) wsum -= ld(t, 2);
+  for (int t = 0; t + 1 < nb; ++t) wsum += ld(t, 2);
+  for (int t = 1; t + 1 < nb; ++t) wsum -= ld(t, 1);
   const double ld_comp = -2.0 * Eigen::LLT<MatrixXd>(Omd).matrixLLT().diagonal().array().log().sum();
   check("logdet(completion) - window sum", std::abs(ld_comp - wsum), 1e-3);
 
@@ -89,7 +89,6 @@ int main(int argc, char** argv) {
   for (int i = 0; i < nb; ++i) {
     zerr = std::max(zerr, (Z.D[i].cast<double>() - Si.block(off[i], off[i], k[i], k[i])).cwiseAbs().maxCoeff());
     if (i + 1 < nb) zerr = std::max(zerr, (Z.L1[i].cast<double>() - Si.block(off[i + 1], off[i], k[i + 1], k[i])).cwiseAbs().maxCoeff());
-    if (i + 2 < nb) zerr = std::max(zerr, (Z.L2[i].cast<double>() - Si.block(off[i + 2], off[i], k[i + 2], k[i])).cwiseAbs().maxCoeff());
   }
   check("band_selinv vs dense inverse (band)", zerr, 1e-4);
   // a zero-filled band need not be positive definite; report it for this chain
@@ -98,7 +97,6 @@ int main(int argc, char** argv) {
   for (int i = 0; i < nb; ++i) {
     Zf.D[i] = MatrixXf::Identity(k[i], k[i]);
     if (i + 1 < nb) Zf.L1[i] = hblk(i + 1, i);
-    if (i + 2 < nb) Zf.L2[i] = hblk(i + 2, i);
   }
   std::cout << "zero-filled band min eigenvalue (information): "
             << Eigen::SelfAdjointEigenSolver<MatrixXd>(band_dense(Zf).cast<double>()).eigenvalues().minCoeff() << "\n";

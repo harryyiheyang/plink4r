@@ -35,10 +35,9 @@ int main(int argc, char** argv) try {
   const LdChain& ch = lay[0];
   const int nb = static_cast<int>(ch.idx.size());
   auto num = [&](int i) { return panel.blocks[ch.idx[i]]; };
-  std::vector<H16> R1(std::max(nb - 1, 0)), R2(std::max(nb - 2, 0));
+  std::vector<H16> R1(std::max(nb - 1, 0));
   for (int i = 0; i + 1 < nb; ++i) R1[i] = read_h16(h_path(argv[1], num(i), num(i + 1)), num(i), num(i + 1), ch.k[i], ch.k[i + 1]);
-  for (int i = 0; i + 2 < nb; ++i) R2[i] = read_h16(h_path(argv[1], num(i), num(i + 2)), num(i), num(i + 2), ch.k[i], ch.k[i + 2]);
-  const BandFactor F32 = markov_factor(ch.k, [&](int i, int j) { return (j == i + 1 ? R1[i] : R2[i]).to_float(); }, 0.0);
+  const BandFactor F32 = markov_factor(ch.k, [&](int i, int j) { (void)j; return R1[i].to_float(); }, 0.0);
   const BandMat O32 = F32.omega();
   const BandMat O16 = Factor16::from(F32).omega();
   const int K = O32.dim();

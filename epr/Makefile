@@ -21,14 +21,11 @@ build/$(1)/epr_spectrum: src/main_epr_spectrum.cpp $$(HDRS)
 build/$(1)/epr_panel_delta: src/main_epr_panel_delta.cpp $$(HDRS)
 	@mkdir -p build/$(1)
 	$$(CXX) $$(BASE_CXXFLAGS) $$(ISA_$(1)) -I$$(EIGEN) -I$$(GC) -Isrc -o $$@ src/main_epr_panel_delta.cpp $$(LDLIBS)
-build/$(1)/epr_panel_h2: src/main_epr_panel_h2.cpp $$(HDRS)
-	@mkdir -p build/$(1)
-	$$(CXX) $$(BASE_CXXFLAGS) $$(ISA_$(1)) -I$$(EIGEN) -I$$(GC) -Isrc -o $$@ src/main_epr_panel_h2.cpp $$(LDLIBS)
 endef
 $(foreach i,$(ISAS),$(eval $(call RULE,$(i))))
 
 .PHONY: all tests clean
-all: $(foreach i,$(ISAS),build/$(i)/epr build/$(i)/epr_spectrum build/$(i)/epr_panel_delta build/$(i)/epr_panel_h2)
+all: $(foreach i,$(ISAS),build/$(i)/epr build/$(i)/epr_spectrum build/$(i)/epr_panel_delta)
 tests: build/test/epr_check build/test/spectrum_check
 build/test/%: tests/%.cpp $(HDRS)
 	@mkdir -p build/test

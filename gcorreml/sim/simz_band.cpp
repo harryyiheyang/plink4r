@@ -1,5 +1,5 @@
 // Simulator with cross-block LD for gcorreml: simz with the LD of a chain taken as the Markov
-// completion of the panel's stored band (identity diagonal blocks, H_{i,i+1}, H_{i,i+2}).
+// completion of the panel's stored band (identity diagonal blocks, H_{i,i+1}).
 // Per SNP j: beta_j ~ N(0, d_j(tau) Omega / m_tot), d_j = 1 + sum_c tau_c (a_jc - abar_c); the effect
 // rescaling and the noise standardization are those of simz [PI's call].
 // Whitened projections of a chain (Y_b = Lam_b^{1/2} U_b', Om = Markov precision = L L'):

@@ -37,7 +37,7 @@ struct Mat16 {
 // The Markov factor Phi of Omega (band_omega.hpp) in 16 bits; Omega = Phi' Phi stays positive semi-definite.
 struct Factor16 {
   std::vector<int> k, off;
-  std::vector<Mat16> P0, P1, P2;   // as BandFactor; P1[0], P2[0], P2[1] empty
+  std::vector<Mat16> P0, P1;       // as BandFactor; P1[0] empty
   double logdet_completion = 0;
   int n() const { return static_cast<int>(k.size()); }
   int dim() const { return off.back(); }
@@ -49,7 +49,6 @@ struct Factor16 {
     for (int t = 0; t < F.n(); ++t) {
       f.P0.push_back(Mat16::from(F.P0[t]));
       f.P1.push_back(Mat16::from(F.P1[t]));
-      f.P2.push_back(Mat16::from(F.P2[t]));
     }
     return f;
   }
@@ -61,7 +60,6 @@ struct Factor16 {
     for (int t = 0; t < n(); ++t) {
       F.P0.push_back(P0[t].to_float());
       F.P1.push_back(P1[t].to_float());
-      F.P2.push_back(P2[t].to_float());
     }
     return F;
   }

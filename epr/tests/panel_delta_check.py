@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# Checks of epr_panel_delta and epr_panel_h2 on a small synthetic panel (plink4r layout, NB blocks of one chromosome,
-# H_<i>_<i+1> only), then, when gcorreml's build directory is given, an end-to-end run of the unchanged gcorreml_omega
-# and gcorreml_full on the panel as is and on the corrected copy.
+# Checks of epr_panel_delta on a small synthetic panel (plink4r layout, NB blocks of one chromosome, H_<i>_<i+1>),
+# then, when gcorreml's build directory is given, an end-to-end run of gcorreml_omega and gcorreml_full on the panel
+# as is and on the corrected copy.
 # usage: panel_delta_check.py EPR_BUILD_DIR WORK_DIR [GCORREML_BUILD_DIR] [N_REF=3000] [THRESH=0.995]
 # Verifies: eigenvalues out = the formula computed here independently (numpy); eigenvectors and their scales unchanged;
-# H_{i,i+1} out = diag(rho_i^-1/2) H diag(rho_j^-1/2) on the kept corner; H_{i,i+2} = H_{i,i+1} H_{i+1,i+2}.
+# H_{i,i+1} out = diag(rho_i^-1/2) H diag(rho_j^-1/2) on the kept corner.
 import os, struct, subprocess, sys
 import numpy as np
 
@@ -94,7 +94,6 @@ for i in range(1, NB):
     H[i] = q.astype(float) * scale
 
 print(run(os.path.join(ebuild, "epr_panel_delta"), "--eigen", src, "--out-dir", dst, "--n-ref", str(n_ref), "--thresh", str(thresh)))
-print(run(os.path.join(ebuild, "epr_panel_h2"), "--eigen", dst, "--out-dir", dst, "--thresh", "0"))
 ok, isr, rk = True, {}, {}
 for b, d in blocks.items():
     cum = np.cumsum(d["lam"]) / d["m"]
@@ -120,12 +119,6 @@ for i in range(1, NB):
     print(f"H_{i}_{i + 1}: {Hq.shape[0]} x {Hq.shape[1]}; largest difference from the rescaled H {e:.1e} (entries up to {np.abs(want).max():.2f})")
     ok = ok and (fi, fj) == (i, i + 1) and Hq.shape == want.shape and e < 5e-5
     Hd[i] = Hq
-for i in range(1, NB - 1):
-    fi, fj, Hq = read_h(os.path.join(dst, f"H_{i}_{i + 2}.bin"))
-    want = Hd[i] @ Hd[i + 1]
-    e = np.abs(Hq - want).max()
-    print(f"H_{i}_{i + 2}: largest difference from H_{i}_{i + 1} H_{i + 1}_{i + 2} {e:.1e} (entries up to {np.abs(want).max():.2f})")
-    ok = ok and (fi, fj) == (i, i + 2) and e < 5e-5
 
 if gbuild:
     # one trait from the population LD: z = sqrt(N) R beta + eps, eps ~ N(0, R); h2 0.3, N 20000
@@ -136,13 +129,9 @@ if gbuild:
         fh.write("SNP\tBlock\tA1\tA2\n")
         for j in range(M):
             fh.write(f"s{j}\t{j // m + 1}\tA\tG\n")
-    for f in os.listdir(src):                                   # the panel as is: links, plus its own H_{i,i+2}
-        if not os.path.exists(os.path.join(unc, f)):
-            os.symlink(os.path.join(os.path.abspath(src), f), os.path.join(unc, f))
-    print(run(os.path.join(ebuild, "epr_panel_h2"), "--eigen", src, "--out-dir", unc, "--thresh", str(thresh)))
     res = {}
-    for name, d, th in (("as is", unc, str(thresh)), ("corrected", dst, "0")):
-        run(os.path.join(gbuild, "gcorreml_omega"), "--eigen", d, "--snps", snp, "--out-dir", d, "--thresh", th, "--threads", "2")
+    for name, d, om, th in (("as is", src, unc, str(thresh)), ("corrected", dst, dst, "0")):
+        run(os.path.join(gbuild, "gcorreml_omega"), "--eigen", d, "--snps", snp, "--out-dir", om, "--thresh", th, "--threads", "2")
         est = []
         for rep in range(8):
             r2 = np.random.default_rng(100 + rep)
@@ -154,7 +143,8 @@ if gbuild:
                 for j in range(M):
                     fh.write(f"s{j}\tA\tG\t{int(N)}\t{z[j]:.6f}\n")
             out = os.path.join(work, "fit")
-            run(os.path.join(gbuild, "gcorreml_full"), "--eigen", d, "--snps", snp, "--sumstats", ss, "--out", out, "--thresh", th, "--threads", "2")
+            run(os.path.join(gbuild, "gcorreml_full"), "--eigen", d, "--omega-dir", om, "--snps", snp, "--sumstats", ss, "--out", out,
+                "--thresh", th, "--threads", "2")
             est.append(open(out + "_summary.tsv").read() if os.path.exists(out + "_summary.tsv") else "")
         res[name] = est
         print(f"gcorreml_full, panel {name}: 8 replicates ran; first output:\n{est[0][:600]}")

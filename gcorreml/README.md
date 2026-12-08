@@ -49,13 +49,14 @@ gcorreml --eigen DIR --snps snp_table.tsv --sumstats t1.ma,t2.ma[,...]
 
 Both are also built as their own programs (`make gcorreml_block gcorreml_full`).
 
-`H_<i>_<j>.bin` (j = i+1, i+2 within a chromosome) stores H_ij = Lam_i^{-1/2} U_i' R_ij U_j Lam_j^{-1/2},
+`H_<i>_<j>.bin` (j = i+1 within a chromosome; only adjacent blocks are stored and used [PI: "只有2x2没3x3"])
+stores H_ij = Lam_i^{-1/2} U_i' R_ij U_j Lam_j^{-1/2},
 the cross-covariance of the whitened projections w_i, w_j under the null (int32 i, j, k_i, k_j;
-float32 scale[k_j]; int16 column-major, H(r,c) = q * scale[c]). Filling the LD beyond two blocks with
+float32 scale[k_j]; int16 column-major, H(r,c) = q * scale[c]). Filling the LD beyond the adjacent block with
 zeros is not positive definite in general; `gcorreml_full` uses the Markov (maximum-determinant)
-completion, which reproduces every stored block, is positive definite whenever every 3-block window
-is, and whose precision Omega is block-banded:
-Omega = sum of the inverted 3-block windows - sum of the inverted 2-block overlaps.
+completion, which reproduces every stored block, is positive definite whenever every 2-block window
+is, and whose precision Omega is block-tridiagonal:
+Omega = sum of the inverted 2-block windows - sum of the inverted single blocks they share.
 With x = Omega w per chromosome, Cov(x) = E (x) Omega + G (x) Lam: the block fit with I replaced by
 Omega. Rotating the traits (E -> I, G -> diag(gamma)) leaves one block-banded S_t = Omega + gamma_t Lam
 per trait: block-banded Cholesky for the likelihood and solves, its selected inverse for the score

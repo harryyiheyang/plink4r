@@ -1,13 +1,14 @@
 // Bottom layer: the Markov (maximum-determinant) completion of a chain's whitened LD, given by its factor.
-// The panel stores, for consecutive blocks of one chromosome, Rt(i,i) = I and Rt(i,i+1) = H_{i,i+1},
-// Rt(i,i+2) = H_{i,i+2}; beyond two blocks nothing is stored. The completion whose inverse is zero beyond the
-// band (blocks two apart conditionally independent given the ones between) is a second-order Markov chain
-// over blocks: block t given the two before it, x_t = B_t x_past + innovation, Cov(innovation) = C_t, with
-//   B_t = Rt(t, past) Rt(past, past)^{-1},   C_t = I - B_t Rt(past, t).
-// Its precision is Omega = Phi' Phi with Phi block lower-banded, row t = M_t^{-1} [-B_t, I], C_t = M_t M_t'
-// [PI: "如果Omega是存LL'"]: Omega is kept as its factor Phi (P0[t] = M_t^{-1}, P1[t], P2[t] = -M_t^{-1} B_t on
-// blocks t-1, t-2), so Phi' Phi is positive semi-definite by construction, also after rounding, and every step
-// factors one matrix of two blocks. log det of the completion = sum_t log det C_t.
+// The panel stores, for consecutive blocks of one chromosome, Rt(i,i) = I and Rt(i,i+1) = H_{i,i+1}; beyond the
+// adjacent block nothing is stored [PI: "我可能以后都不存3x3"; "只有2x2没3x3"]. The completion whose inverse is zero
+// beyond the band (blocks conditionally independent given the one between) is a first-order Markov chain over
+// blocks: block t given the one before it, x_t = B_t x_{t-1} + innovation, Cov(innovation) = C_t, with
+//   B_t = Rt(t, t-1) Rt(t-1, t-1)^{-1},   C_t = Rt(t, t) - B_t Rt(t-1, t).
+// Its precision is Omega = Phi' Phi with Phi block lower-bidiagonal, row t = M_t^{-1} [-B_t, I], C_t = M_t M_t'
+// [PI: "如果Omega是存LL'"]: Omega is kept as its factor Phi (P0[t] = M_t^{-1}, P1[t] = -M_t^{-1} B_t on block t-1),
+// so Phi' Phi is positive semi-definite by construction, also after rounding, and every step factors one matrix of
+// one block. log det of the completion = sum_t log det C_t = sum of the log dets of the 2-block windows minus those
+// of the single blocks they share.
 // FP32 throughout [PI's call: "全部用你说的FP16计算，FP32累加，尽量降低内存"].
 #ifndef GCORREML_BAND_OMEGA_HPP
 #define GCORREML_BAND_OMEGA_HPP
@@ -22,7 +23,7 @@ namespace gcorreml {
 
 struct BandFactor {
   std::vector<int> k, off;
-  std::vector<MatrixXf> P0, P1, P2;  // P0[t]: k_t x k_t (lower); P1[t]: k_t x k_{t-1} (t >= 1); P2[t]: k_t x k_{t-2} (t >= 2)
+  std::vector<MatrixXf> P0, P1;      // P0[t]: k_t x k_t (lower); P1[t]: k_t x k_{t-1} (t >= 1)
   double logdet_completion = 0;      // log det of the completed whitened LD
   int n() const { return static_cast<int>(k.size()); }
   int dim() const { return off.back(); }
@@ -34,13 +35,10 @@ struct BandFactor {
     A.resize(k);
     for (int i = 0; i < nb; ++i) {
       A.D[i].noalias() = P0[i].transpose() * P0[i];
-      if (i + 1 < nb) A.D[i].noalias() += P1[i + 1].transpose() * P1[i + 1];
-      if (i + 2 < nb) A.D[i].noalias() += P2[i + 2].transpose() * P2[i + 2];
       if (i + 1 < nb) {
+        A.D[i].noalias() += P1[i + 1].transpose() * P1[i + 1];
         A.L1[i].noalias() = P0[i + 1].transpose() * P1[i + 1];
-        if (i + 2 < nb) A.L1[i].noalias() += P1[i + 2].transpose() * P2[i + 2];
       }
-      if (i + 2 < nb) A.L2[i].noalias() = P0[i + 2].transpose() * P2[i + 2];
     }
     return A;
   }
@@ -54,22 +52,20 @@ inline MatrixXf factor_symv(const BandFactor& F, const MatrixXf& X) {
     auto yt = Y.middleRows(F.off[t], F.k[t]);
     yt.noalias() = F.P0[t] * X.middleRows(F.off[t], F.k[t]);
     if (t >= 1) yt.noalias() += F.P1[t] * X.middleRows(F.off[t - 1], F.k[t - 1]);
-    if (t >= 2) yt.noalias() += F.P2[t] * X.middleRows(F.off[t - 2], F.k[t - 2]);
   }
   MatrixXf Z = MatrixXf::Zero(X.rows(), X.cols());
   for (int t = 0; t < nb; ++t) {
     const auto yt = Y.middleRows(F.off[t], F.k[t]);
     Z.middleRows(F.off[t], F.k[t]).noalias() += F.P0[t].transpose() * yt;
     if (t >= 1) Z.middleRows(F.off[t - 1], F.k[t - 1]).noalias() += F.P1[t].transpose() * yt;
-    if (t >= 2) Z.middleRows(F.off[t - 2], F.k[t - 2]).noalias() += F.P2[t].transpose() * yt;
   }
   return Z;
 }
 
-// hblk(i, j), j = i+1 or i+2: the stored k_i x k_j block Rt(i,j) of the chain (FP32; called from several threads).
+// hblk(i, i + 1): the stored k_i x k_{i+1} block Rt(i,i+1) of the chain (FP32; called from several threads).
 // ridge: added to the diagonal of the whitened LD (0 = the stored LD as is); jitter: numerical fallback of the
-// factorizations (potrf_lower). Every block t needs only the band around it, so the blocks run in parallel
-// (threads), each with LAPACK (spotrf, strsm, ssyrk) on one 3 x 3 window.
+// factorizations (potrf_lower). Every block t needs only the block before it, so the blocks run in parallel
+// (threads), each with LAPACK (spotrf, strsm, ssyrk) on one 2 x 2 window.
 inline BandFactor markov_factor(const std::vector<int>& k, const std::function<MatrixXf(int, int)>& hblk,
                                 double ridge, double jitter = 1e-6, int threads = 1) {
   const int nb = static_cast<int>(k.size());
@@ -79,7 +75,6 @@ inline BandFactor markov_factor(const std::vector<int>& k, const std::function<M
   for (int i = 0; i < nb; ++i) F.off[i + 1] = F.off[i] + k[i];
   F.P0.resize(nb);
   F.P1.resize(nb);
-  F.P2.resize(nb);
   std::vector<double> ld(nb, 0.0);
   const float d = static_cast<float>(1.0 + ridge);
   OmpErr oe;
@@ -87,21 +82,11 @@ inline BandFactor markov_factor(const std::vector<int>& k, const std::function<M
   for (int t = 0; t < nb; ++t) oe.run([&] {
     const int kt = k[t];
     MatrixXf C = MatrixXf::Identity(kt, kt) * d;
-    const int p2 = t >= 2 ? k[t - 2] : 0, p1 = t >= 1 ? k[t - 1] : 0, np = p1 + p2;
-    MatrixXf Bt;  // B_t' (past x kt)
-    if (np > 0) {
-      MatrixXf L = MatrixXf::Identity(np, np) * d;  // past = (t-2, t-1)
-      MatrixXf Z(np, kt);
-      if (p2 > 0) {
-        L.block(p2, 0, p1, p2) = hblk(t - 2, t - 1).transpose();
-        Z.topRows(p2) = hblk(t - 2, t);
-      }
-      Z.bottomRows(p1) = hblk(t - 1, t);
-      potrf_lower(L, jitter);                 // Rpp = L L'
-      trsm_left_lower(L, Z, false);           // Z = L^{-1} Rpt
-      syrk_lower_t(Z, C, -1.f, 1.f);          // C_t = I - Rtp Rpp^{-1} Rpt (lower)
-      trsm_left_lower(L, Z, true);            // Z = L^{-T} L^{-1} Rpt = B_t'
-      Bt = std::move(Z);
+    MatrixXf Bt;  // B_t' = Rt(t-1,t-1)^{-1} Rt(t-1,t) = H_{t-1,t} / d  (k_{t-1} x kt)
+    if (t >= 1) {
+      MatrixXf Z = hblk(t - 1, t) / std::sqrt(d);
+      syrk_lower_t(Z, C, -1.f, 1.f);          // C_t = d I - H' H / d (lower)
+      Bt = Z / std::sqrt(d);
     }
     C.triangularView<Eigen::StrictlyUpper>() = C.transpose().triangularView<Eigen::StrictlyUpper>();
     potrf_lower(C, jitter);                   // C_t = M M'
@@ -109,11 +94,10 @@ inline BandFactor markov_factor(const std::vector<int>& k, const std::function<M
     MatrixXf P0 = MatrixXf::Identity(kt, kt);
     trsm_left_lower(C, P0, false);            // M^{-1}
     F.P0[t] = std::move(P0);
-    if (np > 0) {
-      MatrixXf Pp = -Bt.transpose();          // -B_t (kt x past)
+    if (t >= 1) {
+      MatrixXf Pp = -Bt.transpose();          // -B_t (kt x k_{t-1})
       trsm_left_lower(C, Pp, false);          // -M^{-1} B_t
-      if (p2 > 0) F.P2[t] = Pp.leftCols(p2);
-      F.P1[t] = Pp.rightCols(p1);
+      F.P1[t] = std::move(Pp);
     }
   });
   oe.rethrow();

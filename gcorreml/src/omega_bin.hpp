@@ -2,9 +2,9 @@
 // Omega = Phi' Phi is computed once (gcorreml_omega) and every fit reads it [PI: "如果这里需要额外结构，我们为啥不
 // 直接存那样的结构？"]. One file per chain:
 //   <dir>/Omega_<first block>_<last block>.t<thresh>.r<ridge>.bin
-//   char magic[8] = "GCOMEGA1"; int32 nb; float64 thresh, ridge, logdet_completion;
+//   char magic[8] = "GCOMEGA2"; int32 nb; float64 thresh, ridge, logdet_completion;
 //   int32 block[nb]; int32 k[nb];
-//   per block t, for P0, P1, P2: int32 rows, cols; float32 inv_scale; uint16 h[rows * cols] (FP16, column-major)
+//   per block t, for P0, P1: int32 rows, cols; float32 inv_scale; uint16 h[rows * cols] (FP16, column-major)
 // thresh (eigen cutoff of the blocks, 0 = every stored eigenpair) and ridge are those Phi was built with.
 #ifndef GCORREML_OMEGA_BIN_HPP
 #define GCORREML_OMEGA_BIN_HPP
@@ -32,7 +32,7 @@ inline void write_omega(const std::string& path, const Factor16& F, const std::v
                         double ridge) {
   std::ofstream out(path + ".tmp", std::ios::binary);
   if (!out) throw std::runtime_error("cannot write " + path + ".tmp");
-  out.write("GCOMEGA1", 8);
+  out.write("GCOMEGA2", 8);
   const std::int32_t nb = F.n();
   out.write(reinterpret_cast<const char*>(&nb), 4);
   const double hd[3] = {thresh, ridge, F.logdet_completion};
@@ -46,7 +46,7 @@ inline void write_omega(const std::string& path, const Factor16& F, const std::v
     out.write(reinterpret_cast<const char*>(&m.inv_scale), 4);
     out.write(reinterpret_cast<const char*>(m.h.data()), 2 * static_cast<std::streamsize>(m.h.size()));
   };
-  for (int t = 0; t < nb; ++t) { put(F.P0[t]); put(F.P1[t]); put(F.P2[t]); }
+  for (int t = 0; t < nb; ++t) { put(F.P0[t]); put(F.P1[t]); }
   out.close();
   if (!out) throw std::runtime_error("write failed: " + path + ".tmp");
   if (std::rename((path + ".tmp").c_str(), path.c_str()) != 0) throw std::runtime_error("cannot rename to " + path);
@@ -58,7 +58,8 @@ inline Factor16 read_omega(const std::string& path, const std::vector<int>& k) {
   if (!in) throw std::runtime_error("cannot open " + path + " (build it with gcorreml_omega)");
   char magic[8];
   in.read(magic, 8);
-  if (!in || std::memcmp(magic, "GCOMEGA1", 8) != 0) throw std::runtime_error("not an Omega file: " + path);
+  if (!in || std::memcmp(magic, "GCOMEGA2", 8) != 0)
+    throw std::runtime_error("not an Omega file of the one-neighbour format (rebuild it with gcorreml_omega): " + path);
   std::int32_t nb = 0;
   in.read(reinterpret_cast<char*>(&nb), 4);
   double hd[3];
@@ -83,7 +84,7 @@ inline Factor16 read_omega(const std::string& path, const std::vector<int>& k) {
     in.read(reinterpret_cast<char*>(m.h.data()), 2 * static_cast<std::streamsize>(m.h.size()));
     return m;
   };
-  for (int t = 0; t < nb; ++t) { F.P0.push_back(get()); F.P1.push_back(get()); F.P2.push_back(get()); }
+  for (int t = 0; t < nb; ++t) { F.P0.push_back(get()); F.P1.push_back(get()); }
   if (!in) throw std::runtime_error("short read: " + path);
   return F;
 }

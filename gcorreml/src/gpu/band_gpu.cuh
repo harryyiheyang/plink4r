@@ -1,5 +1,5 @@
-// Basic functions (GPU): block-banded symmetric matrices of block bandwidth 2 on the device, the same
-// storage as band_chol.hpp (D[i] = A(i,i), L1[i] = A(i+1,i), L2[i] = A(i+2,i)), in FP32, and their
+// Basic functions (GPU): block-tridiagonal symmetric matrices on the device [PI: "只有2x2没3x3"], the same
+// storage as band_chol.hpp (D[i] = A(i,i), L1[i] = A(i+1,i)), in FP32, and their
 // Cholesky factor, log-determinant, solves and the trace of the selected inverse against a diagonal.
 // Large block products use gemm16 (FP16 inputs, FP32 accumulation); thin products of the solves use
 // gemm32 [my call: a few right-hand sides, no gain from FP16]; potrf and the triangular solves are FP32.
@@ -15,7 +15,7 @@ namespace gpu {
 
 struct BandGpu {
   std::vector<int> k, off;
-  std::vector<Buf<float>> D, L1, L2;
+  std::vector<Buf<float>> D, L1;
   int n() const { return static_cast<int>(k.size()); }
   int dim() const { return off.back(); }
   void shape(const std::vector<int>& ks);                  // allocate (contents undefined)
