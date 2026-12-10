@@ -462,6 +462,47 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// hap_open_cpp
+Rcpp::List hap_open_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples, int threads);
+RcppExport SEXP _plink4r_hap_open_cpp(SEXP fileSEXP, SEXP variantsSEXP, SEXP samplesSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type file(fileSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type variants(variantsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type samples(samplesSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(hap_open_cpp(file, variants, samples, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// hap_table2_cpp
+Rcpp::IntegerMatrix hap_table2_cpp(SEXP ptr, const Rcpp::IntegerVector& j, const Rcpp::IntegerVector& k);
+RcppExport SEXP _plink4r_hap_table2_cpp(SEXP ptrSEXP, SEXP jSEXP, SEXP kSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type j(jSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type k(kSEXP);
+    rcpp_result_gen = Rcpp::wrap(hap_table2_cpp(ptr, j, k));
+    return rcpp_result_gen;
+END_RCPP
+}
+// hap_table3_cpp
+Rcpp::IntegerMatrix hap_table3_cpp(SEXP ptr, const Rcpp::IntegerVector& j, const Rcpp::IntegerVector& k, const Rcpp::IntegerVector& l);
+RcppExport SEXP _plink4r_hap_table3_cpp(SEXP ptrSEXP, SEXP jSEXP, SEXP kSEXP, SEXP lSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type j(jSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type k(kSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type l(lSEXP);
+    rcpp_result_gen = Rcpp::wrap(hap_table3_cpp(ptr, j, k, l));
+    return rcpp_result_gen;
+END_RCPP
+}
 // geno_haplotype_cpp
 Rcpp::List geno_haplotype_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples, int threads);
 RcppExport SEXP _plink4r_geno_haplotype_cpp(SEXP fileSEXP, SEXP variantsSEXP, SEXP samplesSEXP, SEXP threadsSEXP) {
@@ -668,6 +709,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_genotype_fill_ld_cpp", (DL_FUNC) &_plink4r_genotype_fill_ld_cpp, 14},
     {"_plink4r_gwas_kin_stream_cpp", (DL_FUNC) &_plink4r_gwas_kin_stream_cpp, 8},
     {"_plink4r_gxe_kin_stream_cpp", (DL_FUNC) &_plink4r_gxe_kin_stream_cpp, 9},
+    {"_plink4r_hap_open_cpp", (DL_FUNC) &_plink4r_hap_open_cpp, 4},
+    {"_plink4r_hap_table2_cpp", (DL_FUNC) &_plink4r_hap_table2_cpp, 3},
+    {"_plink4r_hap_table3_cpp", (DL_FUNC) &_plink4r_hap_table3_cpp, 4},
     {"_plink4r_geno_haplotype_cpp", (DL_FUNC) &_plink4r_geno_haplotype_cpp, 4},
     {"_plink4r_ld_block_k_cpp", (DL_FUNC) &_plink4r_ld_block_k_cpp, 2},
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},
@@ -680,8 +724,10 @@ static const R_CallMethodDef CallEntries[] = {
 };
 
 void plink4r_register_ccallables(DllInfo* dll);
+void plink4r_register_hap(DllInfo* dll);
 RcppExport void R_init_plink4r(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     plink4r_register_ccallables(dll);
+    plink4r_register_hap(dll);
 }

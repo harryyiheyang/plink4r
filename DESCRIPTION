@@ -1,7 +1,7 @@
 Package: plink4r
 Type: Package
 Title: Genotype and Summary-Statistics Imputation from Eigen LD Blocks
-Version: 1.0.0
+Version: 1.1.0
 Authors@R: person("Yihe", "Yang", email = "yxy1234@case.edu", role = c("aut", "cre"))
 Description: A toolkit for PLINK BED / PGEN genotypes. geno_open() reads a file with the bundled pgenlib into a
     compact 2-bit + int16 store behind an external pointer; geno_harmonise(), genotype_fill(), geno_subset() and

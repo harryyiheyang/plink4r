@@ -16,6 +16,11 @@
  * of one kernel, so the two give identical values. The functions only read the geno object and keep nothing
  * between calls, so they may be called from several threads at once, also on one object; a caller that
  * needs a result more than once keeps it itself.
+ *
+ * Every entry below has its own function pointer, fetched on its own first call: call each entry that will run
+ * inside a parallel region once on the R main thread first (the table entries accept m = 0 with NULL buffers for
+ * that). A registered name never changes its signature: a changed function gets a new name and the old one is
+ * removed, so a package built against an older header gets "function ... not provided" instead of wrong values.
  */
 #ifndef PLINK4R_API_H
 #define PLINK4R_API_H
@@ -24,7 +29,7 @@
 #include <R_ext/Rdynload.h>
 
 #define PLINK4R_API_OK 0
-#define PLINK4R_API_EPTR 1   /* not a live geno external pointer */
+#define PLINK4R_API_EPTR 1   /* not a live geno / hap external pointer */
 #define PLINK4R_API_EARG 2   /* bad size, NULL buffer, column index out of range or non-finite weight */
 #define PLINK4R_API_EFAIL 3  /* failure inside plink4r (e.g. out of memory) */
 
@@ -86,6 +91,35 @@ static inline int plink4r_geno_xtwx_bin(SEXP ptr, int scale, const double* w, do
   static fn_t fn = NULL;
   if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_geno_xtwx_bin");
   return fn(ptr, scale, w, out, w_bin, threads);
+}
+
+/* hap objects (H$ptr of hap_open()): the bits of the haplotypes of a phased PGEN. A table counts the haplotypes
+ * whose allele is known at every variant of its tuple, by cell x_j + 2 x_k (+ 4 x_l), x = 1 when the haplotype
+ * carries A1 of the variant, 0 when it carries another allele. Indices are 0-based. These entries run in the calling
+ * thread (no threads argument), call nothing of R, and write nothing on an error. m = 0 returns OK and does nothing. */
+
+/* n_hap haplotypes and p variants. Either pointer may be NULL. */
+static inline int plink4r_hap_info(SEXP ptr, int* n_hap, int* p) {
+  typedef int (*fn_t)(SEXP, int*, int*);
+  static fn_t fn = NULL;
+  if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_hap_info");
+  return fn(ptr, n_hap, p);
+}
+
+/* out[4 m]: table i (variants j[i], k[i]) at out[4 i .. 4 i + 3]; hap_table(H, cbind(j, k) + 1)[i + 1, ]. */
+static inline int plink4r_hap_table2(SEXP ptr, const int* j, const int* k, int m, int* out) {
+  typedef int (*fn_t)(SEXP, const int*, const int*, int, int*);
+  static fn_t fn = NULL;
+  if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_hap_table2");
+  return fn(ptr, j, k, m, out);
+}
+
+/* out[8 m]: table i (variants j[i], k[i], l[i]) at out[8 i .. 8 i + 7]; hap_table(H, cbind(j, k, l) + 1)[i + 1, ]. */
+static inline int plink4r_hap_table3(SEXP ptr, const int* j, const int* k, const int* l, int m, int* out) {
+  typedef int (*fn_t)(SEXP, const int*, const int*, const int*, int, int*);
+  static fn_t fn = NULL;
+  if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_hap_table3");
+  return fn(ptr, j, k, l, m, out);
 }
 
 #ifdef __cplusplus
