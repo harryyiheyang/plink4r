@@ -93,10 +93,11 @@ static inline int plink4r_geno_xtwx_bin(SEXP ptr, int scale, const double* w, do
   return fn(ptr, scale, w, out, w_bin, threads);
 }
 
-/* hap objects (H$ptr of hap_open()): the bits of the haplotypes of a phased PGEN. A table counts the haplotypes
- * whose allele is known at every variant of its tuple, by cell x_j + 2 x_k (+ 4 x_l), x = 1 when the haplotype
- * carries A1 of the variant, 0 when it carries another allele. Indices are 0-based. These entries run in the calling
- * thread (no threads argument), call nothing of R, and write nothing on an error. m = 0 returns OK and does nothing. */
+/* hap objects (H$ptr of hap_open()): the bits of the haplotypes of a phased PGEN. A table of k variants counts the
+ * haplotypes whose allele is known at all k, by cell sum_v x_v 2^v (v = 0 .. k - 1 in the order of the tuple), x_v = 1
+ * when the haplotype carries A1 of variant v, 0 when it carries another allele. Indices are 0-based. These entries run
+ * in the calling thread (no threads argument), call nothing of R, and write nothing on an error. m = 0 returns OK and
+ * does nothing. */
 
 /* n_hap haplotypes and p variants. Either pointer may be NULL. */
 static inline int plink4r_hap_info(SEXP ptr, int* n_hap, int* p) {
@@ -106,20 +107,13 @@ static inline int plink4r_hap_info(SEXP ptr, int* n_hap, int* p) {
   return fn(ptr, n_hap, p);
 }
 
-/* out[4 m]: table i (variants j[i], k[i]) at out[4 i .. 4 i + 3]; hap_table(H, cbind(j, k) + 1)[i + 1, ]. */
-static inline int plink4r_hap_table2(SEXP ptr, const int* j, const int* k, int m, int* out) {
-  typedef int (*fn_t)(SEXP, const int*, const int*, int, int*);
+/* out[2^k m]: table i at out[2^k i .. 2^k (i + 1) - 1] for the tuple of variants idx[v m + i], v = 0 .. k - 1 (idx is
+ * m x k, column-major; 1 <= k <= 30); hap_table(H, idx + 1)[i + 1, ]. */
+static inline int plink4r_hap_table(SEXP ptr, int k, const int* idx, int m, int* out) {
+  typedef int (*fn_t)(SEXP, int, const int*, int, int*);
   static fn_t fn = NULL;
-  if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_hap_table2");
-  return fn(ptr, j, k, m, out);
-}
-
-/* out[8 m]: table i (variants j[i], k[i], l[i]) at out[8 i .. 8 i + 7]; hap_table(H, cbind(j, k, l) + 1)[i + 1, ]. */
-static inline int plink4r_hap_table3(SEXP ptr, const int* j, const int* k, const int* l, int m, int* out) {
-  typedef int (*fn_t)(SEXP, const int*, const int*, const int*, int, int*);
-  static fn_t fn = NULL;
-  if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_hap_table3");
-  return fn(ptr, j, k, l, m, out);
+  if (!fn) fn = (fn_t) R_GetCCallable("plink4r", "plink4r_hap_table");
+  return fn(ptr, k, idx, m, out);
 }
 
 #ifdef __cplusplus

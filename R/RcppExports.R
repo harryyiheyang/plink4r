@@ -121,12 +121,8 @@ hap_open_cpp <- function(file, variants, samples, threads) {
     .Call(`_plink4r_hap_open_cpp`, file, variants, samples, threads)
 }
 
-hap_table2_cpp <- function(ptr, j, k) {
-    .Call(`_plink4r_hap_table2_cpp`, ptr, j, k)
-}
-
-hap_table3_cpp <- function(ptr, j, k, l) {
-    .Call(`_plink4r_hap_table3_cpp`, ptr, j, k, l)
+hap_table_cpp <- function(ptr, idx) {
+    .Call(`_plink4r_hap_table_cpp`, ptr, idx)
 }
 
 geno_haplotype_cpp <- function(file, variants, samples, threads) {

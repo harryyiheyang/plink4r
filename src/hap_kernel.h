@@ -1,7 +1,7 @@
 // Layer 0 of the hap module: contingency tables of two or three variants over haplotype bit vectors. Pure word
 // arithmetic, nothing of R or pgenlib. A variant is two bit vectors of nw words over the haplotypes: H = the
-// haplotypes that carry its A1, K = the haplotypes whose allele is known (H is a subset of K). A table counts the
-// haplotypes known at every variant of its tuple, by cell x_j + 2 x_k (+ 4 x_l), x = 1 when the haplotype carries A1.
+// haplotypes that carry its A1, K = the haplotypes whose allele is known (H is a subset of K). A table of k variants
+// counts the haplotypes known at all k, by cell sum_v x_v 2^v, x_v = 1 when the haplotype carries A1 of variant v.
 #ifndef PLINK4R_HAP_KERNEL_H
 #define PLINK4R_HAP_KERNEL_H
 
@@ -12,31 +12,60 @@ namespace plink4r {
 
 inline int hap_popc(std::uint64_t x) { return __builtin_popcountll(x); }
 
-// out[4]: cells x_j + 2 x_k.
-inline void hap_table2_words(const std::uint64_t* Hj, const std::uint64_t* Kj, const std::uint64_t* Hk,
-                             const std::uint64_t* Kk, std::size_t nw, int* out) {
-  int n = 0, c1 = 0, c2 = 0, c3 = 0;
+// out[2^k]: cell sum_v x_v 2^v over the k variants v (bit vectors H[v], K[v], nw words each). Per word the known
+// haplotypes m are split by one variant after another: cell c keeps the haplotypes whose A1 bits are the bits of c.
+// KC: k fixed when compiled, every loop unrolled so the cells stay in registers.
+template <int KC>
+inline void hap_table_words_k(const std::uint64_t* const* H, const std::uint64_t* const* K, std::size_t nw, int* out) {
+  constexpr int NC = 1 << KC;
+  int acc[NC] = {0};
   for (std::size_t w = 0; w < nw; ++w) {
-    const std::uint64_t m = Kj[w] & Kk[w], a = Hj[w] & m, b = Hk[w] & m;
-    n += hap_popc(m); c1 += hap_popc(a & ~b); c2 += hap_popc(b & ~a); c3 += hap_popc(a & b);
+    std::uint64_t m = ~std::uint64_t(0), h[KC], cell[NC];
+#pragma GCC unroll 8
+    for (int v = 0; v < KC; ++v) { m &= K[v][w]; h[v] = H[v][w]; }
+    cell[0] = m;
+#pragma GCC unroll 8
+    for (int v = 0; v < KC; ++v) {
+#pragma GCC unroll 64
+      for (int c = (1 << v) - 1; c >= 0; --c) { const std::uint64_t x = cell[c]; cell[c | (1 << v)] = x & h[v]; cell[c] = x & ~h[v]; }
+    }
+#pragma GCC unroll 64
+    for (int c = 0; c < NC; ++c) acc[c] += hap_popc(cell[c]);
   }
-  out[0] = n - c1 - c2 - c3; out[1] = c1; out[2] = c2; out[3] = c3;
+  for (int c = 0; c < NC; ++c) out[c] = acc[c];
 }
 
-// out[8]: cells x_j + 2 x_k + 4 x_l.
-inline void hap_table3_words(const std::uint64_t* Hj, const std::uint64_t* Kj, const std::uint64_t* Hk,
-                             const std::uint64_t* Kk, const std::uint64_t* Hl, const std::uint64_t* Kl,
-                             std::size_t nw, int* out) {
-  int n = 0, c[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+// The same for k known only at run time; cell: a work buffer of 2^k words.
+inline void hap_table_words_any(const std::uint64_t* const* H, const std::uint64_t* const* K, int k, std::size_t nw,
+                                std::uint64_t* cell, int* out) {
+  const std::size_t nc = std::size_t(1) << k;
+  for (std::size_t c = 0; c < nc; ++c) out[c] = 0;
   for (std::size_t w = 0; w < nw; ++w) {
-    const std::uint64_t m = Kj[w] & Kk[w] & Kl[w], a = Hj[w] & m, b = Hk[w] & m, d = Hl[w] & m;
-    n += hap_popc(m);
-    c[1] += hap_popc(a & ~b & ~d); c[2] += hap_popc(~a & b & ~d); c[3] += hap_popc(a & b & ~d);
-    c[4] += hap_popc(~a & ~b & d); c[5] += hap_popc(a & ~b & d); c[6] += hap_popc(~a & b & d);
-    c[7] += hap_popc(a & b & d);
+    std::uint64_t m = ~std::uint64_t(0);
+    for (int v = 0; v < k; ++v) m &= K[v][w];
+    cell[0] = m;
+    for (int v = 0; v < k; ++v) {
+      const std::uint64_t h = H[v][w];
+      const std::size_t half = std::size_t(1) << v;
+      for (std::size_t c = half; c-- > 0;) { const std::uint64_t x = cell[c]; cell[c | half] = x & h; cell[c] = x & ~h; }
+    }
+    for (std::size_t c = 0; c < nc; ++c) out[c] += hap_popc(cell[c]);
   }
-  c[0] = n - c[1] - c[2] - c[3] - c[4] - c[5] - c[6] - c[7];
-  for (int i = 0; i < 8; ++i) out[i] = c[i];
+}
+
+// The table of k variants: the unrolled kernel for k <= 6 (the run-time loop is several times slower there), the
+// run-time loop above that. Same counts either way.
+inline void hap_table_words(const std::uint64_t* const* H, const std::uint64_t* const* K, int k, std::size_t nw,
+                            std::uint64_t* cell, int* out) {
+  switch (k) {
+    case 1: hap_table_words_k<1>(H, K, nw, out); return;
+    case 2: hap_table_words_k<2>(H, K, nw, out); return;
+    case 3: hap_table_words_k<3>(H, K, nw, out); return;
+    case 4: hap_table_words_k<4>(H, K, nw, out); return;
+    case 5: hap_table_words_k<5>(H, K, nw, out); return;
+    case 6: hap_table_words_k<6>(H, K, nw, out); return;
+    default: hap_table_words_any(H, K, k, nw, cell, out); return;
+  }
 }
 
 }  // namespace plink4r

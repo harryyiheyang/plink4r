@@ -476,30 +476,15 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// hap_table2_cpp
-Rcpp::IntegerMatrix hap_table2_cpp(SEXP ptr, const Rcpp::IntegerVector& j, const Rcpp::IntegerVector& k);
-RcppExport SEXP _plink4r_hap_table2_cpp(SEXP ptrSEXP, SEXP jSEXP, SEXP kSEXP) {
+// hap_table_cpp
+Rcpp::IntegerMatrix hap_table_cpp(SEXP ptr, const Rcpp::IntegerMatrix& idx);
+RcppExport SEXP _plink4r_hap_table_cpp(SEXP ptrSEXP, SEXP idxSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type j(jSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type k(kSEXP);
-    rcpp_result_gen = Rcpp::wrap(hap_table2_cpp(ptr, j, k));
-    return rcpp_result_gen;
-END_RCPP
-}
-// hap_table3_cpp
-Rcpp::IntegerMatrix hap_table3_cpp(SEXP ptr, const Rcpp::IntegerVector& j, const Rcpp::IntegerVector& k, const Rcpp::IntegerVector& l);
-RcppExport SEXP _plink4r_hap_table3_cpp(SEXP ptrSEXP, SEXP jSEXP, SEXP kSEXP, SEXP lSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type j(jSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type k(kSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type l(lSEXP);
-    rcpp_result_gen = Rcpp::wrap(hap_table3_cpp(ptr, j, k, l));
+    Rcpp::traits::input_parameter< const Rcpp::IntegerMatrix& >::type idx(idxSEXP);
+    rcpp_result_gen = Rcpp::wrap(hap_table_cpp(ptr, idx));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -710,8 +695,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_gwas_kin_stream_cpp", (DL_FUNC) &_plink4r_gwas_kin_stream_cpp, 8},
     {"_plink4r_gxe_kin_stream_cpp", (DL_FUNC) &_plink4r_gxe_kin_stream_cpp, 9},
     {"_plink4r_hap_open_cpp", (DL_FUNC) &_plink4r_hap_open_cpp, 4},
-    {"_plink4r_hap_table2_cpp", (DL_FUNC) &_plink4r_hap_table2_cpp, 3},
-    {"_plink4r_hap_table3_cpp", (DL_FUNC) &_plink4r_hap_table3_cpp, 4},
+    {"_plink4r_hap_table_cpp", (DL_FUNC) &_plink4r_hap_table_cpp, 2},
     {"_plink4r_geno_haplotype_cpp", (DL_FUNC) &_plink4r_geno_haplotype_cpp, 4},
     {"_plink4r_ld_block_k_cpp", (DL_FUNC) &_plink4r_ld_block_k_cpp, 2},
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},

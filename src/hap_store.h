@@ -1,5 +1,5 @@
 // Layer 1 of the hap module: the bits of the haplotypes of a phased PGEN (HapStore), the read rule of one sample
-// (hap_call), the store built from a file (hap_build), batches of tables (hap_tables2 / hap_tables3) and the store
+// (hap_call), the store built from a file (hap_build), batches of tables of k variants (hap_tables) and the store
 // behind an external pointer (hap_store). Haplotype order: sample 1 h1, sample 1 h2, sample 2 h1, ...; haplotype h is
 // bit (h & 63) of word (h >> 6); the bits past the last haplotype are 0 in H and K.
 #ifndef PLINK4R_HAP_STORE_H
@@ -80,31 +80,27 @@ inline HapStore hap_build(const GenoTable& gt, const int* vars, std::ptrdiff_t p
   return S;
 }
 
-// m tables of pairs / triples into out (4 m / 8 m; table i at out[4 i ..] / out[8 i ..]). All indices are checked
-// before anything is written. 0, or 2 (m < 0; a NULL buffer with m > 0; an index outside [0, p)). Reads only.
-inline int hap_tables2(const HapStore& S, const int* j, const int* k, int m, int* out) {
-  if (m < 0) return 2;
+// The largest number of variants of a table: 2^k cells must be an int count of a buffer.
+constexpr int kHapMaxK = 30;
+
+// m tables of k variants each into out (2^k m; table i at out[i 2^k ..], cell sum_v x_v 2^v). idx: m x k, column-major
+// (variant v of tuple i at idx[v m + i]), 0-based. All indices are checked before anything is written. 0, or 2 (k
+// outside [1, kHapMaxK]; m < 0; a NULL buffer with m > 0; an index outside [0, p)). Reads only; one thread.
+inline int hap_tables(const HapStore& S, int k, const int* idx, int m, int* out) {
+  if (k < 1 || k > kHapMaxK || m < 0) return 2;
   if (m == 0) return 0;
-  if (!j || !k || !out) return 2;
-  for (int i = 0; i < m; ++i) if (j[i] < 0 || j[i] >= S.p || k[i] < 0 || k[i] >= S.p) return 2;
-  const std::uint64_t* H = S.H.data(); const std::uint64_t* K = S.K.data(); const std::size_t nw = S.nw;
+  if (!idx || !out) return 2;
+  const std::size_t mk = static_cast<std::size_t>(m) * k;
+  for (std::size_t t = 0; t < mk; ++t) if (idx[t] < 0 || idx[t] >= S.p) return 2;
+  const std::size_t nc = std::size_t(1) << k, nw = S.nw;
+  std::vector<const std::uint64_t*> H(k), K(k);
+  std::vector<std::uint64_t> cell(nc);
   for (int i = 0; i < m; ++i) {
-    const std::size_t oj = static_cast<std::size_t>(j[i]) * nw, ok = static_cast<std::size_t>(k[i]) * nw;
-    hap_table2_words(H + oj, K + oj, H + ok, K + ok, nw, out + 4 * static_cast<std::size_t>(i));
-  }
-  return 0;
-}
-inline int hap_tables3(const HapStore& S, const int* j, const int* k, const int* l, int m, int* out) {
-  if (m < 0) return 2;
-  if (m == 0) return 0;
-  if (!j || !k || !l || !out) return 2;
-  for (int i = 0; i < m; ++i)
-    if (j[i] < 0 || j[i] >= S.p || k[i] < 0 || k[i] >= S.p || l[i] < 0 || l[i] >= S.p) return 2;
-  const std::uint64_t* H = S.H.data(); const std::uint64_t* K = S.K.data(); const std::size_t nw = S.nw;
-  for (int i = 0; i < m; ++i) {
-    const std::size_t oj = static_cast<std::size_t>(j[i]) * nw, ok = static_cast<std::size_t>(k[i]) * nw,
-                      ol = static_cast<std::size_t>(l[i]) * nw;
-    hap_table3_words(H + oj, K + oj, H + ok, K + ok, H + ol, K + ol, nw, out + 8 * static_cast<std::size_t>(i));
+    for (int v = 0; v < k; ++v) {
+      const std::size_t o = static_cast<std::size_t>(idx[static_cast<std::size_t>(v) * m + i]) * nw;
+      H[v] = S.H.data() + o; K[v] = S.K.data() + o;
+    }
+    hap_table_words(H.data(), K.data(), k, nw, cell.data(), out + nc * static_cast<std::size_t>(i));
   }
   return 0;
 }

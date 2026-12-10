@@ -35,33 +35,29 @@ hap_open <- function(pgenfile = NULL, snp_vec = NULL, sample_vec = NULL, threads
             class = "hap")
 }
 
-#' Haplotype tables of pairs or triples of variants
+#' Haplotype tables of tuples of variants
 #'
-#' Counts, for each tuple, the haplotypes whose allele is known at every variant of the tuple, by the combination
-#' of carrying (`1`) or not carrying (`0`) `A1` at each.
+#' Counts, for each tuple of k variants, the haplotypes whose allele is known at all k, by the combination of
+#' carrying (`1`) or not carrying (`0`) `A1` at each: k = 1 the A1 count on the known haplotypes, k = 2 the 2 x 2
+#' table of two variants (LD: D, D', r^2), k = 3 or more the haplotypes of a small block.
 #'
 #' @param H A [hap_open()] object.
-#' @param snps One tuple (a vector of 2 or 3 variants) or a matrix with 2 or 3 columns, one tuple per row; variants
-#'   as names (`H$snp`, first match) or 1-based columns of `H`.
-#' @return An integer matrix, one row per tuple, with 4 columns `00, 10, 01, 11` (cell x_j + 2 x_k) or 8 columns
-#'   `000, 100, 010, 110, 001, 101, 011, 111` (cell x_j + 2 x_k + 4 x_l), the digits in the order of the tuple.
-#'   `array(out[i, ], c(2, 2, 2))[x_j + 1, x_k + 1, x_l + 1]` is the usual table.
+#' @param snps One tuple (a vector of k variants) or a matrix with k columns, one tuple per row; variants as names
+#'   (`H$snp`, first match) or 1-based columns of `H`. 1 <= k <= 30.
+#' @return An integer matrix, one row per tuple, 2^k columns: column c + 1 is cell c = sum_v x_v 2^v, named by the
+#'   digits x_1 x_2 ... x_k in the order of the tuple (k = 2: `00, 10, 01, 11`).
+#'   `array(out[i, ], rep(2, k))[x_1 + 1, ..., x_k + 1]` is the usual table.
 #' @export
 hap_table <- function(H, snps) {
   if (!inherits(H, "hap")) stop("H must be a hap object (hap_open()).", call. = FALSE)
   if (is.null(dim(snps))) snps <- matrix(snps, nrow = 1L)
-  d <- ncol(snps)
-  if (!d %in% c(2L, 3L)) stop("snps must hold tuples of 2 or 3 variants.", call. = FALSE)
+  k <- ncol(snps)
+  if (k < 1L || k > 30L) stop("snps must hold tuples of 1 to 30 variants.", call. = FALSE)
   idx <- if (is.character(snps)) match(snps, H$snp) else as.integer(snps)
   if (anyNA(idx) || any(idx < 1L | idx > H$p)) stop("snps names a variant that H does not hold.", call. = FALSE)
-  idx <- matrix(idx - 1L, ncol = d)
-  if (d == 2L) {
-    out <- hap_table2_cpp(H$ptr, idx[, 1L], idx[, 2L])
-    colnames(out) <- c("00", "10", "01", "11")
-  } else {
-    out <- hap_table3_cpp(H$ptr, idx[, 1L], idx[, 2L], idx[, 3L])
-    colnames(out) <- c("000", "100", "010", "110", "001", "101", "011", "111")
-  }
+  out <- hap_table_cpp(H$ptr, matrix(idx - 1L, ncol = k))
+  cells <- 0:(2^k - 1)
+  colnames(out) <- vapply(cells, function(c) paste((c %/% 2^(seq_len(k) - 1)) %% 2, collapse = ""), "")
   out
 }
 
