@@ -9,6 +9,9 @@
 //   w_b   = Lambda^{-1} V_b' b_b      (SBayesRC eigen-space data, = Lambda^{-1/2} U' b; 0 where lambda <= 1e-8)
 //   bt_j  = V_j . w_b                 (= (U U' b)_j)
 // d, l, w and bt are computed from the stored (rounded) rows, so the data term and the LD of the fit are one matrix.
+// Noise whitening (eigen_noise.h, gcorreml's intercept e and tau2): column i of V is scaled by s_i = 1/sqrt(e +
+// tau2/lambda_i) before rounding, so w, bt and d are those of the whitened data (noise I/n); ws = s per direction,
+// d0 = the diagonal without the scaling, l from the unscaled rows. e = 1, tau2 = 0: s = 1, the panel unchanged.
 // Ported from viprs_eigen/src/_engine.cpp (load_one / load_all); blocks are read in parallel, largest first.
 #ifndef PLINK4R_VI_PANEL_H
 #define PLINK4R_VI_PANEL_H
@@ -23,6 +26,7 @@
 #include <omp.h>
 #endif
 #include "eigen_bin.h"
+#include "eigen_noise.h"
 #include "vi_store.h"
 
 namespace plink4r {
@@ -36,6 +40,7 @@ struct EigenPanel {
   std::vector<int> order;                      // blocks by decreasing nk * k (sweep scheduling)
   std::vector<T> V;                            // concatenated row-major V_b
   std::vector<float> d, ldscore, lam, w, bt;   // M / M / S / S / M
+  std::vector<float> ws, d0;                   // S (noise scale per direction) / M (diagonal without it)
 
   const T* row(int b, int64_t j) const { return V.data() + v_off[b] + (j - snp_off[b]) * (int64_t)k[b]; }
 };
@@ -86,7 +91,7 @@ inline void eigen_block_dims(const std::string& path, double thresh, int& m, int
 template <typename T>
 EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std::vector<int>& blocks,
                                const std::vector<std::vector<int>>& keep, const std::vector<float>& bstd,
-                               double thresh, int threads) {
+                               double thresh, int threads, double noise_e = 1.0, double noise_tau2 = 0.0) {
   EigenPanel<T> P;
   const int nb = static_cast<int>(blocks.size());
   if (files.size() != blocks.size()) throw std::runtime_error("one eigen.bin file per block needed");
@@ -123,6 +128,8 @@ EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std:
   P.S = P.s_off[nb];
   P.V.resize(tot);
   P.d.resize(P.M);
+  P.d0.resize(P.M);
+  P.ws.resize(P.S);
   P.ldscore.resize(P.M);
   P.lam.resize(P.S);
   P.w.resize(P.S);
@@ -148,11 +155,13 @@ EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std:
     }
     const int kb = P.k[b];
     const int64_t o0 = P.snp_off[b], nk = P.snp_off[b + 1] - o0;
-    std::vector<float> lamc(kb), sq(kb);
+    std::vector<float> lamc(kb), sq(kb), sw(kb);
     for (int i = 0; i < kb; ++i) {
       lamc[i] = std::max(E.lambda[i], 0.f);
       sq[i] = std::sqrt(lamc[i]);
+      sw[i] = eigen_noise_scale(lamc[i], noise_e, noise_tau2);
       P.lam[P.s_off[b] + i] = lamc[i];
+      P.ws[P.s_off[b] + i] = sw[i];
     }
     std::vector<double> wacc(kb, 0.);
     T* Vb = P.V.data() + P.v_off[b];
@@ -160,14 +169,17 @@ EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std:
       const int j = keep[b][r];
       T* row = Vb + r * (int64_t)kb;
       const double br = bstd[o0 + r];
-      double dd = 0., ll = 0.;
+      double dd = 0., ll = 0., d0 = 0.;
       for (int i = 0; i < kb; ++i) {
-        const float v = RowStore<T>::put(row, i, E.U(j, i) * sq[i]);
+        const float v = RowStore<T>::put(row, i, E.U(j, i) * sq[i] * sw[i]);
+        const double u = (double)v / sw[i];
         dd += (double)v * v;
-        ll += (double)lamc[i] * v * v;
+        d0 += u * u;
+        ll += (double)lamc[i] * u * u;
         wacc[i] += (double)v * br;
       }
       P.d[o0 + r] = (float)dd;
+      P.d0[o0 + r] = (float)d0;
       P.ldscore[o0 + r] = (float)ll;
     }
     float* wb = P.w.data() + P.s_off[b];
