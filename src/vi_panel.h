@@ -23,6 +23,7 @@
 #include <omp.h>
 #endif
 #include "eigen_bin.h"
+#include "eigen_noise.h"
 #include "vi_store.h"
 
 namespace plink4r {
@@ -36,6 +37,7 @@ struct EigenPanel {
   std::vector<int> order;                      // blocks by decreasing nk * k (sweep scheduling)
   std::vector<T> V;                            // concatenated row-major V_b
   std::vector<float> d, ldscore, lam, w, bt;   // M / M / S / S / M
+  std::vector<float> nscale;                   // S whitening scales of eigen_noise.h, empty when e = 1 and tau2 = 0
 
   const T* row(int b, int64_t j) const { return V.data() + v_off[b] + (j - snp_off[b]) * (int64_t)k[b]; }
 };
@@ -82,11 +84,13 @@ inline void eigen_block_dims(const std::string& path, double thresh, int& m, int
 
 // blocks: block ids; keep[b]: kept eigen rows of block b (increasing); bstd: standardized marginal effect of every kept
 // SNP, blocks concatenated in the same order. thresh: eigen truncation of read_eigen_block (<= 0 keeps every stored
-// pair). Errors name the block.
+// pair). noise: eigen_noise.h whitening; when it is on, V, w, d, ldscore and bt are the whitened quantities, lam stays
+// the original eigenvalues and nscale keeps the per-direction scales (for quantities on the original LD).
+// Errors name the block.
 template <typename T>
 EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std::vector<int>& blocks,
                                const std::vector<std::vector<int>>& keep, const std::vector<float>& bstd,
-                               double thresh, int threads) {
+                               double thresh, int threads, EigenNoise noise = EigenNoise()) {
   EigenPanel<T> P;
   const int nb = static_cast<int>(blocks.size());
   if (files.size() != blocks.size()) throw std::runtime_error("one eigen.bin file per block needed");
@@ -127,6 +131,7 @@ EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std:
   P.lam.resize(P.S);
   P.w.resize(P.S);
   P.bt.resize(P.M);
+  if (noise.on()) P.nscale.assign(P.S, 1.f);
   P.order.resize(nb);
   for (int b = 0; b < nb; ++b) P.order[b] = b;
   std::stable_sort(P.order.begin(), P.order.end(), [&](int a, int c) {
@@ -153,6 +158,10 @@ EigenPanel<T> load_eigen_panel(const std::vector<std::string>& files, const std:
       lamc[i] = std::max(E.lambda[i], 0.f);
       sq[i] = std::sqrt(lamc[i]);
       P.lam[P.s_off[b] + i] = lamc[i];
+    }
+    if (noise.on()) {  // whiten: V and w get one factor of nscale per direction
+      float* nsc = P.nscale.data() + P.s_off[b];
+      for (int i = 0; i < kb; ++i) { nsc[i] = noise.scale(lamc[i]); sq[i] *= nsc[i]; }
     }
     std::vector<double> wacc(kb, 0.);
     T* Vb = P.V.data() + P.v_off[b];

@@ -32,21 +32,30 @@
 #' @param annot NULL, or annotations keyed by Block and Index (or CHR and BP37 / BP38), one numeric column per
 #'   annotation (continuous columns as given); panel SNPs absent from it get 0.
 #' @param bin_file LD-bin list used with `annot` (default `ld_dir`/ldbin<bin_r2>.bin, see above).
+#' @param intercept,tau2 gcorreml noise model of the eigen likelihood, Var(w_t) = (intercept + tau2 / lambda_t) / n:
+#'   the fixed estimates of gcorreml's tau2 model on the same panel and truncation. Each eigen direction of the data
+#'   and the design is whitened by 1 / sqrt(intercept + tau2 / lambda_t) inside every fit; the pseudo summaries, the
+#'   cutoff rule's correlations and `vg` stay on the original panel. The defaults 1 and 0 are the old likelihood, bit
+#'   for bit.
 #' @param control [sbayesrc_control()].
 #' @param threads OpenMP threads (0: [plink4r_resources()]).
 #' @param output optional output path (.parquet or text).
 #' @return data.table: CHR, BP37, BP38, A1, A2, A1Freq, Block, Index, BETA (per A1 allele), BETA_STD, PIP (Rao-Blackwell
 #'   posterior inclusion probability of the main fit after burn-in); attributes `chain` (one row
 #'   per cutoff), `cutoff` (chosen), `record` (list of iteration x SNP matrices beta, rb, pip and iteration x
-#'   coefficient matrix theta of the main fit; see `record`), `theta` (levels x (intercept, annotations)), `sigma2`, `nnz` (mean number of
+#'   coefficient matrix theta of the main fit; see `record`), `theta` (levels x (intercept, annotations)), `sigma2`,
+#'   `vg` (beta' R beta of the main fit on the original LD), `sigma_eig` (N x mean squared whitened residual per eigen
+#'   direction, about ve = 1 when the noise model fits), `nnz` (mean number of
 #'   nonzero effects after burn-in), `trace` of the main fit (vg, nnz, sigma2, beta_bhat = sampled beta' bhat per iteration), `n_bins` and `n_suppressed` (LD-bin suppression), and
 #'   column SUPPRESSED (TRUE: held at 0 by the suppression).
 #' @export
-sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL, control = sbayesrc_control(),
-                     threads = 4L, output = NULL) {
+sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL, intercept = 1, tau2 = 0,
+                     control = sbayesrc_control(), threads = 4L, output = NULL) {
   threads <- .threads(threads)
   d <- .prs_inputs(sumstat, ref, ld_dir)
   ctl <- do.call(sbayesrc_control, control)
+  ctl$intercept <- as.numeric(intercept)
+  ctl$tau2 <- as.numeric(tau2)
   A <- matrix(0, nrow(d$x), 0)
   if (!is.null(annot)) {
     A <- .prs_annot(annot, d$x)
@@ -59,8 +68,8 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
   res <- sbayesrc_cpp(.ld_block_file(ld_dir, d$blocks), d$blocks, d$keep, d$x$Z, d$x$N, d$x$A1Freq, A, bin_file, d$start, d$n_panel,
                       control = ctl, replay = ctl$replay, threads = threads)
   n_sup <- sum(res$suppressed)
-  message(sprintf("sbayesrc: %d SNPs (%d suppressed in %.0f LD bins), cutoff %g, sigma2 %.3g, %.0f nonzero effects, %.1f s",
-                  nrow(d$x), n_sup, res$n_bins, res$cutoff, res$sigma2, res$nnz,
+  message(sprintf("sbayesrc: %d SNPs (%d suppressed in %.0f LD bins), cutoff %g, sigma2 %.3g, vg %.4f, sigma_eig %.3f, %.0f nonzero effects, %.1f s",
+                  nrow(d$x), n_sup, res$n_bins, res$cutoff, res$sigma2, res$vg, res$sigma_eig, res$nnz,
                   as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   out <- d$x[, .(CHR, BP37, BP38, A1, A2, A1Freq, Block, Index)]
   out[, `:=`(BETA = res$BETA, BETA_STD = res$BETA_STD, PIP = res$PIP,
@@ -71,6 +80,8 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
   attr(out, "cutoff") <- res$cutoff
   attr(out, "theta") <- th
   attr(out, "sigma2") <- res$sigma2
+  attr(out, "vg") <- res$vg
+  attr(out, "sigma_eig") <- res$sigma_eig
   attr(out, "nnz") <- res$nnz
   attr(out, "trace") <- data.table::as.data.table(res$trace)
   attr(out, "record") <- res$record

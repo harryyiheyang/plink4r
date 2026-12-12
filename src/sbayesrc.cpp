@@ -27,6 +27,7 @@
 #include <omp.h>
 #endif
 #include "eigen_int16.h"
+#include "eigen_noise.h"
 #include "ld_bins.h"
 #include "resources.h"
 
@@ -146,6 +147,7 @@ void gibbs_block16(int m, int ld, int k, int K, const int16_t* Q, const float* c
 struct Ctl {
   std::vector<double> gam, pi0;
   double ve, het_floor, lam_eps, vg_floor, ridge_prec, ssl_ratio, ssl_l1, nu, eta_clip, w_floor, h_floor, pen_intercept, cd_tol, irls_tol;
+  plink4r::EigenNoise noise;  // eigen_noise.h whitening; e = 1, tau2 = 0 leaves every fit exactly as before
   int warm, newton_steps, hess_every, slope_start, cd_maxit;
   std::vector<double> ssl_a, ssl_b;  // Beta mixture prior of the SSL slab weight
   double ssl_gs, ssl_gr, ssl_th_lo, ssl_th_hi;
@@ -354,10 +356,15 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   const std::vector<double> th0 = theta_from_pi(c.pi0);
   for (int l = 0; l < L; ++l) th[(size_t)l * q] = th0[l];
   const double prec = n / c.ve;
+  const bool wn = c.noise.on();
   double vg0 = 0, pg = 0;
   for (int b = 0; b < nb; ++b) {
     double ww = 0;
-    for (int t = 0; t < kact[b]; ++t) ww += W[b][t] * W[b][t];
+    for (int t = 0; t < kact[b]; ++t) {
+      double wt = W[b][t];
+      if (wn) wt *= c.noise.scale(P[b].lambda[t]);
+      ww += wt * wt;
+    }
     vg0 += std::max(ww - kact[b] / prec, 0.0);
   }
   for (int k = 0; k < K; ++k) pg += c.pi0[k] * c.gam[k];
@@ -378,6 +385,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     const Block16& B = P[b];
     const int ka = kact[b];
     cc[b].assign(B.c.begin(), B.c.begin() + ka);
+    if (wn) for (int t = 0; t < ka; ++t) cc[b][t] *= c.noise.scale(B.lambda[t]);
     c2[b].resize(ka);
     for (int t = 0; t < ka; ++t) c2[b][t] = cc[b][t] * cc[b][t];
     d[b].resize(B.nk);
@@ -387,6 +395,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     if (has_init)
       for (int j = 0; j < B.nk; ++j) { mb[b][j] = init->beta_last[off[b] + j]; any = any || mb[b][j] != 0; }
     std::vector<double> r(W[b].begin(), W[b].begin() + ka);
+    if (wn) for (int t = 0; t < ka; ++t) r[t] *= c.noise.scale(B.lambda[t]);
     if (any) {  // r = w - c * (Q' m) (float32 product, as the original)
       std::vector<float> acc(ka, 0.f);
       for (int j = 0; j < B.nk; ++j) {
@@ -577,6 +586,37 @@ double prs_var(const std::vector<Block16>& P, const std::vector<int64_t>& off, c
   return tot;
 }
 
+// n * mean squared whitened residual per eigen direction at beta: about ve (= 1) when the noise model fits the data
+double sigma_eig(const std::vector<Block16>& P, const std::vector<int64_t>& off, const std::vector<int>& kact,
+                 const std::vector<std::vector<double>>& W, const std::vector<double>& beta, double n,
+                 const plink4r::EigenNoise& noise, int threads) {
+  const int nb = (int)P.size();
+  double num = 0, den = 0;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) reduction(+ : num, den) num_threads(threads)
+#endif
+  for (int b = 0; b < nb; ++b) {
+    const Block16& B = P[b];
+    const int ka = kact[b];
+    std::vector<float> acc(ka, 0.f);
+    for (int j = 0; j < B.nk; ++j) {
+      const float x = (float)beta[off[b] + j];
+      if (x == 0.f) continue;
+      const int16_t* qj = B.Q.data() + (size_t)j * B.ld;
+      for (int t = 0; t < ka; ++t) acc[t] += (float)qj[t] * x;
+    }
+    double s = 0;
+    for (int t = 0; t < ka; ++t) {
+      const double sc = noise.on() ? noise.scale(B.lambda[t]) : 1.0;
+      const double rt = sc * (W[b][t] - (double)B.c[t] * acc[t]);
+      s += rt * rt;
+    }
+    num += s;
+    den += ka;
+  }
+  return den > 0 ? n * num / den : 0.0;
+}
+
 // eigen components kept at cutoff cut: all stored when cut >= file cutoff, else the fewest leading ones with
 // cumsum(lambda) >= cut * sumLambda
 std::vector<int> kcut(const std::vector<Block16>& P, double cut) {
@@ -624,6 +664,9 @@ Ctl read_ctl(const Rcpp::List& x) {
   c.hess_every = Rcpp::as<int>(x["hess_every"]);
   c.slope_start = Rcpp::as<int>(x["slope_start"]);
   c.cd_maxit = Rcpp::as<int>(x["cd_maxit"]);
+  c.noise.e = x.containsElementNamed("intercept") ? Rcpp::as<double>(x["intercept"]) : 1.0;
+  c.noise.tau2 = x.containsElementNamed("tau2") ? Rcpp::as<double>(x["tau2"]) : 0.0;
+  if (!(c.noise.e > 0) || !(c.noise.tau2 >= 0)) Rcpp::stop("intercept must be > 0 and tau2 >= 0");
   Rcpp::NumericMatrix sb = x["ssl_beta"];
   for (int i = 0; i < sb.nrow(); ++i) { c.ssl_a.push_back(sb(i, 0)); c.ssl_b.push_back(sb(i, 1)); }
   Rcpp::NumericVector sg = x["ssl_gamma"];
@@ -788,9 +831,12 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
       if (i < 1 || i > M) Rcpp::stop("record: index outside the fitted SNPs");
       rec.push_back(i - 1);
     }
-    FitOut r = fit(P, off, kcut(P, cutoffs[ich]), W, N, F, q, main_iter, main_burn, &states[ich], sup, c, *rng, T,
+    const std::vector<int> kmain = kcut(P, cutoffs[ich]);
+    FitOut r = fit(P, off, kmain, W, N, F, q, main_iter, main_burn, &states[ich], sup, c, *rng, T,
                    main_thin, rec, &bh);
     const double main_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double vg_main = prs_var(P, off, r.beta, T);               // beta' R beta on the original LD
+    const double se_main = sigma_eig(P, off, kmain, W, r.beta, N, c.noise, T);
     Rcpp::NumericVector beta(M), bstd(M);
     for (int64_t j = 0; j < M; ++j) {
       const double p = af[j];
@@ -805,6 +851,7 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
     return Rcpp::List::create(
         Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
         Rcpp::_["cutoff"] = cutoffs[ich], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
+        Rcpp::_["vg"] = vg_main, Rcpp::_["sigma_eig"] = se_main,
         Rcpp::_["nnz"] = nnz, Rcpp::_["main_seconds"] = main_sec, Rcpp::_["n_bins"] = (double)n_bins,
         Rcpp::_["suppressed"] = Rcpp::LogicalVector(sup.begin(), sup.end()),
         Rcpp::_["trace"] = Rcpp::DataFrame::create(Rcpp::_["vg"] = r.tr_vg, Rcpp::_["nnz"] = r.tr_nnz,

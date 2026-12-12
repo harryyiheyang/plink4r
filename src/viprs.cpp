@@ -335,9 +335,33 @@ struct Fitter {
 
 // ---- output
 
+// eta' R eta on the original (unwhitened) LD: s = V~' eta is kept in the whitened coordinates, so each direction is
+// divided back by its nscale before the square.
+template <typename T>
+double vg_orig(const EigenPanel<T>& P, const State& st) {
+  const bool wn = !P.nscale.empty();
+  double vg = 0;
+  for (int64_t i = 0; i < P.S; ++i) {
+    const double x = wn ? st.s[i] / P.nscale[i] : st.s[i];
+    vg += x * x;
+  }
+  return vg;
+}
+
+// n * mean squared whitened residual per eigen direction: about 1 when the noise model fits the data
+template <typename T>
+double sigma_eig(const EigenPanel<T>& P, const State& st, double n) {
+  double num = 0;
+  for (int64_t i = 0; i < P.S; ++i) {
+    const double r = (double)P.w[i] - st.s[i];
+    num += r * r;
+  }
+  return P.S > 0 ? n * num / P.S : 0.0;
+}
+
 template <typename T>
 Rcpp::List pack(const Fitter<T>& F, const State& st, const RunResult& res, const std::vector<double>& af, double h2_0,
-                Rcpp::List extra) {
+                double vg, double se, Rcpp::List extra) {
   const int64_t M = F.P.M;
   Rcpp::NumericVector beta(M), bstd(M), pip(M);
   for (int64_t j = 0; j < M; ++j) {
@@ -348,6 +372,7 @@ Rcpp::List pack(const Fitter<T>& F, const State& st, const RunResult& res, const
   }
   Rcpp::List hyp = Rcpp::List::create(
       Rcpp::_["pi"] = res.pi, Rcpp::_["tau"] = res.tau, Rcpp::_["sigma"] = res.sigma, Rcpp::_["h2"] = res.h2,
+      Rcpp::_["vg"] = vg, Rcpp::_["sigma_eig"] = se,
       Rcpp::_["elbo"] = res.elbo, Rcpp::_["iters"] = res.iters, Rcpp::_["converged"] = res.converged,
       Rcpp::_["message"] = res.message, Rcpp::_["sigma_fixed"] = res.sigma_fixed, Rcpp::_["h2_ldsc_init"] = h2_0,
       Rcpp::_["n_snps"] = (double)M, Rcpp::_["sum_k"] = (double)F.P.S, Rcpp::_["sweeps_full"] = (double)F.sweeps_full,
@@ -390,8 +415,9 @@ Inputs read_inputs(Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVec
 // pi ascending with warm start, PUMAS pseudo-validation, early stop after stop_after consecutive drops of pseudo R2,
 // refit of the best converged point on all data (points that did not converge are never chosen)
 template <typename T>
-Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, double thresh, const ViprsControl& c, int threads) {
-  const EigenPanel<T> P = plink4r::load_eigen_panel<T>(files, in.blocks, in.keep, in.bstd, thresh, threads);
+Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, double thresh, const ViprsControl& c,
+                    plink4r::EigenNoise noise, int threads) {
+  const EigenPanel<T> P = plink4r::load_eigen_panel<T>(files, in.blocks, in.keep, in.bstd, thresh, threads, noise);
   Fitter<T> F(P, c, in.n, in.z, threads);
   const double h2_0 = F.h2_ldsc();
   const std::vector<double> grid = F.pi_grid();
@@ -429,7 +455,7 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
       Rcpp::_["pi"] = gpi, Rcpp::_["tau"] = gtau, Rcpp::_["sigma"] = gsig, Rcpp::_["h2"] = gh2,
       Rcpp::_["pseudo_r2"] = gr2, Rcpp::_["rb"] = grb, Rcpp::_["iters"] = git, Rcpp::_["converged"] = gconv,
       Rcpp::_["seconds"] = gsec);
-  return pack(F, best, res, in.af, h2_0,
+  return pack(F, best, res, in.af, h2_0, vg_orig(P, best), sigma_eig(P, best, F.n_max),
               Rcpp::List::create(Rcpp::_["grid"] = tab, Rcpp::_["best_pseudo_r2"] = best_r2,
                                  Rcpp::_["pumas_xi"] = Rcpp::NumericVector(xi.begin(), xi.end())));
 }
@@ -438,17 +464,20 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
 
 // Entries: blocks (ids), keep (0-based eigen rows with data per block, increasing), z / n / af per kept SNP (blocks
 // concatenated in that order; af = frequency of the effect allele, for BETA = BETA_STD / sqrt(2 af (1 - af))),
-// thresh (eigen truncation, <= 0 = every stored pair), fp16 (store V as float16), control (viprs_control()).
+// thresh (eigen truncation, <= 0 = every stored pair), fp16 (store V as float16), intercept / tau2 (gcorreml noise
+// model of eigen_noise.h; 1 and 0 = the old likelihood, bit for bit), control (viprs_control()).
 
 // [[Rcpp::export]]
 Rcpp::List viprs_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z,
-                     Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, Rcpp::List control,
-                     int threads) {
+                     Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, double intercept,
+                     double tau2, Rcpp::List control, int threads) {
   const int T = plink4r::resolve_threads(threads);
   const ViprsControl c = read_control(control);
   const Inputs in = read_inputs(blocks, keep, z, n, af);
+  if (!(intercept > 0) || !(tau2 >= 0)) Rcpp::stop("intercept must be > 0 and tau2 >= 0");
+  const plink4r::EigenNoise noise{intercept, tau2};
   try {
-    return fp16 ? fit_path<uint16_t>(in, files, thresh, c, T) : fit_path<float>(in, files, thresh, c, T);
+    return fp16 ? fit_path<uint16_t>(in, files, thresh, c, noise, T) : fit_path<float>(in, files, thresh, c, noise, T);
   } catch (const std::exception& e) {
     Rcpp::stop(e.what());
   }

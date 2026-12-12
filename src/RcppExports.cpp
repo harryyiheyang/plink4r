@@ -699,8 +699,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // viprs_cpp
-Rcpp::List viprs_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, Rcpp::List control, int threads);
-RcppExport SEXP _plink4r_viprs_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP threshSEXP, SEXP fp16SEXP, SEXP controlSEXP, SEXP threadsSEXP) {
+Rcpp::List viprs_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, double intercept, double tau2, Rcpp::List control, int threads);
+RcppExport SEXP _plink4r_viprs_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP threshSEXP, SEXP fp16SEXP, SEXP interceptSEXP, SEXP tau2SEXP, SEXP controlSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -712,9 +712,11 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
     Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
     Rcpp::traits::input_parameter< bool >::type fp16(fp16SEXP);
+    Rcpp::traits::input_parameter< double >::type intercept(interceptSEXP);
+    Rcpp::traits::input_parameter< double >::type tau2(tau2SEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
-    rcpp_result_gen = Rcpp::wrap(viprs_cpp(files, blocks, keep, z, n, af, thresh, fp16, control, threads));
+    rcpp_result_gen = Rcpp::wrap(viprs_cpp(files, blocks, keep, z, n, af, thresh, fp16, intercept, tau2, control, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -847,7 +849,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_sldsc_multi_cpp", (DL_FUNC) &_plink4r_sldsc_multi_cpp, 7},
     {"_plink4r_sldsc_univ_cpp", (DL_FUNC) &_plink4r_sldsc_univ_cpp, 7},
     {"_plink4r_sumstat_impute_cpp", (DL_FUNC) &_plink4r_sumstat_impute_cpp, 7},
-    {"_plink4r_viprs_cpp", (DL_FUNC) &_plink4r_viprs_cpp, 10},
+    {"_plink4r_viprs_cpp", (DL_FUNC) &_plink4r_viprs_cpp, 12},
     {"_plink4r_viprs_annot_cpp", (DL_FUNC) &_plink4r_viprs_annot_cpp, 16},
     {"_plink4r_weight_condition_cpp", (DL_FUNC) &_plink4r_weight_condition_cpp, 24},
     {"_plink4r_xqtl_stream_cpp", (DL_FUNC) &_plink4r_xqtl_stream_cpp, 16},

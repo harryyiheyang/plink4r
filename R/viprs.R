@@ -19,24 +19,30 @@
 #' @param ref panel SNP table in place of snpinfo.parquet of `ld_dir` (data.frame or parquet path).
 #' @param thresh eigenvalue variance kept per block; <= 0 (default) keeps every stored eigenpair (as viprs_eigen).
 #' @param fp16 store V as IEEE float16 (half the memory; the data terms are computed from the rounded rows).
+#' @param intercept,tau2 gcorreml noise model of the eigen likelihood, Var(w_t) = (intercept + tau2 / lambda_t) / n:
+#'   the fixed estimates of gcorreml's tau2 model on the same panel and truncation. Each eigen direction of the data
+#'   and the design is whitened by 1 / sqrt(intercept + tau2 / lambda_t) before the fit; `sigma` of the result should
+#'   then be about 1 when the noise model fits. The defaults 1 and 0 are the old likelihood, bit for bit.
 #' @param control [viprs_control()].
 #' @param threads OpenMP threads (0: [plink4r_resources()]).
 #' @param output optional output path (.parquet or text).
 #' @return data.table over the fitted SNPs, by Block and Index: CHR, BP37, BP38, A1, A2, A1Freq (of the panel), Block,
 #'   Index, BETA (per A1 allele, BETA_STD / sqrt(2 A1Freq (1 - A1Freq))), BETA_STD, PIP; attributes `hyp`
-#'   (hyperparameters, iterations, counts), `grid` (one row per grid point), `best_pseudo_r2` and `pumas_xi`.
+#'   (hyperparameters, iterations, counts; `vg` = eta' R eta on the original LD), `grid` (one row per grid point),
+#'   `best_pseudo_r2` and `pumas_xi`.
 #' @export
-viprs <- function(sumstat, ld_dir, ref = NULL, thresh = 0, fp16 = TRUE, control = viprs_control(), threads = 4L,
-                  output = NULL) {
+viprs <- function(sumstat, ld_dir, ref = NULL, thresh = 0, fp16 = TRUE, intercept = 1, tau2 = 0,
+                  control = viprs_control(), threads = 4L, output = NULL) {
   threads <- .threads(threads)
   d <- .prs_inputs(sumstat, ref, ld_dir)
   ctl <- do.call(viprs_control, control)
   t0 <- Sys.time()
-  res <- viprs_cpp(.ld_block_file(ld_dir, d$blocks), d$blocks, d$keep, d$x$Z, d$x$N, d$x$A1Freq, thresh = thresh, fp16 = fp16, control = ctl,
+  res <- viprs_cpp(.ld_block_file(ld_dir, d$blocks), d$blocks, d$keep, d$x$Z, d$x$N, d$x$A1Freq, thresh = thresh, fp16 = fp16,
+                   intercept = as.numeric(intercept), tau2 = as.numeric(tau2), control = ctl,
                    threads = threads)
   hyp <- res$hyp
-  message(sprintf("viprs: %d SNPs, sum k %d; pi %.4g, h2 %.4f, sigma %.4f, %d iterations (%s), %.1f s",
-                  as.integer(hyp$n_snps), as.integer(hyp$sum_k), hyp$pi, hyp$h2, hyp$sigma, as.integer(hyp$iters),
+  message(sprintf("viprs: %d SNPs, sum k %d; pi %.4g, h2 %.4f, vg %.4f, sigma %.4f, %d iterations (%s), %.1f s",
+                  as.integer(hyp$n_snps), as.integer(hyp$sum_k), hyp$pi, hyp$h2, hyp$vg, hyp$sigma, as.integer(hyp$iters),
                   hyp$message, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   out <- d$x[, .(CHR, BP37, BP38, A1, A2, A1Freq, Block, Index)]
   out[, `:=`(BETA = res$BETA, BETA_STD = res$BETA_STD, PIP = res$PIP)]
