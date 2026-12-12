@@ -121,8 +121,20 @@ geno_haplotype_cpp <- function(file, variants, samples, threads) {
     .Call(`_plink4r_geno_haplotype_cpp`, file, variants, samples, threads)
 }
 
+ld_bins_cpp <- function(files, m, thresh, r2_min, chunk, threads) {
+    .Call(`_plink4r_ld_bins_cpp`, files, m, thresh, r2_min, chunk, threads)
+}
+
 ld_block_k_cpp <- function(files, thresh) {
     .Call(`_plink4r_ld_block_k_cpp`, files, thresh)
+}
+
+mixpart_cpp <- function(files, blocks, keep, z, n, A, resid_all, thresh, fp16, control, threads) {
+    .Call(`_plink4r_mixpart_cpp`, files, blocks, keep, z, n, A, resid_all, thresh, fp16, control, threads)
+}
+
+partprs_cpp <- function(files, blocks, keep, z, n, af, A, suppressed, pi, sigma2, sigma, beta, h2_ref, thresh, fp16, control, threads) {
+    .Call(`_plink4r_partprs_cpp`, files, blocks, keep, z, n, af, A, suppressed, pi, sigma2, sigma, beta, h2_ref, thresh, fp16, control, threads)
 }
 
 reml_tau_binomial_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_iter, max_eval, mu_eps, start_iter, h_window, f_tol, rank_tol, proj) {
@@ -137,8 +149,28 @@ reml_tau_gaussian_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_eval,
     .Call(`_plink4r_reml_tau_gaussian_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, proj)
 }
 
+sbayesrc_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
+sldsc_multi_cpp <- function(Z, N, L, block, acov, M_ref, control) {
+    .Call(`_plink4r_sldsc_multi_cpp`, Z, N, L, block, acov, M_ref, control)
+}
+
+sldsc_univ_cpp <- function(z, N, L, block, acov, M_ref, control) {
+    .Call(`_plink4r_sldsc_univ_cpp`, z, N, L, block, acov, M_ref, control)
+}
+
 sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, threads) {
     .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads)
+}
+
+viprs_cpp <- function(files, blocks, keep, z, n, af, thresh, fp16, control, threads) {
+    .Call(`_plink4r_viprs_cpp`, files, blocks, keep, z, n, af, thresh, fp16, control, threads)
+}
+
+viprs_annot_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, sigma2_init, skip_cols, thresh, fp16, control, threads) {
+    .Call(`_plink4r_viprs_annot_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, sigma2_init, skip_cols, thresh, fp16, control, threads)
 }
 
 weight_condition_cpp <- function(p_chr, p_bp37, p_bp38, p_a1, p_a2, p_freq, p_block, p_index, blocks, files, t_chr, t_bp, t_a1, t_a2, w_chr, w_bp, w_a1, w_a2, W, thresh, delta, slice, dup, threads) {

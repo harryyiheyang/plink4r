@@ -50,6 +50,12 @@ struct LaFns {
   // Sum of the D nonzero fractions of the two sides above which the integer grid kernel (igemm_tn) beats popcounts
   // plus the sparse D terms (geno.cpp: grid_pays), for X'X and for A'B; measured per instruction set (la_kernel.cpp).
   double igemm_frac_xtx, igemm_frac_xty;
+  // one stored LD row of the eigen-panel PRS fits (vi_store.h): sum_i v_i s_i (float lanes, double total) and
+  // s += a v, rows in float32 or IEEE float16
+  float (*vi_dot_f32)(const float* v, const float* s, int k);
+  float (*vi_dot_f16)(const std::uint16_t* v, const float* s, int k);
+  void (*vi_axpy_f32)(float* s, const float* v, float a, int k);
+  void (*vi_axpy_f16)(float* s, const std::uint16_t* v, float a, int k);
   const char* isa;
 };
 
@@ -57,6 +63,7 @@ struct LaFns {
 
 extern const plink4r::LaFns plink4r_la_generic;
 #if defined(PLINK4R_LA_X86)
+#include <cpuid.h>
 extern const plink4r::LaFns plink4r_la_avx2;
 extern const plink4r::LaFns plink4r_la_avx512;
 extern const plink4r::LaFns plink4r_la_avx512vnni;
@@ -72,9 +79,12 @@ inline const LaFns& pick_la() {
   const bool a512 = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") &&
                     __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw");
   const bool vnni = a512 && __builtin_cpu_supports("avx512vnni");
-  const bool a2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-  if (vnni && (want.empty() || want == "avx512vnni")) return plink4r_la_avx512vnni;
-  if (a512 && (want.empty() || want == "avx512vnni" || want == "avx512")) return plink4r_la_avx512;
+  // F16C (CPUID.1:ECX bit 29) comes with every AVX2 CPU; checked anyway since all SIMD copies are built with it
+  unsigned int ea = 0, eb = 0, ec = 0, ed = 0;
+  const bool f16c = __get_cpuid(1, &ea, &eb, &ec, &ed) && (ec & (1u << 29));
+  const bool a2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && f16c;
+  if (vnni && f16c && (want.empty() || want == "avx512vnni")) return plink4r_la_avx512vnni;
+  if (a512 && f16c && (want.empty() || want == "avx512vnni" || want == "avx512")) return plink4r_la_avx512;
   if (a2 && (want.empty() || want == "avx512vnni" || want == "avx512" || want == "avx2")) return plink4r_la_avx2;
 #endif
   return plink4r_la_generic;

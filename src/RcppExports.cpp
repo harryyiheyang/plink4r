@@ -476,6 +476,22 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ld_bins_cpp
+Rcpp::IntegerVector ld_bins_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector m, double thresh, double r2_min, int chunk, int threads);
+RcppExport SEXP _plink4r_ld_bins_cpp(SEXP filesSEXP, SEXP mSEXP, SEXP threshSEXP, SEXP r2_minSEXP, SEXP chunkSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type m(mSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< double >::type r2_min(r2_minSEXP);
+    Rcpp::traits::input_parameter< int >::type chunk(chunkSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ld_bins_cpp(files, m, thresh, r2_min, chunk, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ld_block_k_cpp
 Rcpp::List ld_block_k_cpp(Rcpp::CharacterVector files, double thresh);
 RcppExport SEXP _plink4r_ld_block_k_cpp(SEXP filesSEXP, SEXP threshSEXP) {
@@ -485,6 +501,54 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type files(filesSEXP);
     Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
     rcpp_result_gen = Rcpp::wrap(ld_block_k_cpp(files, thresh));
+    return rcpp_result_gen;
+END_RCPP
+}
+// mixpart_cpp
+Rcpp::List mixpart_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericMatrix A, bool resid_all, double thresh, bool fp16, Rcpp::List control, int threads);
+RcppExport SEXP _plink4r_mixpart_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP ASEXP, SEXP resid_allSEXP, SEXP threshSEXP, SEXP fp16SEXP, SEXP controlSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< bool >::type resid_all(resid_allSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< bool >::type fp16(fp16SEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(mixpart_cpp(files, blocks, keep, z, n, A, resid_all, thresh, fp16, control, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// partprs_cpp
+Rcpp::List partprs_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, Rcpp::LogicalVector suppressed, double pi, Rcpp::NumericVector sigma2, double sigma, Rcpp::NumericVector beta, double h2_ref, double thresh, bool fp16, Rcpp::List control, int threads);
+RcppExport SEXP _plink4r_partprs_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP suppressedSEXP, SEXP piSEXP, SEXP sigma2SEXP, SEXP sigmaSEXP, SEXP betaSEXP, SEXP h2_refSEXP, SEXP threshSEXP, SEXP fp16SEXP, SEXP controlSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type suppressed(suppressedSEXP);
+    Rcpp::traits::input_parameter< double >::type pi(piSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type sigma2(sigma2SEXP);
+    Rcpp::traits::input_parameter< double >::type sigma(sigmaSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< double >::type h2_ref(h2_refSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< bool >::type fp16(fp16SEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(partprs_cpp(files, blocks, keep, z, n, af, A, suppressed, pi, sigma2, sigma, beta, h2_ref, thresh, fp16, control, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -560,6 +624,63 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sbayesrc_cpp
+Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads);
+RcppExport SEXP _plink4r_sbayesrc_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP replaySEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type bin_file(bin_fileSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type bin_start(bin_startSEXP);
+    Rcpp::traits::input_parameter< double >::type n_panel(n_panelSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type replay(replaySEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sbayesrc_cpp(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sldsc_multi_cpp
+Rcpp::List sldsc_multi_cpp(const Eigen::Map<Eigen::MatrixXd> Z, const Eigen::Map<Eigen::VectorXd> N, const Eigen::Map<Eigen::MatrixXd> L, const Rcpp::IntegerVector& block, const Eigen::Map<Eigen::VectorXd> acov, double M_ref, const Rcpp::List& control);
+RcppExport SEXP _plink4r_sldsc_multi_cpp(SEXP ZSEXP, SEXP NSEXP, SEXP LSEXP, SEXP blockSEXP, SEXP acovSEXP, SEXP M_refSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type N(NSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type L(LSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type block(blockSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type acov(acovSEXP);
+    Rcpp::traits::input_parameter< double >::type M_ref(M_refSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(sldsc_multi_cpp(Z, N, L, block, acov, M_ref, control));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sldsc_univ_cpp
+Rcpp::List sldsc_univ_cpp(const Eigen::Map<Eigen::VectorXd> z, double N, const Eigen::Map<Eigen::MatrixXd> L, const Rcpp::IntegerVector& block, const Eigen::Map<Eigen::VectorXd> acov, double M_ref, const Rcpp::List& control);
+RcppExport SEXP _plink4r_sldsc_univ_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP blockSEXP, SEXP acovSEXP, SEXP M_refSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type N(NSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type L(LSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type block(blockSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::VectorXd> >::type acov(acovSEXP);
+    Rcpp::traits::input_parameter< double >::type M_ref(M_refSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(sldsc_univ_cpp(z, N, L, block, acov, M_ref, control));
+    return rcpp_result_gen;
+END_RCPP
+}
 // sumstat_impute_cpp
 Rcpp::List sumstat_impute_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector blocks, Rcpp::List typed_index, Rcpp::List z, double thresh, double delta, int threads);
 RcppExport SEXP _plink4r_sumstat_impute_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP typed_indexSEXP, SEXP zSEXP, SEXP threshSEXP, SEXP deltaSEXP, SEXP threadsSEXP) {
@@ -574,6 +695,52 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     rcpp_result_gen = Rcpp::wrap(sumstat_impute_cpp(files, blocks, typed_index, z, thresh, delta, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// viprs_cpp
+Rcpp::List viprs_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, Rcpp::List control, int threads);
+RcppExport SEXP _plink4r_viprs_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP threshSEXP, SEXP fp16SEXP, SEXP controlSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< bool >::type fp16(fp16SEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(viprs_cpp(files, blocks, keep, z, n, af, thresh, fp16, control, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// viprs_annot_cpp
+Rcpp::List viprs_annot_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::NumericVector sigma2_init, Rcpp::IntegerVector skip_cols, double thresh, bool fp16, Rcpp::List control, int threads);
+RcppExport SEXP _plink4r_viprs_annot_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP sigma2_initSEXP, SEXP skip_colsSEXP, SEXP threshSEXP, SEXP fp16SEXP, SEXP controlSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type bin_file(bin_fileSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type bin_start(bin_startSEXP);
+    Rcpp::traits::input_parameter< double >::type n_panel(n_panelSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type sigma2_init(sigma2_initSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type skip_cols(skip_colsSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< bool >::type fp16(fp16SEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(viprs_annot_cpp(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, sigma2_init, skip_cols, thresh, fp16, control, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -669,11 +836,19 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_gwas_kin_stream_cpp", (DL_FUNC) &_plink4r_gwas_kin_stream_cpp, 8},
     {"_plink4r_gxe_kin_stream_cpp", (DL_FUNC) &_plink4r_gxe_kin_stream_cpp, 9},
     {"_plink4r_geno_haplotype_cpp", (DL_FUNC) &_plink4r_geno_haplotype_cpp, 4},
+    {"_plink4r_ld_bins_cpp", (DL_FUNC) &_plink4r_ld_bins_cpp, 6},
     {"_plink4r_ld_block_k_cpp", (DL_FUNC) &_plink4r_ld_block_k_cpp, 2},
+    {"_plink4r_mixpart_cpp", (DL_FUNC) &_plink4r_mixpart_cpp, 11},
+    {"_plink4r_partprs_cpp", (DL_FUNC) &_plink4r_partprs_cpp, 17},
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 15},
     {"_plink4r_reml_tau_gaussian_cpp", (DL_FUNC) &_plink4r_reml_tau_gaussian_cpp, 11},
+    {"_plink4r_sbayesrc_cpp", (DL_FUNC) &_plink4r_sbayesrc_cpp, 13},
+    {"_plink4r_sldsc_multi_cpp", (DL_FUNC) &_plink4r_sldsc_multi_cpp, 7},
+    {"_plink4r_sldsc_univ_cpp", (DL_FUNC) &_plink4r_sldsc_univ_cpp, 7},
     {"_plink4r_sumstat_impute_cpp", (DL_FUNC) &_plink4r_sumstat_impute_cpp, 7},
+    {"_plink4r_viprs_cpp", (DL_FUNC) &_plink4r_viprs_cpp, 10},
+    {"_plink4r_viprs_annot_cpp", (DL_FUNC) &_plink4r_viprs_annot_cpp, 16},
     {"_plink4r_weight_condition_cpp", (DL_FUNC) &_plink4r_weight_condition_cpp, 24},
     {"_plink4r_xqtl_stream_cpp", (DL_FUNC) &_plink4r_xqtl_stream_cpp, 16},
     {NULL, NULL, 0}
