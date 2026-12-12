@@ -3,17 +3,17 @@ PGENLIB_OBJECTS = pgenlib/pgenlib_misc.o pgenlib/pgenlib_read.o pgenlib/plink2_b
   pgenlib/plink2_bits.o pgenlib/plink2_simd.o
 
 # Dense linear algebra (la_kernel.cpp) is compiled once per instruction set and chosen at run time
-# (la_dispatch.h): generic flags everywhere, plus AVX2+FMA+F16C and AVX-512 copies on x86-64.
+# (la_dispatch.h): generic flags everywhere, plus AVX2+FMA+F16C, AVX-512 and AVX-512 VNNI copies on x86-64.
 PLINK4R_ARCH := $(shell uname -m 2>/dev/null)
 ifneq ($(filter x86_64 amd64 AMD64 i686 i386,$(PLINK4R_ARCH)),)
-LA_OBJECTS = la_generic.o la_avx2.o la_avx512.o
+LA_OBJECTS = la_generic.o la_avx2.o la_avx512.o la_avx512vnni.o
 LA_DEFS = -DPLINK4R_LA_X86
 else
 LA_OBJECTS = la_generic.o
 LA_DEFS =
 endif
 
-OBJECTS = RcppExports.o ldsc_groups.o ldsc_univ.o ldsc_bicov.o ldsc_trans.o ldsc_strat.o sldsc_univ.o sldsc_multi.o ld_score.o ld_score_cross.o assoc_stream.o gwas_kin_stream.o gxe_kin_stream.o reml_tau_gaussian.o reml_tau_binomial.o reml_tau_cox.o cox_null.o geno.o genotype_fill_ld.o sumstat_impute.o weight_condition.o xqtl_stream.o ld_bins.o viprs.o viprs_annot.o partprs.o mixpart.o sbayesrc.o $(LA_OBJECTS) $(PGENLIB_OBJECTS)
+OBJECTS = RcppExports.o assoc_stream.o gwas_kin_stream.o gxe_kin_stream.o reml_tau_gaussian.o reml_tau_binomial.o reml_tau_cox.o cox_null.o geno.o geno_table.o haplotype.o genotype_fill_ld.o genotype_fill_chainD.o genotype_fill_chainL.o ld_block_k.o sumstat_impute.o weight_condition.o xqtl_stream.o ldsc_groups.o ldsc_univ.o ldsc_bicov.o ldsc_trans.o ldsc_strat.o sldsc_univ.o sldsc_multi.o ld_score.o ld_score_cross.o ld_bins.o viprs.o viprs_annot.o partprs.o mixpart.o sbayesrc.o $(LA_OBJECTS) $(PGENLIB_OBJECTS)
 # EIGEN_DONT_PARALLELIZE: Eigen never starts threads of its own; all parallelism is the outer OpenMP over the
 # `threads` argument of each function (no setNbThreads, no global thread setting).
 PKG_CPPFLAGS = -DNO_UNALIGNED -DPGENLIB_NOPRINT -DEIGEN_DONT_PARALLELIZE -Ipgenlib $(LA_DEFS)
@@ -27,9 +27,11 @@ PKG_LIBS = $(SHLIB_OPENMP_CXXFLAGS)
 .PHONY: all
 all: $(SHLIB)
 
-la_generic.o: la_kernel.cpp la_dispatch.h half.h
+la_generic.o: la_kernel.cpp la_dispatch.h i16.hpp half.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -DPLINK4R_LA_ISA=generic -c la_kernel.cpp -o $@
-la_avx2.o: la_kernel.cpp la_dispatch.h half.h
+la_avx2.o: la_kernel.cpp la_dispatch.h i16.hpp half.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mf16c -DPLINK4R_LA_ISA=avx2 -c la_kernel.cpp -o $@
-la_avx512.o: la_kernel.cpp la_dispatch.h half.h
+la_avx512.o: la_kernel.cpp la_dispatch.h i16.hpp half.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mf16c -mavx512f -mavx512dq -mavx512vl -mavx512bw -DPLINK4R_LA_ISA=avx512 -c la_kernel.cpp -o $@
+la_avx512vnni.o: la_kernel.cpp la_dispatch.h i16.hpp half.h
+	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mf16c -mavx512f -mavx512dq -mavx512vl -mavx512bw -mavx512vnni -DPLINK4R_LA_ISA=avx512vnni -c la_kernel.cpp -o $@

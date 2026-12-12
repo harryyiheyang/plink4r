@@ -1,0 +1,190 @@
+// EPR (Eigenspace Projection Regression), middle layer: the single-trait additive model of one LD block with an
+// additive noise term. A copy of gcorreml's add_terms (../../gcorreml/src/add_terms.hpp, commit ba8a9cc), edited
+// [PI: "我觉得你直接改它"]. gcorreml's model: per block the whitened scores w = Lambda^{-1/2} U' z ~ N(0, K(v) + e I),
+// K(v) = v_0 F_0 + sum_c v_c F_c (parameter-free kernels, v_0 > 0, v_c >= 0): the noise of z is taken to be exactly
+// proportional to the panel's LD. Here z may also carry a variance tau2 that is not proportional to the LD
+// (independent across SNPs on the z scale); after whitening it is tau2 / lambda_l on component l
+// [PI: "可不可以是1+theta1*lambda^gamma", "那请你修改"; exponent -1, on the noise only]:
+//   w ~ N(0, V),   V = K(v) + e I + tau2 Lambda^{-1}.
+// theta = [v_0, v_1..v_K, e, tau2]; tau2 = 0 is gcorreml's model exactly. The signal part is not changed.
+#ifndef EPR_TERMS_HPP
+#define EPR_TERMS_HPP
+
+#include "add_terms.hpp"
+
+namespace gcorreml {
+
+struct EprBlock {
+  AddBlock k;             // gcorreml's block: kernels (F0r, Fdr, Gc), their shared scaling k.r, whitened scores k.w
+  std::vector<float> il;  // 1 / lambda_l, the kept eigenvalues descending
+};
+
+// Sets the inverse eigenvalues of a block.
+inline void epr_set_lambda(EprBlock& bd, const VectorXd& lam) {
+  bd.il.resize(lam.size());
+  for (int l = 0; l < static_cast<int>(lam.size()); ++l) bd.il[l] = static_cast<float>(1.0 / lam[l]);
+}
+
+namespace detail {
+
+// One block at theta (see the header): gcorreml's add_terms with the diagonal e + tau2 / lambda_l. Returns gcorreml's
+// AddTerms (log L, score, average information over [v_0, v_1..v_K, e, tau2]).
+inline AddTerms epr_terms(const EprBlock& bd, const VectorXd& th, const std::vector<char>* active = nullptr) {
+  const int k = static_cast<int>(bd.k.w.size()), K = static_cast<int>(bd.k.Fdr.size()), np = K + 3, ie = K + 1, it = K + 2;
+  const float onef = 1.f;
+  const int inc = 1;
+  AddTerms r;
+  const double t_in = omp_get_wtime();
+  r.sc = VectorXd::Zero(np);
+  const float e = static_cast<float>(th[ie]), tau = static_cast<float>(th[it]);
+  // V (lower triangle used): dense kernels added, factor kernels one column at a time
+  MatrixXf V(k, k);
+  using FMap = Eigen::Map<Eigen::VectorXf>;
+  Eigen::VectorXf col(k);
+  // lower triangle of V += a F
+  auto add_sym = [&](const AddBlock::PackR& F, float a, bool first) {
+    for (int j = 0; j < k; ++j) {
+      const int len = k - j;
+      const std::int16_t* p = F.q.data() + SymI16::off(k, j);
+      const float aj = a * F.g[j] * bd.k.r[j];
+      const float* rr = bd.k.r.data() + j;
+      float* v = V.data() + static_cast<std::size_t>(j) * k + j;
+      if (first) for (int l = 0; l < len; ++l) v[l] = aj * rr[l] * static_cast<float>(p[l]);
+      else for (int l = 0; l < len; ++l) v[l] += aj * rr[l] * static_cast<float>(p[l]);
+    }
+  };
+  // column t of a ColsI16 into col
+  auto fac_col = [&](const ColsI16& G, int t) {
+    const std::int16_t* p = G.col(t);
+    for (int l = 0; l < k; ++l) col[l] = G.s[t] * static_cast<float>(p[l]);
+  };
+  add_sym(bd.k.F0r, static_cast<float>(th[0]), true);
+  for (int c = 0; c < K; ++c) {
+    const float vc = static_cast<float>(th[1 + c]);
+    if (vc == 0.f) continue;
+    if (bd.k.Fdr[c].k > 0) {
+      add_sym(bd.k.Fdr[c], vc, false);
+    } else if (bd.k.Gc[c].cols() > 0) {  // lower triangle of V += v_c g g' for every column g
+      for (int t = 0; t < bd.k.Gc[c].cols(); ++t) {
+        fac_col(bd.k.Gc[c], t);
+        for (int j = 0; j < k; ++j) {
+          const float a = vc * col[j];
+          if (a != 0.f) FMap(V.data() + static_cast<std::size_t>(j) * k + j, k - j) += a * col.segment(j, k - j);
+        }
+      }
+    }
+  }
+  if (tau == 0.f) V.diagonal().array() += e;
+  else for (int l = 0; l < k; ++l) V(l, l) += e + tau * bd.il[l];
+  int info = 0;
+  const double t_f = omp_get_wtime();
+  spotrf_("L", &k, V.data(), &k, &info);
+  if (info != 0) {  // V not positive definite: no likelihood here; score and information stay zero
+    r.ll = -std::numeric_limits<double>::infinity();
+    r.I = MatrixXd::Zero(np, np);
+    return r;
+  }
+  double logdet = 0;
+  for (int i = 0; i < k; ++i) logdet += 2.0 * std::log(static_cast<double>(V(i, i)));
+  Eigen::VectorXf a = bd.k.w.cast<float>();
+  strsv_("L", "N", "N", &k, V.data(), &k, a.data(), &inc);   // L^{-1} w
+  r.ll = -0.5 * (logdet + a.cast<double>().squaredNorm());
+  Eigen::VectorXf t = a;
+  strsv_("L", "T", "N", &k, V.data(), &k, t.data(), &inc);   // t = V^{-1} w
+  MatrixXf Vi = V;
+  spotri_("L", &k, Vi.data(), &k, &info);                      // V^{-1} (lower)
+  r.t_fac = omp_get_wtime() - t_f;
+  // <V^{-1}, F> over the full symmetric matrices from their lower triangles; F_x t from the lower triangle
+  // one sweep over a packed kernel: tr(V^{-1} F) (full symmetric, from the lower triangles) and F t
+  // P = R V^{-1} R (lower, packed, one scale per column) and u = R t quantized once per pass;
+  // tr(V^{-1} F) = sum_j g_j p_j (2 q_j . P_j - q_jj P_jj) and F t = R (G u): per column j the contiguous part
+  // g_j us (q_j . u) and the other half, rows below j, by column pairs (axpy2_i16, v = g o u quantized per kernel)
+  std::vector<std::int16_t> Pq(static_cast<std::size_t>(k) * (k + 1) / 2), uq(k), vq(k);
+  std::vector<float> ps(k), buf(k), vb(k), zf(k);
+  for (int j = 0; j < k; ++j) {
+    const int len = k - j;
+    for (int l = 0; l < len; ++l) buf[l] = bd.k.r[j + l] * bd.k.r[j] * Vi(j + l, j);
+    ps[j] = quant16(buf.data(), len, Pq.data() + SymI16::off(k, j));
+  }
+  for (int l = 0; l < k; ++l) buf[l] = bd.k.r[l] * t[l];
+  const float us = quant16(buf.data(), k, uq.data());
+  auto sweep_dense = [&](const AddBlock::PackR& F, double& tr, Eigen::VectorXf& y) {
+    double s = 0;
+    std::fill(zf.begin(), zf.end(), 0.0f);
+    for (int l = 0; l < k; ++l) vb[l] = F.g[l] * us * static_cast<float>(uq[l]);
+    const float vs = quant16(vb.data(), k, vq.data());
+    for (int j = 0; j < k; ++j) {
+      const std::int16_t* qj = F.q.data() + SymI16::off(k, j);
+      const std::int16_t* pj = Pq.data() + SymI16::off(k, j);
+      const int len = k - j;
+      s += static_cast<double>(F.g[j] * ps[j]) *
+           (2.0 * dot_i16(qj, pj, len) - static_cast<double>(qj[0]) * static_cast<double>(pj[0]));
+      zf[j] += F.g[j] * us * dot_i16(qj, uq.data() + j, len);
+    }
+    // rows below the diagonal: z_i += sum_{j < i} q_ij v_j, two columns at a time (raw int sums, scaled by vs)
+    std::vector<float>& acc = buf;
+    std::fill(acc.begin(), acc.end(), 0.0f);
+    int j = 0;
+    for (; j + 1 < k; j += 2) {
+      const std::int16_t* qa = F.q.data() + SymI16::off(k, j);       // column j from row j
+      const std::int16_t* qb = F.q.data() + SymI16::off(k, j + 1);   // column j + 1 from row j + 1
+      acc[j + 1] += static_cast<float>(static_cast<std::int32_t>(qa[1]) * vq[j]);
+      axpy2_i16(qa + 2, qb + 1, vq[j], vq[j + 1], k - j - 2, acc.data() + j + 2);
+    }
+    for (; j < k; ++j) {
+      const std::int16_t* qa = F.q.data() + SymI16::off(k, j);
+      for (int l = 1; l < k - j; ++l) acc[j + l] += static_cast<float>(static_cast<std::int32_t>(qa[l]) * vq[j]);
+    }
+    y.resize(k);
+    for (int l = 0; l < k; ++l) y[l] = bd.k.r[l] * (zf[l] + vs * acc[l]);
+    tr = s;
+  };
+  MatrixXf R(k, np);
+  auto term = [&](int x, double tr, const Eigen::VectorXf& Ft) {
+    r.sc[x] = -0.5 * (tr - static_cast<double>(t.dot(Ft)));
+    R.col(x) = Ft;
+  };
+  Eigen::VectorXf Ft(k);
+  double tr = 0;
+  sweep_dense(bd.k.F0r, tr, Ft);
+  term(0, tr, Ft);
+  for (int c = 0; c < K; ++c) {
+    if (active && !(*active)[c]) {
+      r.sc[1 + c] = 0;
+      R.col(1 + c).setZero();
+    } else if (bd.k.Fdr[c].k > 0) {
+      sweep_dense(bd.k.Fdr[c], tr, Ft);
+      term(1 + c, tr, Ft);
+    } else if (bd.k.Gc[c].cols() > 0) {
+      // tr(V^{-1} G G') = sum over columns g of |L^{-1} g|^2; F t = sum_g g (g' t); one column at a time
+      double trz = 0;
+      Ft.setZero(k);
+      for (int u = 0; u < bd.k.Gc[c].cols(); ++u) {
+        fac_col(bd.k.Gc[c], u);
+        Ft += col.dot(t) * col;
+        strsv_("L", "N", "N", &k, V.data(), &k, col.data(), &inc);
+        trz += static_cast<double>(col.squaredNorm());
+      }
+      term(1 + c, trz, Ft);
+    } else {
+      r.sc[1 + c] = 0;
+      R.col(1 + c).setZero();
+    }
+  }
+  double trVi = 0;
+  for (int i = 0; i < k; ++i) trVi += Vi(i, i);
+  term(ie, trVi, t);
+  // tau2: dV = Lambda^{-1}
+  double trL = 0;
+  for (int i = 0; i < k; ++i) { trL += static_cast<double>(Vi(i, i)) * bd.il[i]; Ft[i] = bd.il[i] * t[i]; }
+  term(it, trL, Ft);
+  // R_x = L^{-1} F_x t
+  strsm_("L", "L", "N", "N", &k, &np, &onef, V.data(), &k, R.data(), &k);
+  r.I = 0.5 * (R.transpose() * R).cast<double>();
+  r.t_all = omp_get_wtime() - t_in;
+  return r;
+}
+
+}  // namespace detail
+}  // namespace gcorreml
+#endif

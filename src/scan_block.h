@@ -1,6 +1,7 @@
-// The reading layer of the association scans (assoc_stream.cpp, gwas_kin_stream.cpp, gxe_kin_stream.cpp): the genotype
-// file of a scan, the genotypes of one thread's block of variants in compact form, and the block size that fits the
-// memory budget. Each scan computes its own statistics from the centred genotypes this layer hands out.
+// The reading layer of the association scans (assoc_stream.cpp, gwas_kin_stream.cpp, gxe_kin_stream.cpp,
+// xqtl_stream.cpp): the genotype file of a scan and its variants, the genotypes of one thread's block of variants in
+// compact form, and the block size that fits the memory budget. Each scan computes its own statistics from the centred
+// genotypes this layer hands out.
 #ifndef PLINK4R_SCAN_BLOCK_H
 #define PLINK4R_SCAN_BLOCK_H
 
@@ -11,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "geno_table.h"
 #include "pgen_reader.h"
 
 namespace plink4r {
@@ -18,23 +20,37 @@ namespace plink4r {
 constexpr int kScanRowChunk = 2048;   // rows of G expanded at a time (multiple of 4)
 constexpr int kScanBlockMax = 4096;   // largest automatic block per thread
 
-// The genotype file of a scan: a BED (A1 = .bim column 5 counted) or a PGEN (ALT counted; hard calls or dosages), and
-// the file rows (0-based) of the variants to test and of the analysis samples.
+// The genotype file of a scan: an opened BED (A1 = .bim column 5 counted) or PGEN (the ALT of each variant counted;
+// hard calls or dosages), the variants of its table to scan (vi, 0-based) and the file rows of the analysis samples.
 struct ScanFile {
+  const GenoTable& table;
   std::unique_ptr<PgenFile> pf;
   std::unique_ptr<BedFile> bf;
   std::vector<int> vi, si;
   int n_raw = 0, ns = 0;
   bool ident = false, dosage = false;
-  // allele_ct: one entry per row of the .bim / .pvar; T: threads that will read.
-  ScanFile(const std::string& path, bool bed, int n_raw_, const Rcpp::IntegerVector& allele_ct,
-           const Rcpp::IntegerVector& var_idx, const Rcpp::IntegerVector& sample_idx, int T)
-      : vi(var_idx.begin(), var_idx.end()), si(sample_idx.begin(), sample_idx.end()), n_raw(n_raw_),
-        ns(static_cast<int>(sample_idx.size())) {
+  // variants: those to scan; T: threads that will read.
+  ScanFile(const GenoTable& table_, std::vector<int> variants, const Rcpp::IntegerVector& sample_idx, int T)
+      : table(table_), vi(std::move(variants)), si(sample_idx.begin(), sample_idx.end()),
+        n_raw(static_cast<int>(table_.samples.size())), ns(static_cast<int>(sample_idx.size())) {
     ident = identity_samples(si.data(), ns, n_raw);
-    if (bed) bf.reset(new BedFile(path, n_raw, allele_ct.size(), T));
-    else pf.reset(new PgenFile(path, n_raw, std::vector<int>(allele_ct.begin(), allele_ct.end()), T));
+    if (table.bed) bf.reset(new BedFile(table.path, n_raw, table.variants.lines(), T));
+    else pf.reset(new PgenFile(table.path, n_raw, table.variants.line_alleles, T));
     dosage = pf && pf->dosage();
+  }
+  // Every variant of the file.
+  ScanFile(const GenoTable& table_, const Rcpp::IntegerVector& sample_idx, int T)
+      : ScanFile(table_, all_variants(table_), sample_idx, T) {}
+  static std::vector<int> all_variants(const GenoTable& t) {
+    std::vector<int> v(t.variants.size());
+    for (std::size_t j = 0; j < v.size(); ++j) v[j] = static_cast<int>(j);
+    return v;
+  }
+  std::size_t line(long long j) const { return static_cast<std::size_t>(table.variants.line[vi[j]]); }
+  int alt(long long j) const { return table.variants.alt[vi[j]]; }
+  // What to say of a read that failed at scan variant j.
+  std::string failure(long long j) const {
+    return pf ? pf->failure(line(j)) : "Genotype read failed at line " + std::to_string(line(j) + 1) + " of " + table.path;
   }
   // Bytes of the read buffers of one thread.
   double thread_bytes() const {
@@ -93,15 +109,15 @@ struct ScanBlock {
     const unsigned code = (g8[s * sb + (i >> 2)] >> ((i & 3) << 1)) & 3;
     return code == 3 ? 0.0 : static_cast<double>(code) - mu;
   }
-  // Reads variants j0 .. j0 + nb - 1 of the scan (thread th) into slots 0 .. nb - 1 and writes their observed count and
-  // sum to n_obs[j] and a1_sum[j]. Returns the last variant whose read failed, or -1.
+  // Reads variants j0 .. j0 + nb - 1 of the scan (thread th) into slots 0 .. nb - 1 and writes the observed count and
+  // sum of slot s to n_obs[s] and a1_sum[s]. Returns the last variant whose read failed, or -1.
   long long read(ScanFile& F, long long j0, int nb, int th, double* n_obs, double* a1_sum) {
     long long bad = -1;
     for (int s = 0; s < nb; ++s) {
       const long long j = j0 + s;
       double no = 0, sum = 0, sq = 0;
       if (dosage) {
-        const std::uint16_t* d = F.pf->read_dosage(static_cast<std::size_t>(F.vi[j]), th);
+        const std::uint16_t* d = F.pf->read_dosage(F.line(j), F.alt(j), th);
         if (!d) { bad = j; mono[s] = 1; continue; }
         std::uint16_t* o = &g16[static_cast<std::size_t>(s) * n];
         for (int i = 0; i < n; ++i) {
@@ -113,8 +129,7 @@ struct ScanBlock {
           no += 1; sum += x; sq += x * x;
         }
       } else {
-        const unsigned char* gv = F.bf ? F.bf->read_counts(static_cast<std::size_t>(F.vi[j]), th)
-                                       : F.pf->read(static_cast<std::size_t>(F.vi[j]), th);
+        const unsigned char* gv = F.bf ? F.bf->read_counts(F.line(j), th) : F.pf->read(F.line(j), F.alt(j), th);
         if (!gv) { bad = j; mono[s] = 1; continue; }
         unsigned char* dst = &g8[s * sb];
         compact_genovec(gv, F.si.data(), n, F.ident, dst);
@@ -125,7 +140,7 @@ struct ScanBlock {
         sum = static_cast<double>(cnt[1] + 2 * cnt[2]);
         sq = static_cast<double>(cnt[1] + 4 * cnt[2]);
       }
-      n_obs[j] = no; a1_sum[j] = sum;
+      n_obs[s] = no; a1_sum[s] = sum;
       const double mu = no > 0 ? sum / no : 0.0, v = no > 0 ? sq / no - mu * mu : 0.0;
       mean[s] = mu;
       mono[s] = (no < 2 || !(v > 1e-12 * std::max(1.0, sq / std::max(no, 1.0)))) ? 1 : 0;

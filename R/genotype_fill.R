@@ -2,7 +2,7 @@
 #'
 #' Returns a new object whose missing cells (the cells missing in the file, see [geno_missing()]) are
 #' rewritten; the observed cells and `x` itself are unchanged. For a column j with m_j missing cells,
-#' n rows and observed sum S_j (counted allele = `x$a1`):
+#' n rows and observed sum S_j (counted allele = `x$A1`):
 #' - default: f_j = S_j / (n - m_j), the observed mean of `x`'s own rows;
 #' - `af` (finite entries): f_j = clip((2 n af_j - S_j) / m_j, 0, 2), so the column mean is 2 af_j;
 #' - `const` (finite entries): f_j = const_j;
@@ -16,28 +16,33 @@
 #' their observed calls alone, so columns outside `snps`, e.g. wrong calls
 #' that are being replaced, carry no information. Nothing is copied for the subset: the kernel reads the
 #' selected columns of `x` in place. A value f is stored as round(f) in the 2-bit planes and the
-#' rest in the int16 part (1/16384; 0.01 for a dosage PGEN). All values refer to the counted allele `x$a1` (after [geno_harmonise()],
+#' rest in the int16 part (1/16384; 0.01 for a dosage PGEN). All values refer to the counted allele `x$A1` (after [geno_harmonise()],
 #' the harmonised one). Hard calls and dosages are taken alike: observed dosages condition the LD fill and
 #' missing dosages are filled.
 #'
 #' The LD fill works on the panel SNPs that are columns of `x` (panel SNPs absent from `x` are not carried). The
-#' panel need not share the object's allele orientation, IDs or build: SNPs are aligned by chromosome, position
+#' panel need not share the object's allele orientation or build: SNPs are aligned by chromosome, position
 #' and allele pair, and a swapped pair enters with a negative sign.
 #' Stage 1 (OpenMP over people): z_M = R_MO (R_OO + delta I)^{-1} z_O per person on the working set S,
 #' standardized with the anchor AF (`af`, else the panel's A1Freq in the object's orientation), from
 #' C_S = I - delta (R_SS + delta I)^{-1}, built by Woodbury in the k eigenpairs or directly in |S|, whichever is
-#' smaller; delta must be > 0. S is the panel rows of the columns to fill plus `flank` eigen rows on each side
-#' inside the same LD block (blocks are independent in the panel, so a region spanning blocks is filled block by
-#' block), restricted to the conditioning set when one is given. Observed dosages enter z_O as they are (no
-#' hard-call threshold), on the `dosage_step` grid.
+#' smaller (one block); over several blocks by Woodbury in the K = sum k eigenpairs of the blocks when K <= |S| and
+#' every block has the int16 layout, else directly in |S|; delta must be > 0. S is the panel rows of the columns to
+#' fill plus `flank` panel rows on each side, one window per run of panel blocks (consecutive blocks of a chromosome
+#' joined by their cross-block LD files `H_<t-1>_<t>.bin`; blocks of different runs are independent, and a panel
+#' without these files has one block per run) that crosses the block boundaries of its run, restricted to the
+#' conditioning set when one is given. A window inside one block is filled from that block alone; a window over
+#' several blocks jointly, with every block from its first to its last (at most `max_rows` working rows, else an
+#' error: pass `snps` region by region). Observed dosages enter z_O as they are (no hard-call threshold), on the
+#' `dosage_step` grid.
 #' Stage 2: for columns with missing rate >= anchor_min_miss, the filled cells are shifted so that observed +
 #' filled allele count = 2 n p, then clipped to `[0, 2]`; below the cutoff stage 1 is kept. anchor_min_miss < 0
 #' disables it: `para = list(anchor_min_miss = -1)` and then [geno_missing()] give the stage 1 values.
 #'
 #' @param x A `geno` object.
 #' @param af Anchor frequency of the counted allele, one per column (`NA` = not anchored).
-#' @param ld NULL, or list(dir = the LD panel folder (`snpinfo.parquet` and block<N>.eigen.bin), ref = optional
-#'   parquet path or data.frame in place of `snpinfo.parquet`).
+#' @param ld NULL, or list(dir = the LD panel folder (`snpinfo.parquet`, block<N>.eigen.bin and, where present,
+#'   H_<t-1>_<t>.bin), ref = optional parquet path or data.frame in place of `snpinfo.parquet`).
 #' @param const Fill constant per column (`NA` = not given).
 #' @param snps NULL (every column), or the columns (names, or numbers) to fill and, for `ld`, to condition on.
 #' @param cells data.frame(snp = column name (or j = column number), IID, g) of per-cell fills; cells that
@@ -78,7 +83,15 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
     P$mem_gb <- .mem_gb(P$mem_gb, P$threads)
     .check_delta(P$delta)
     .check_dosage_step(P$dosage_step)
-    al <- .ld_align(.ld_panel(ld$ref, ld$dir), .geno_vartab(x))
+    pn <- .ld_panel(ld$ref, ld$dir)
+    al <- .ld_align(pn, .geno_vartab(x))
+    # g = global panel row (rows of the preceding blocks + Index; block size = max Index + 1 of the panel table): the
+    # LD window of a run of blocks is counted in panel rows across its block boundaries
+    bs <- pn[, .(m = max(Index) + 1), by = Block]
+    sz <- numeric(max(bs$Block))
+    sz[bs$Block] <- bs$m
+    al[, g := c(0, cumsum(sz))[Block] + Index]
+    rm(pn)
     use <- sort(intersect(al$vi + 1L, which(sel & x$n_miss > 0)))
     if (length(use)) {
       cond <- if (!all(sel)) which(sel) else if (!is.null(P$cond)) which(x$snp %in% P$cond)
@@ -124,12 +137,17 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
 }
 
 # The LD fill of genotype_fill(): writes the final fills of the missing cells of the columns `use` into the store ptr
-# (a fresh copy of the object's store; genotype_fill_ld_cpp reads the genotypes from it and writes into it), one LD
-# block after another. al = the panel aligned to the columns of the object (.ld_align: vi = 0-based column, sign = +1
-# when the counted allele is the panel's A1), af = NULL or the anchor frequency of the counted allele per column (finite
-# entries replace the panel's A1Freq), cond = NULL or the columns of the conditioning set, P = the genotype_fill_para()
-# values (threads and mem_gb resolved). The working rows of a block are the panel rows of its columns to fill plus
-# P$flank eigen rows on each side, with an AF in (0, 1) and in cond.
+# (a fresh copy of the object's store; the fill models read the genotypes from it and write into it), one window per
+# run of panel blocks (.ld_runs) of each chromosome. al = the panel aligned to the columns of the object (.ld_align: vi =
+# 0-based column, sign = +1 when the counted allele is the panel's A1) with g = the global panel row, af = NULL or the
+# anchor frequency of the counted allele per column (finite entries replace the panel's A1Freq), cond = NULL or the
+# columns of the conditioning set, P = the genotype_fill_para() values (threads and mem_gb resolved). The working rows of
+# a run are its aligned panel rows from P$flank panel rows before its first column to fill to P$flank rows after its last
+# (across the block boundaries of the run), with an AF in (0, 1) and in cond; rows of other runs are independent and not
+# used. The model of a window, chosen here (no compiled code switches between models): inside 1 block ->
+# genotype_fill_ld_cpp (that block); over >= 2 blocks (at most P$max_rows working rows) with K = sum k_t (ld_block_k_cpp)
+# <= m working rows and the int16 layout in every block -> genotype_fill_chainL_cpp (route L), else
+# genotype_fill_chainD_cpp (route D); both read every block first .. last and the H file of each consecutive pair.
 .genotype_fill_ld <- function(ptr, al, ld_dir, use, af, cond, P) {
   if (!is.null(af)) {  # anchors are frequencies of the counted allele; the panel column is in panel orientation
     pa <- as.numeric(af)[al$vi + 1L]
@@ -137,22 +155,45 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
     al$A1Freq[ok] <- ifelse(al$sign[ok] > 0, pa[ok], 1 - pa[ok])
   }
   rs <- al[(al$vi + 1L) %in% use]
-  for (blk in sort(unique(rs$Block))) {
-    li <- rs$Index[rs$Block == blk]
-    keep <- rs$vi[rs$Block == blk]
-    w <- .ld_rows(al, blk, min(li) - P$flank, max(li) + P$flank)
-    w <- w[A1Freq > 0 & A1Freq < 1]
-    if (!is.null(cond)) {
-      inc <- (w$vi + 1L) %in% cond
-      if (any(lost <- !inc & w$vi %in% keep))
-        warning(sum(lost), " column(s) to fill in block ", blk, " are not in `cond` and get no LD fill", call. = FALSE)
-      w <- w[inc]
+  for (ch in sort(unique(rs$CHR))) {
+    ac <- al[which(al$CHR == ch)]
+    rc <- rs[which(rs$CHR == ch)]
+    bk <- seq(min(ac$Block), max(ac$Block))
+    run <- .ld_runs(ld_dir, bk)
+    for (u in sort(unique(run[rc$Block - bk[1L] + 1L]))) {
+      rb <- bk[run == u]
+      k <- rc$Block %in% rb
+      gk <- rc$g[k]
+      keep <- rc$vi[k]
+      at <- range(rc$Block[k])
+      at <- if (at[1L] == at[2L]) paste("block", at[1L]) else paste0("blocks ", at[1L], "..", at[2L])
+      w <- ac[which(ac$Block %in% rb & ac$g >= min(gk) - P$flank & ac$g <= max(gk) + P$flank)]
+      data.table::setorder(w, g)
+      w <- w[A1Freq > 0 & A1Freq < 1]
+      if (!is.null(cond)) {
+        inc <- (w$vi + 1L) %in% cond
+        if (any(lost <- !inc & w$vi %in% keep))
+          warning(sum(lost), " column(s) to fill in ", at, " are not in `cond` and get no LD fill", call. = FALSE)
+        w <- w[inc]
+      }
+      if (!nrow(w)) stop("no SNP of ", at, " found in the geno object", call. = FALSE)
+      bl <- seq(min(w$Block), max(w$Block))
+      ef <- .ld_block_file(ld_dir, bl)
+      wa <- ifelse(w$sign > 0, w$A1Freq, 1 - w$A1Freq)
+      if (length(bl) == 1L) {
+        genotype_fill_ld_cpp(ptr, as.integer(w$vi), ef, wa, as.integer(w$sign), P$thresh, P$delta, P$anchor_min_miss,
+                             w$vi %in% keep, as.integer(P$threads), 0L, P$mem_gb, as.integer(w$Index), P$dosage_step)
+        next
+      }
+      if (nrow(w) > P$max_rows)
+        stop("the LD window of chromosome ", ch, ", blocks ", bl[1L], "..", bl[length(bl)], " has ", nrow(w),
+             " working rows (more than max_rows = ", P$max_rows, "); pass `snps` region by region", call. = FALSE)
+      kb <- ld_block_k_cpp(ef, P$thresh)
+      fill <- if (sum(kb$k) <= nrow(w) && all(kb$i16)) genotype_fill_chainL_cpp else genotype_fill_chainD_cpp
+      fill(ptr, as.integer(w$vi), ef, .ld_cross_file(ld_dir, bl[-length(bl)], bl[-1L]), wa, as.integer(w$sign), P$thresh,
+           P$delta, P$anchor_min_miss, w$vi %in% keep, as.integer(P$threads), 0L, P$mem_gb, as.integer(w$Block),
+           as.integer(w$Index), P$dosage_step)
     }
-    if (!nrow(w)) stop("no SNP of block ", blk, " found in the geno object", call. = FALSE)
-    genotype_fill_ld_cpp(ptr, as.integer(w$vi), .ld_block_file(ld_dir, blk),
-                         ifelse(w$sign > 0, w$A1Freq, 1 - w$A1Freq), as.integer(w$sign), P$thresh, P$delta,
-                         P$anchor_min_miss, w$vi %in% keep, as.integer(P$threads), 0L, P$mem_gb,
-                         as.integer(w$Index), P$dosage_step)
   }
   invisible(NULL)
 }
@@ -178,10 +219,11 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
 #' gets no LD fill (warning; `snps` of [genotype_fill()] sets it); dosage_step 0.01 grid of the dosage part of an
 #' observed cell in the LD input: an observed dosage g enters stage 1 as
 #' round(g) + dosage_step * round((g - round(g)) / dosage_step) (hard calls are exact; only this input is
-#' quantized, observed values are never changed; must be >= 0.5 / 127, the step count is int8). The LD fill uses
-#' all of them, the other fills `threads` alone.
+#' quantized, observed values are never changed; must be >= 0.5 / 127, the step count is int8); max_rows 20000 the
+#' most working rows of a window over several panel blocks (above it an error; the direct route holds 3 m^2 floats).
+#' The LD fill uses all of them, the other fills `threads` alone.
 #' @export
 genotype_fill_para <- function() {
   list(delta = 0.01, anchor_min_miss = 0.01, flank = 2500L, thresh = 0, threads = 4L, mem_gb = 2, cond = NULL,
-       dosage_step = 0.01)
+       dosage_step = 0.01, max_rows = 20000L)
 }

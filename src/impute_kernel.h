@@ -27,7 +27,7 @@
 //   from the same hot column.
 //
 // Pipeline: build_impute_ld -> geno_genovec (geno_access.h) -> build_planes -> impute_stage1 -> impute_stage2;
-// final_fill gives the value of a filled cell. Errors are thrown as std::runtime_error.
+// final_fill gives the value of a filled cell. Everything after build_impute_ld is fill_window (impute_fill.h). Errors are thrown as std::runtime_error.
 #ifndef PLINK4R_IMPUTE_KERNEL_H
 #define PLINK4R_IMPUTE_KERNEL_H
 

@@ -29,6 +29,7 @@
 #include "anchor_fill.h"
 #include "geno_kernel.h"
 #include "geno_access.h"
+#include "geno_table.h"
 #include "pgen_reader.h"
 #include "resources.h"
 #include "la_dispatch.h"
@@ -427,174 +428,153 @@ DAxpy select_d_axpy() {
   return d_axpy_generic;
 }
 
-// X'X += H'D + D'H + D'D (out is p x p), as S + S' with S[a, b] = sum_i D_bi (H_ai + D_ai / 2). With per-row weights
-// wrow, D_bi is multiplied by wrow_i, giving X'WX += H'WD + D'WH + D'WD. Per block of kDRows rows, Y = (H + D / 2)
-// / sc of every column (sc = unit / 2) is decoded once into a row-major float buffer (row i contiguous over the
-// columns); Y = 2 H / unit + q is an integer below 2^17, so float holds it exactly. Then work items of kDSpan
-// rows x kDCols columns of S, shared out by OpenMP
-// (disjoint outputs), add D_bi Y[i, ] to S[, b] for the nonzeros of their columns in the block, in double with
-// the span of S and the rows of Y it reads in cache; sc is applied at the end. Every S[a, b] sums its terms in
-// ascending row order.
-void add_d_xtx(const Geno& g, double* out, int threads, const double* wrow = nullptr) {
-  const std::size_t n = g.n, p = g.p;
-  if (!g.dnnz()) return;
+// S (py x pd, column-major) = sum_i Dd_bi wrow_i Y_ia: the D entries of gd (column b) against Y of gy (column a), the
+// two over the same rows (wrow = nullptr: all 1). Y = (Hy + Dy / 2) / sc (dy = half: sc = unit / 2, Y = 2 H / unit + q,
+// an integer below 2^17), (Hy + Dy) / sc (full: sc = unit / 2, Y = 2 H / unit + 2 q, below 2^18) or Hy (none: sc = 1);
+// sc (py) receives the scale, so that sc_a Y_ia is the value Y stands for. float holds every such Y exactly. Per block
+// of kDRows rows, Y of every column is decoded once into a row-major float buffer (row i contiguous over the columns);
+// then work items of kDSpan rows x kDCols columns of S, shared out by OpenMP (disjoint outputs), add Dd_bi Y[i, ] to
+// S[, b] for the nonzeros of their columns in the block, in double with the span of S and the rows of Y it reads in
+// cache. Every S[a, b] sums its terms in ascending row order.
+enum class DY { none, half, full };  // the part of Dy in Y: 0, Dy / 2, Dy
+
+void d_accum(const Geno& gy, DY dy, const Geno& gd, const double* wrow, std::vector<double>& S, std::vector<double>& sc,
+             int threads) {
+  const std::size_t n = gy.n, py = gy.p, pd = gd.p;
+  S.assign(py * pd, 0.0);
+  sc.assign(py, 1.0);
+  if (!gd.dnnz()) return;
   const DAxpy axpy = select_d_axpy();
   const std::size_t RB = std::min(kDRows, n);
-  std::vector<double> S(p * p, 0.0), sc(p), val;  // val, row: the nonzeros of the block, column by column
-  std::vector<float> Y(RB * p);
+  const double qmul = dy == DY::full ? 2.0 : 1.0;
+  if (dy != DY::none)
+    for (std::size_t a = 0; a < py; ++a) sc[a] = 0.5 * gy.D[a].unit;
+  std::vector<double> val;  // val, row: the nonzeros of the block of gd, column by column
+  std::vector<float> Y(RB * py);
   std::vector<std::uint32_t> row;
-  for (std::size_t a = 0; a < p; ++a) sc[a] = 0.5 * g.D[a].unit;
-  std::vector<std::size_t> e0(p), off(p + 1, 0);  // per column: first nonzero of the block, start in row / val
-  const std::size_t ns = (p + kDSpan - 1) / kDSpan, ng = (p + kDCols - 1) / kDCols, nc = (p + kDLine - 1) / kDLine;
+  std::vector<std::size_t> e0(pd), off(pd + 1, 0);  // per column of gd: first nonzero of the block, start in row / val
+  const std::size_t ns = (py + kDSpan - 1) / kDSpan, ng = (pd + kDCols - 1) / kDCols, nc = (py + kDLine - 1) / kDLine;
   #pragma omp parallel num_threads(threads)
   {
     std::vector<double> yb(kDLine * RB);
     for (std::size_t i0 = 0; i0 < n; i0 += RB) {
       const std::size_t R = std::min(RB, n - i0), w0 = i0 / 64, w1 = (i0 + R + 63) / 64;
       #pragma omp for schedule(static)
-      for (std::ptrdiff_t aa = 0; aa < static_cast<std::ptrdiff_t>(p); ++aa) {
-        const std::size_t a = static_cast<std::size_t>(aa);
-        const DCol& c = g.D[a];
-        e0[a] = c.mask.empty() ? 0 : d_rank(c, w0);
-        off[a + 1] = c.mask.empty() ? 0 : d_rank(c, w1) - e0[a];
+      for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(pd); ++bb) {
+        const std::size_t b = static_cast<std::size_t>(bb);
+        const DCol& c = gd.D[b];
+        e0[b] = c.mask.empty() ? 0 : d_rank(c, w0);
+        off[b + 1] = c.mask.empty() ? 0 : d_rank(c, w1) - e0[b];
       }
       #pragma omp single
       {
         std::partial_sum(off.begin(), off.end(), off.begin());
-        if (row.size() < off[p]) { row.resize(off[p]); val.resize(off[p]); }
+        if (row.size() < off[pd]) { row.resize(off[pd]); val.resize(off[pd]); }
       }
-      const bool any = off[p] > 0;
+      const bool any = off[pd] > 0;
       #pragma omp barrier
-      if (!any) continue;  // every thread has read off[p] before the next block rewrites it
+      if (!any) continue;  // every thread has read off[pd] before the next block rewrites it
       #pragma omp for schedule(static)
-      for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(nc); ++cc) {
-        const std::size_t a0 = static_cast<std::size_t>(cc) * kDLine, na = std::min(kDLine, p - a0);
+      for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(pd); ++bb) {  // the nonzeros of gd in the block
+        const std::size_t b = static_cast<std::size_t>(bb);
+        const DCol& c = gd.D[b];
+        std::size_t e = e0[b], k = off[b];
+        for (std::size_t w = w0; w < w1 && off[b + 1] > off[b]; ++w)
+          for (u64 bits = c.mask[w]; bits; bits &= bits - 1) {
+            const std::size_t r = 64 * (w - w0) + __builtin_ctzll(bits);
+            const int q = c.q[e++];
+            row[k] = static_cast<std::uint32_t>(r);
+            val[k++] = wrow ? q * c.unit * wrow[i0 + r] : q * c.unit;
+          }
+      }
+      #pragma omp for schedule(static)
+      for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(nc); ++cc) {  // Y of the block
+        const std::size_t a0 = static_cast<std::size_t>(cc) * kDLine, na = std::min(kDLine, py - a0);
         for (std::size_t t = 0; t < na; ++t) {
           const std::size_t a = a0 + t;
           double* y = yb.data() + t * RB;
           std::fill(y, y + R, 0.0);
-          const u64* lo = g.G.lo(a);
-          const u64* hi = g.G.hi(a);
+          const u64* lo = gy.G.lo(a);
+          const u64* hi = gy.G.hi(a);
           for (std::size_t w = w0; w < w1; ++w) {
             for (u64 bits = lo[w]; bits; bits &= bits - 1) y[64 * (w - w0) + __builtin_ctzll(bits)] = 1.0;
             for (u64 bits = hi[w]; bits; bits &= bits - 1) y[64 * (w - w0) + __builtin_ctzll(bits)] = 2.0;
           }
-          const DCol& c = g.D[a];
           const double inv = 1.0 / sc[a];
           for (std::size_t r = 0; r < R; ++r) y[r] *= inv;
-          std::size_t e = e0[a], k = off[a];
-          for (std::size_t w = w0; w < w1 && off[a + 1] > off[a]; ++w)
-            for (u64 bits = c.mask[w]; bits; bits &= bits - 1) {
-              const std::size_t r = 64 * (w - w0) + __builtin_ctzll(bits);
-              const int q = c.q[e++];
-              row[k] = static_cast<std::uint32_t>(r);
-              val[k++] = wrow ? q * c.unit * wrow[i0 + r] : q * c.unit;
-              y[r] += q;
-            }
+          if (dy == DY::none) continue;
+          const DCol& c = gy.D[a];
+          if (c.mask.empty()) continue;
+          std::size_t e = d_rank(c, w0);
+          for (std::size_t w = w0; w < w1; ++w)
+            for (u64 bits = c.mask[w]; bits; bits &= bits - 1) y[64 * (w - w0) + __builtin_ctzll(bits)] += qmul * c.q[e++];
         }
         for (std::size_t r = 0; r < R; ++r)
-          for (std::size_t t = 0; t < na; ++t) Y[r * p + a0 + t] = static_cast<float>(yb[t * RB + r]);
+          for (std::size_t t = 0; t < na; ++t) Y[r * py + a0 + t] = static_cast<float>(yb[t * RB + r]);
       }
       #pragma omp for schedule(dynamic, 1)
       for (std::ptrdiff_t it = 0; it < static_cast<std::ptrdiff_t>(ns * ng); ++it) {
-        const std::size_t s0 = (static_cast<std::size_t>(it) % ns) * kDSpan, len = std::min(kDSpan, p - s0);
-        const std::size_t b0 = (static_cast<std::size_t>(it) / ns) * kDCols, b1 = std::min(p, b0 + kDCols);
+        const std::size_t s0 = (static_cast<std::size_t>(it) % ns) * kDSpan, len = std::min(kDSpan, py - s0);
+        const std::size_t b0 = (static_cast<std::size_t>(it) / ns) * kDCols, b1 = std::min(pd, b0 + kDCols);
         for (std::size_t b = b0; b < b1; ++b)
           if (off[b + 1] > off[b])
-            axpy(Y.data() + s0, p, row.data() + off[b], val.data() + off[b], off[b + 1] - off[b], S.data() + s0 + b * p,
+            axpy(Y.data() + s0, py, row.data() + off[b], val.data() + off[b], off[b + 1] - off[b], S.data() + s0 + b * py,
                  len);
       }  // implicit barrier: Y and the lists are rewritten for the next block after every work item of this one
-    }
-    #pragma omp for schedule(static)
-    for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(p); ++bb) {
-      const std::size_t b = static_cast<std::size_t>(bb);
-      for (std::size_t a = 0; a < p; ++a) out[a + b * p] += sc[a] * S[a + b * p] + sc[b] * S[b + a * p];
     }
   }
 }
 
+// X'X += H'D + D'H + D'D (out is p x p), as S + S' with S[a, b] = sum_i D_bi (H_ai + D_ai / 2) (d_accum). With per-row
+// weights wrow, D_bi is multiplied by wrow_i, giving X'WX += H'WD + D'WH + D'WD.
+void add_d_xtx(const Geno& g, double* out, int threads, const double* wrow = nullptr) {
+  const std::size_t p = g.p;
+  if (!g.dnnz()) return;
+  std::vector<double> S, sc;
+  d_accum(g, DY::half, g, wrow, S, sc, threads);
+  #pragma omp parallel for num_threads(threads) schedule(static)
+  for (std::ptrdiff_t bb = 0; bb < static_cast<std::ptrdiff_t>(p); ++bb) {
+    const std::size_t b = static_cast<std::size_t>(bb);
+    for (std::size_t a = 0; a < p; ++a) out[a + b * p] += sc[a] * S[a + b * p] + sc[b] * S[b + a * p];
+  }
+}
+
 // The D terms of A'B (a: p_a columns, b: p_b columns, same rows) added to out (p_a x p_b, holding Ha'Hb):
-// Ha'Db + Da'Db (a's columns expanded as H + D, b's D entries visited) and Da'Hb (b's columns expanded as H,
-// a's D entries visited). Cost: the D entries of each object times the columns of the other.
+// (Ha + Da)'Db (d_accum with a's columns as Y, b's D entries visited) and Da'Hb (b's columns as Y without D, a's D
+// entries visited, transposed).
 void add_d_cross(const Geno& a, const Geno& b, double* out, int threads) {
-  const std::size_t n = a.n, pa = a.p, pb = b.p;
-  constexpr std::size_t T = 8;
-  // expands columns [x0, x0 + nx) of g into buf (n x T): H, plus D when with_d
-  auto expand = [n](const Geno& g, std::size_t x0, std::size_t nx, bool with_d, std::vector<double>& buf) {
-    std::fill(buf.begin(), buf.end(), 0.0);
-    for (std::size_t t = 0; t < nx; ++t) {
-      const std::size_t j = x0 + t;
-      const u64* lo = g.G.lo(j);
-      const u64* hi = g.G.hi(j);
-      for (std::size_t w = 0; w < g.G.words; ++w) {
-        for (u64 bits = lo[w]; bits; bits &= bits - 1) buf[(64 * w + __builtin_ctzll(bits)) * T + t] = 1.0;
-        for (u64 bits = hi[w]; bits; bits &= bits - 1) buf[(64 * w + __builtin_ctzll(bits)) * T + t] = 2.0;
-      }
-      if (!with_d) continue;
-      const DCol& c = g.D[j];
-      std::size_t e = 0;
-      for (std::size_t w = 0; w < c.mask.size(); ++w)
-        for (u64 bits = c.mask[w]; bits; bits &= bits - 1)
-          buf[(64 * w + __builtin_ctzll(bits)) * T + t] += c.q[e++] * c.unit;
-    }
-    (void) n;
-  };
-  // acc[t] = sum over the D entries of column j of g: d * buf[row, t]
-  auto dsum_rows = [](const Geno& g, std::size_t j, const std::vector<double>& buf, double* acc) {
-    const DCol& c = g.D[j];
-    std::size_t e = 0;
-    for (std::size_t w = 0; w < c.mask.size(); ++w)
-      for (u64 bits = c.mask[w]; bits; bits &= bits - 1) {
-        const double d = c.q[e++] * c.unit;
-        const double* r = buf.data() + (64 * w + __builtin_ctzll(bits)) * T;
-        for (std::size_t t = 0; t < T; ++t) acc[t] += d * r[t];
-      }
-  };
-  if (b.dnnz()) {  // (Ha + Da)' Db
-    const std::size_t tiles = (pa + T - 1) / T;
-    #pragma omp parallel num_threads(threads)
-    {
-      std::vector<double> buf(n * T);
-      #pragma omp for schedule(dynamic, 1)
-      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(tiles); ++tt) {
-        const std::size_t a0 = static_cast<std::size_t>(tt) * T, na = std::min(T, pa - a0);
-        expand(a, a0, na, true, buf);
-        for (std::size_t jb = 0; jb < pb; ++jb) {
-          if (b.D[jb].mask.empty()) continue;
-          double acc[T] = {};
-          dsum_rows(b, jb, buf, acc);
-          for (std::size_t t = 0; t < na; ++t) out[a0 + t + jb * pa] += acc[t];
-        }
-      }
+  const std::size_t pa = a.p, pb = b.p;
+  std::vector<double> S, sc;
+  if (b.dnnz()) {
+    d_accum(a, DY::full, b, nullptr, S, sc, threads);
+    #pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(pb); ++jj) {
+      const std::size_t j = static_cast<std::size_t>(jj);
+      for (std::size_t i = 0; i < pa; ++i) out[i + j * pa] += sc[i] * S[i + j * pa];
     }
   }
-  if (a.dnnz()) {  // Da' Hb
-    const std::size_t tiles = (pb + T - 1) / T;
-    #pragma omp parallel num_threads(threads)
-    {
-      std::vector<double> buf(n * T);
-      #pragma omp for schedule(dynamic, 1)
-      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(tiles); ++tt) {
-        const std::size_t b0 = static_cast<std::size_t>(tt) * T, nb = std::min(T, pb - b0);
-        expand(b, b0, nb, false, buf);
-        for (std::size_t ja = 0; ja < pa; ++ja) {
-          if (a.D[ja].mask.empty()) continue;
-          double acc[T] = {};
-          dsum_rows(a, ja, buf, acc);
-          for (std::size_t t = 0; t < nb; ++t) out[ja + (b0 + t) * pa] += acc[t];
-        }
-      }
+  if (a.dnnz()) {
+    d_accum(b, DY::none, a, nullptr, S, sc, threads);  // S is pb x pa, sc = 1
+    #pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(pb); ++jj) {
+      const std::size_t j = static_cast<std::size_t>(jj);
+      for (std::size_t i = 0; i < pa; ++i) out[i + j * pa] += S[j + i * pb];
     }
   }
 }
 
 } // namespace
 
+// file: the genotype file as opened (geno_table.h), a BED; variants: 0-based variants of its table, the columns
+// wanted; samples: 0-based file rows, the rows wanted.
 // [[Rcpp::export]]
-SEXP geno_open_bed_cpp(const std::string& path, int n_total, int m_total,
-                       const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples, int threads) {
+SEXP geno_open_bed_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples,
+                       int threads) {
   threads = resolve_threads(threads);
-  plink4r::BedFile bf(path, static_cast<std::size_t>(n_total), static_cast<std::size_t>(m_total), 1);
+  const plink4r::GenoTable& gt = plink4r::geno_table(file);
+  const std::string& path = gt.path;
+  const int n_total = static_cast<int>(gt.samples.size());
+  plink4r::BedFile bf(path, gt.samples.size(), gt.variants.lines(), 1);
   const std::size_t stride = bf.stride();
   Rcpp::XPtr<Geno> g(new Geno, true);
   const std::vector<int> rows = to_rows(samples);
@@ -606,7 +586,7 @@ SEXP geno_open_bed_cpp(const std::string& path, int n_total, int m_total,
   for (std::size_t g0 = 0; g0 < p; g0 += kGroup) {
     const std::size_t count = std::min(kGroup, p - g0);
     for (std::size_t k = 0; k < count; ++k) {
-      const unsigned char* row = bf.read(static_cast<std::size_t>(variants[g0 + k]), 0);
+      const unsigned char* row = bf.read(static_cast<std::size_t>(gt.variants.line[variants[g0 + k]]), 0);
       if (!row) Rcpp::stop("Could not read BED file: " + path);
       std::memcpy(buffer.data() + k * stride, row, stride);
     }
@@ -626,19 +606,19 @@ SEXP geno_open_bed_cpp(const std::string& path, int n_total, int m_total,
   return g;
 }
 
+// file: the genotype file as opened (geno_table.h), a PGEN; variants: 0-based variants of its table, the columns
+// wanted (each the count of one ALT allele of its line); samples: 0-based file rows, the rows wanted.
 // Samples in ascending order are subset by pgenlib (word by word, dosages included) and encoded straight from the
 // file's sparse form; any other order reads all samples and gathers the requested ones.
 // [[Rcpp::export]]
-SEXP geno_open_pgen_cpp(const std::string& path, int n_total, const Rcpp::IntegerVector& allele_ct,
-                        const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples, int threads) {
+SEXP geno_open_pgen_cpp(SEXP file_table, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples,
+                        int threads) {
   threads = resolve_threads(threads);
-  PgenFile file(path, static_cast<std::size_t>(n_total), std::vector<int>(allele_ct.begin(), allele_ct.end()), threads);
+  const plink4r::GenoTable& gt = plink4r::geno_table(file_table);
+  const std::string& path = gt.path;
+  PgenFile file(path, gt.samples.size(), gt.variants.line_alleles, threads);
   Rcpp::XPtr<Geno> g(new Geno, true);
   const std::vector<int> rows = to_rows(samples);
-  if (file.dosage())
-    for (int v : variants)
-      if (allele_ct[v] > 2)
-        Rcpp::stop("Multiallelic variants are not supported in PGEN files with dosages: " + path);
   init_geno(*g, rows.size(), variants.size());
   g->dosage = file.dosage();
   bool ascending = true;
@@ -655,14 +635,15 @@ SEXP geno_open_pgen_cpp(const std::string& path, int n_total, const Rcpp::Intege
   }
   for (std::size_t g0 = 0; g0 < p; g0 += kGroup) {
     const std::size_t count = std::min(kGroup, p - g0);
-    int failed = 0, range = 0;
+    int failed = -1, range = 0;
     #pragma omp parallel for num_threads(threads) schedule(static)
     for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(count); ++k) {
       const int t = plink4r::thread_id();
       PgenFile::Sparse s;
-      if (!file.read_sparse(static_cast<std::size_t>(variants[g0 + k]), t, s)) {
+      const int v = variants[g0 + k];
+      if (!file.read_sparse(static_cast<std::size_t>(gt.variants.line[v]), gt.variants.alt[v], t, s)) {
         #pragma omp atomic write
-        failed = 1;
+        failed = gt.variants.line[v];
         continue;
       }
       u64* miss = missbuf.data() + static_cast<std::size_t>(t) * W;
@@ -681,7 +662,7 @@ SEXP geno_open_pgen_cpp(const std::string& path, int n_total, const Rcpp::Intege
         range = 1;
       }
     }
-    if (failed) Rcpp::stop("Could not read PGEN file: " + path);
+    if (failed >= 0) Rcpp::stop(file.failure(static_cast<std::size_t>(failed)));
     if (range) Rcpp::stop("Dosage above 2 in PGEN file: " + path);
     Rcpp::checkUserInterrupt();
   }
@@ -744,23 +725,21 @@ namespace {
 // The kernels of the products, writing into caller buffers (column-major); the R functions below and the
 // C-callable entry points (bottom of this file) both call them.
 
-// Rows r0..r0+R-1 of stored column j (H + D) as T (float or double) into dst[0..R). grid: the value in steps of
-// 0.01 minus 100 (an integer in -100..100), for a column on the 0.01 grid (on_grid).
+// Rows r0..r0+R-1 of stored column j (H + D) as T (float or double) into dst[0..R).
 template <class T>
-void decode_rows(const Geno& g, std::size_t j, std::size_t r0, std::size_t R, T* dst, bool grid = false) {
-  const T v0 = grid ? T(-kDosSteps) : T(0), v1 = grid ? T(0) : T(1), v2 = grid ? T(kDosSteps) : T(2);
-  std::fill(dst, dst + R, v0);
+void decode_rows(const Geno& g, std::size_t j, std::size_t r0, std::size_t R, T* dst) {
+  std::fill(dst, dst + R, T(0));
   const u64* lo = g.G.lo(j);
   const u64* hi = g.G.hi(j);
   const std::size_t w0 = r0 / 64, w1 = (r0 + R + 63) / 64;
   for (std::size_t x = w0; x < w1; ++x) {
     for (u64 bits = lo[x]; bits; bits &= bits - 1) {
       const std::size_t i = 64 * x + __builtin_ctzll(bits);
-      if (i >= r0 && i < r0 + R) dst[i - r0] = v1;
+      if (i >= r0 && i < r0 + R) dst[i - r0] = T(1);
     }
     for (u64 bits = hi[x]; bits; bits &= bits - 1) {
       const std::size_t i = 64 * x + __builtin_ctzll(bits);
-      if (i >= r0 && i < r0 + R) dst[i - r0] = v2;
+      if (i >= r0 && i < r0 + R) dst[i - r0] = T(2);
     }
   }
   const DCol& dc = g.D[j];
@@ -769,21 +748,19 @@ void decode_rows(const Geno& g, std::size_t j, std::size_t r0, std::size_t R, T*
     for (std::size_t x = w0; x < w1 && x < dc.mask.size(); ++x)
       for (u64 bits = dc.mask[x]; bits; bits &= bits - 1) {
         const std::size_t i = 64 * x + __builtin_ctzll(bits);
-        const double d = grid ? dc.q[e++] : dc.q[e++] * dc.unit;
+        const double d = dc.q[e++] * dc.unit;
         if (i >= r0 && i < r0 + R) dst[i - r0] += static_cast<T>(d);
       }
   }
 }
 
-// The dense product loop of xtwx_float_into, xtx_dense_into and xtx_grid_into, into o (P x P, P = g.p). Per
+// The dense product loop of xtwx_float_into and xtx_dense_into, into o (P x P, P = g.p). Per
 // block of RB rows, every column is decoded once into a shared buffer of T (column a at X[a * LD],
 // LD = RB + pad: no power-of-two stride, which thrashes the cache); then the output tiles of TS x TS of the
 // lower triangle are shared out by OpenMP (disjoint outputs), each adding its block product to o through
 // tile(X, LD, r0, R, a0, na, b0, nb) of the thread's own worker from make(). The lower triangle is mirrored.
-// grid: the columns are decoded as centred 0.01 steps (decode_rows).
 template <class T, class Make>
-void dense_tiles(const Geno& g, std::size_t RB, std::size_t pad, std::size_t TS, double* o, int threads, Make make,
-                 bool grid = false) {
+void dense_tiles(const Geno& g, std::size_t RB, std::size_t pad, std::size_t TS, double* o, int threads, Make make) {
   const std::size_t n = g.n, P = g.p, LD = RB + pad;
   const std::size_t nt = (P + TS - 1) / TS;
   std::vector<std::pair<std::size_t, std::size_t>> tiles;
@@ -797,7 +774,7 @@ void dense_tiles(const Geno& g, std::size_t RB, std::size_t pad, std::size_t TS,
       const std::size_t R = std::min(RB, n - r0);
       #pragma omp for schedule(static)
       for (std::ptrdiff_t aa = 0; aa < static_cast<std::ptrdiff_t>(P); ++aa)
-        decode_rows(g, static_cast<std::size_t>(aa), r0, R, &X[static_cast<std::size_t>(aa) * LD], grid);
+        decode_rows(g, static_cast<std::size_t>(aa), r0, R, &X[static_cast<std::size_t>(aa) * LD]);
       #pragma omp for schedule(dynamic, 1)
       for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(tiles.size()); ++tt) {
         const std::size_t a0 = tiles[tt].first * TS, b0 = tiles[tt].second * TS;
@@ -857,7 +834,9 @@ void xtx_dense_into(const Geno& g, double* o, int threads) {
 }
 
 constexpr double kDDenseFrac = 0.01;     // D nonzero fraction above which xtwx_bin_into uses the float kernel
-constexpr std::size_t kGRows = 1024;   // rows per block of the grid X'X kernel: partial sums <= 1024 * 100^2 < 2^24
+constexpr std::size_t kGRows = 4096;   // rows per block of the grid kernels: int32 sums <= 4096 * 255 * 100 < 2^31 (igemm_tn)
+constexpr std::size_t kGTile = 256;    // columns per side of an output tile of the grid kernels
+constexpr std::size_t kGPad = 16;      // words after each row of the shared buffer, past igemm_tn's padding (no power-of-two stride)
 
 // Whether every column is on the 0.01 grid: no D, or D in steps of 0.01 (dosage PGEN).
 bool on_grid(const Geno& g) {
@@ -866,27 +845,125 @@ bool on_grid(const Geno& g) {
   return true;
 }
 
-// X'X into o (p x p) for columns on the 0.01 grid (on_grid), exact, in float
-// products (dense_tiles, tiles and buffer as xtwx_float_into, blocks of kGRows rows). A column is decoded as
-// the integer c = 100 x - 100 in -100..100; within a block every product and partial sum is an integer below
-// 2^24, so the serial sgemm is exact in any order; the blocks are summed in double (integers below 2^53) and
-// X'X = (C'C + 100 (s_a + s_b) - 1e4 n) / 1e4, s the column sums of 100 x.
+constexpr std::size_t kGLine = 16;  // columns decoded together into the igemm buffer (one cache line of a word row)
+
+// Rows r0..r0+R-1 (r0 a multiple of 64) of columns j0..j0+nj-1 (nj <= kGLine) as centred 0.01 steps c = 100 x - 100
+// (an integer in -100..100; columns on the 0.01 grid) into the words of the igemm buffer X (igemm_pack: word (w, j)
+// at X[w * LDP + j], igemm_rpw rows per word). Per word of 64 rows, each column is decoded branch-free from its two
+// planes, its D entries are added, and the words are written kGLine columns at a time.
+void decode_words(const Geno& g, std::size_t j0, std::size_t nj, std::size_t r0, std::size_t R, std::int32_t* X,
+                  std::size_t LDP) {
+  const plink4r::LaFns& LA = plink4r::la();
+  const std::size_t w0 = r0 / 64, w1 = (r0 + R + 63) / 64, rpw = static_cast<std::size_t>(LA.igemm_rpw);
+  std::size_t e[kGLine];
+  for (std::size_t t = 0; t < nj; ++t) {
+    const DCol& dc = g.D[j0 + t];
+    e[t] = dc.mask.empty() ? 0 : d_rank(dc, w0);
+  }
+  std::int16_t v[kGLine][64];
+  for (std::size_t x = w0; x < w1; ++x) {
+    const std::size_t rows = std::min<std::size_t>(64, r0 + R - 64 * x);
+    for (std::size_t t = 0; t < nj; ++t) {
+      const std::size_t j = j0 + t;
+      const u64 lo = g.G.lo(j)[x], hi = g.G.hi(j)[x];
+      for (unsigned b = 0; b < 64; ++b)
+        v[t][b] = static_cast<std::int16_t>(-kDosSteps + kDosSteps * static_cast<int>((lo >> b) & 1u) +
+                                            2 * kDosSteps * static_cast<int>((hi >> b) & 1u));
+      const DCol& dc = g.D[j];
+      if (x < dc.mask.size())
+        for (u64 bits = dc.mask[x]; bits; bits &= bits - 1) v[t][__builtin_ctzll(bits)] += dc.q[e[t]++];
+    }
+    LA.igemm_pack(&v[0][0], 64, static_cast<int>(nj), static_cast<int>(rows), X + ((64 * x - r0) / rpw) * LDP + j0,
+                  static_cast<int>(LDP));
+  }
+}
+
+// The dense product loop of xtx_grid_into, into o (P x P, P = g.p): dense_tiles with the shared buffer as the
+// words of igemm_tn. Per block of RB rows (a multiple of 64), every column is decoded once into the buffer (decode_pairs; LDP =
+// P + kIgemmPad + kGPad columns, the padding zero: igemm_tn reads past the last column, no power-of-two stride); then
+// the output tiles of TS x TS of the lower triangle are shared out by OpenMP (disjoint outputs), each adding its
+// block product to o through tile(X, LDP, KW, a0, na, b0, nb) of the thread's own worker from make(). The lower
+// triangle is mirrored.
+template <class Make>
+void dense_tiles_pair(const Geno& g, std::size_t RB, std::size_t TS, double* o, int threads, Make make) {
+  const std::size_t n = g.n, P = g.p, LDP = P + plink4r::kIgemmPad + kGPad, nt = (P + TS - 1) / TS;
+  std::vector<std::pair<std::size_t, std::size_t>> tiles;
+  for (std::size_t b = 0; b < nt; ++b) for (std::size_t a = b; a < nt; ++a) tiles.emplace_back(a, b);
+  const std::size_t rpw = static_cast<std::size_t>(plink4r::la().igemm_rpw);
+  std::vector<std::int32_t> X(((RB + rpw - 1) / rpw) * LDP, 0);
+  std::fill(o, o + P * P, 0.0);
+  #pragma omp parallel num_threads(threads)
+  {
+    auto tile = make();
+    const std::size_t nc = (P + kGLine - 1) / kGLine;
+    for (std::size_t r0 = 0; r0 < n; r0 += RB) {
+      const std::size_t R = std::min(RB, n - r0), KW = (R + rpw - 1) / rpw;
+      #pragma omp for schedule(static)
+      for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(nc); ++cc) {
+        const std::size_t j0 = static_cast<std::size_t>(cc) * kGLine;
+        decode_words(g, j0, std::min(kGLine, P - j0), r0, R, X.data(), LDP);
+      }
+      #pragma omp for schedule(dynamic, 1)
+      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(tiles.size()); ++tt) {
+        const std::size_t a0 = tiles[tt].first * TS, b0 = tiles[tt].second * TS;
+        tile(X.data(), LDP, KW, a0, std::min(TS, P - a0), b0, std::min(TS, P - b0));
+      }  // implicit barrier: the buffer is rewritten for the next block after every tile of this one
+    }
+  }
+  for (std::size_t b = 0; b < P; ++b)  // mirror the lower triangle
+    for (std::size_t a = b + 1; a < P; ++a) o[b + a * P] = o[a + b * P];
+}
+
+// The dense product loop of xty_grid_into, into o (Pa x Pb): dense_tiles_pair for two objects over the same rows,
+// with a buffer of words for each, and all output tiles (tile(Xa, LDA, Xb, LDB, KW, a0, na, b0, nb)).
+template <class Make>
+void dense_tiles_pair_xy(const Geno& a, const Geno& b, std::size_t RB, std::size_t TS, double* o, int threads,
+                         Make make) {
+  const std::size_t n = a.n, Pa = a.p, Pb = b.p;
+  const std::size_t LDA = Pa + plink4r::kIgemmPad + kGPad, LDB = Pb + plink4r::kIgemmPad + kGPad;
+  const std::size_t na_t = (Pa + TS - 1) / TS, nb_t = (Pb + TS - 1) / TS;
+  const std::size_t rpw = static_cast<std::size_t>(plink4r::la().igemm_rpw);
+  std::vector<std::int32_t> Xa(((RB + rpw - 1) / rpw) * LDA, 0), Xb(((RB + rpw - 1) / rpw) * LDB, 0);
+  std::fill(o, o + Pa * Pb, 0.0);
+  #pragma omp parallel num_threads(threads)
+  {
+    auto tile = make();
+    const std::size_t nca = (Pa + kGLine - 1) / kGLine, ncb = (Pb + kGLine - 1) / kGLine;
+    for (std::size_t r0 = 0; r0 < n; r0 += RB) {
+      const std::size_t R = std::min(RB, n - r0), KW = (R + rpw - 1) / rpw;
+      #pragma omp for schedule(static)
+      for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(nca + ncb); ++cc) {
+        const std::size_t c = static_cast<std::size_t>(cc);
+        if (c < nca) decode_words(a, c * kGLine, std::min(kGLine, Pa - c * kGLine), r0, R, Xa.data(), LDA);
+        else decode_words(b, (c - nca) * kGLine, std::min(kGLine, Pb - (c - nca) * kGLine), r0, R, Xb.data(), LDB);
+      }
+      #pragma omp for schedule(dynamic, 1)
+      for (std::ptrdiff_t tt = 0; tt < static_cast<std::ptrdiff_t>(na_t * nb_t); ++tt) {
+        const std::size_t a0 = (static_cast<std::size_t>(tt) % na_t) * TS, b0 = (static_cast<std::size_t>(tt) / na_t) * TS;
+        tile(Xa.data(), LDA, Xb.data(), LDB, KW, a0, std::min(TS, Pa - a0), b0, std::min(TS, Pb - b0));
+      }  // implicit barrier: the buffers are rewritten for the next block after every tile of this one
+    }
+  }
+}
+
+// X'X into o (p x p) for columns on the 0.01 grid (on_grid), exact, in int16 products with int32 sums
+// (dense_tiles_pair, tiles of kGTile, blocks of kGRows rows). A column is decoded as the integer c = 100 x - 100 in
+// -100..100, held as igemm words; a tile multiplies its row and column groups of the shared buffer by the run-time-dispatched serial
+// igemm_tn (la_kernel.cpp: one copy per instruction set), exact within a block; the blocks are summed in double
+// (integers below 2^53) and X'X = (C'C + 100 (s_a + s_b) - 1e4 n) / 1e4, s the column sums of 100 x.
 void xtx_grid_into(const Geno& g, double* o, int threads) {
   const std::size_t P = g.p, RB = std::min(kGRows, g.n);
   const plink4r::LaFns& LA = plink4r::la();
-  dense_tiles<float>(g, RB, kFPad, kFTile, o, threads, [&] {
-    return [&, At = std::vector<float>(kFTile * RB), Pt = std::vector<float>(kFTile * kFTile)](
-               const float* X, std::size_t LD, std::size_t, std::size_t R, std::size_t a0, std::size_t na,
-               std::size_t b0, std::size_t nb) mutable {
-      const float* xa = &X[a0 * LD];
-      for (std::size_t r = 0; r < R; ++r)  // A' : na x R, ld kFTile
-        for (std::size_t c = 0; c < na; ++c) At[c + r * kFTile] = xa[c * LD + r];
-      LA.sgemm_nn(At.data(), static_cast<int>(na), static_cast<int>(R), static_cast<int>(kFTile), &X[b0 * LD],
-                  static_cast<int>(nb), static_cast<int>(LD), Pt.data(), static_cast<int>(kFTile));
+  dense_tiles_pair(g, RB, kGTile, o, threads, [&] {
+    return [&, Pt = std::vector<std::int32_t>(kGTile * kGTile)](const std::int32_t* X, std::size_t LDP, std::size_t KW,
+                                                                std::size_t a0, std::size_t na, std::size_t b0,
+                                                                std::size_t nb) mutable {
+      LA.igemm_tn(&X[a0], static_cast<int>(KW), static_cast<int>(na), static_cast<int>(LDP), &X[b0],
+                  static_cast<int>(nb), static_cast<int>(LDP), Pt.data(), static_cast<int>(kGTile));
       for (std::size_t y = 0; y < nb; ++y)
-        for (std::size_t x = 0; x < na; ++x) o[(a0 + x) + (b0 + y) * P] += Pt[x + y * kFTile];
+        for (std::size_t x = 0; x < na; ++x) o[(a0 + x) + (b0 + y) * P] += Pt[x + y * kGTile];
     };
-  }, true);
+  });
   std::vector<double> s(P);
   for (std::size_t a = 0; a < P; ++a) s[a] = static_cast<double>(step_sum_col(g, a, kDosSteps));
   const double k = kDosSteps, nk2 = k * k * static_cast<double>(g.n);
@@ -898,24 +975,83 @@ void xtx_grid_into(const Geno& g, double* o, int threads) {
     }
 }
 
-constexpr double kDDenseFracXtx = 0.07;  // D nonzero fraction above which xtx_into uses a dense kernel
+
+// A'B into o (p_a x p_b) for two objects over the same rows with every column on the 0.01 grid (on_grid), exact:
+// xtx_grid_into for two objects (dense_tiles_pair_xy, tiles of kGTile, blocks of kGRows rows, igemm_tn), and
+// A'B = (Ca'Cb + 100 (s_a + s_b) - 1e4 n) / 1e4, s the column sums of 100 x.
+void xty_grid_into(const Geno& a, const Geno& b, double* o, int threads) {
+  const std::size_t Pa = a.p, Pb = b.p, RB = std::min(kGRows, a.n);
+  const plink4r::LaFns& LA = plink4r::la();
+  dense_tiles_pair_xy(a, b, RB, kGTile, o, threads, [&] {
+    return [&, Pt = std::vector<std::int32_t>(kGTile * kGTile)](const std::int32_t* Xa, std::size_t LDA,
+                                                                const std::int32_t* Xb, std::size_t LDB, std::size_t KW,
+                                                                std::size_t a0, std::size_t na, std::size_t b0,
+                                                                std::size_t nb) mutable {
+      LA.igemm_tn(&Xa[a0], static_cast<int>(KW), static_cast<int>(na), static_cast<int>(LDA), &Xb[b0],
+                  static_cast<int>(nb), static_cast<int>(LDB), Pt.data(), static_cast<int>(kGTile));
+      for (std::size_t y = 0; y < nb; ++y)
+        for (std::size_t x = 0; x < na; ++x) o[(a0 + x) + (b0 + y) * Pa] += Pt[x + y * kGTile];
+    };
+  });
+  std::vector<double> sa(Pa), sb(Pb);
+  for (std::size_t i = 0; i < Pa; ++i) sa[i] = static_cast<double>(step_sum_col(a, i, kDosSteps));
+  for (std::size_t j = 0; j < Pb; ++j) sb[j] = static_cast<double>(step_sum_col(b, j, kDosSteps));
+  const double k = kDosSteps, nk2 = k * k * static_cast<double>(a.n);
+  #pragma omp parallel for num_threads(threads) schedule(static)
+  for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(Pb); ++jj) {
+    const std::size_t j = static_cast<std::size_t>(jj);
+    for (std::size_t i = 0; i < Pa; ++i) {
+      double& v = o[i + j * Pa];
+      v = (v + k * (sa[i] + sb[j]) - nk2) / (k * k);
+    }
+  }
+}
+
+constexpr double kDDenseFracXtx = 0.07;  // D nonzero fraction (off the 0.01 grid) above which xtx_into uses xtx_dense_into
 
 // Whether more than frac of the cells have a nonzero D.
 bool d_dense(const Geno& g, double frac) {
   return static_cast<double>(g.dnnz()) > frac * static_cast<double>(g.n) * static_cast<double>(g.p);
 }
 
-// X'X of the stored matrix into o (p x p): exact popcounts of H'H plus add_d_xtx, or, when more than
-// kDDenseFracXtx of the cells have a nonzero D (dosages), a dense kernel: xtx_grid_into for columns on the 0.01
-// grid, else the double xtx_dense_into.
+// D nonzero fraction of g.
+double d_frac(const Geno& g) {
+  return static_cast<double>(g.dnnz()) / (static_cast<double>(g.n) * static_cast<double>(g.p));
+}
+
+// Whether a product is faster by the integer grid kernel than by popcounts plus the sparse D terms: both sides on
+// the 0.01 grid and their D nonzero fractions summing to more than frac, the instruction set's crossing point
+// (igemm_frac_xtx for X'X, a = b; igemm_frac_xty for A'B). The D terms cost that sum per output cell (X'X:
+// S = D'(H + D / 2) over all p x p cells for half the cells of output, f + f per cell of the half).
+bool grid_pays(const Geno& a, const Geno& b, double frac) {
+  return d_frac(a) + d_frac(b) > frac && on_grid(a) && on_grid(b);
+}
+
+// X'X of the stored matrix into o (p x p): xtx_grid_into when grid_pays (igemm_frac_xtx); else exact popcounts of
+// H'H plus add_d_xtx, or, when more than kDDenseFracXtx of the cells have a nonzero D off the 0.01 grid, the double
+// xtx_dense_into.
 void xtx_into(const Geno& g, double* o, int threads) {
+  if (grid_pays(g, g, plink4r::la().igemm_frac_xtx)) {
+    xtx_grid_into(g, o, threads);
+    return;
+  }
   if (d_dense(g, kDDenseFracXtx)) {
-    if (on_grid(g)) xtx_grid_into(g, o, threads);
-    else xtx_dense_into(g, o, threads);
+    xtx_dense_into(g, o, threads);
     return;
   }
   dot_block(g.G, 0, g.p, g.G, 0, g.p, true, o, g.p, threads, select_kernel());
   add_d_xtx(g, o, threads);
+}
+
+// A'B of the stored matrices of two objects over the same rows into o (p_a x p_b): xty_grid_into when
+// grid_pays (igemm_frac_xty), else exact popcounts of Ha'Hb plus add_d_cross.
+void xty_into(const Geno& a, const Geno& b, double* o, int threads) {
+  if (grid_pays(a, b, plink4r::la().igemm_frac_xty)) {
+    xty_grid_into(a, b, o, threads);
+    return;
+  }
+  dot_block(a.G, 0, a.p, b.G, 0, b.p, false, o, a.p, threads, select_kernel());
+  add_d_cross(a, b, o, threads);
 }
 
 constexpr std::size_t kBinRows = 64;     // rows per weight bin: one 64-bit word of the gathered planes
@@ -1347,8 +1483,7 @@ Rcpp::NumericMatrix geno_cor_cpp(SEXP ptr_a, SEXP ptr_b, int threads) {
   if (self) {
     xtx_into(*a, out.begin(), threads);
   } else {
-    dot_block(a->G, 0, pa, b->G, 0, pb, false, out.begin(), pa, threads, select_kernel());
-    add_d_cross(*a, *b, out.begin(), threads);
+    xty_into(*a, *b, out.begin(), threads);
   }
   const double n = static_cast<double>(a->n);
   std::vector<double> da(pa);
@@ -1720,6 +1855,50 @@ SEXP geno_fill_cpp(SEXP ptr, bool use_mean, const Rcpp::NumericVector& af, const
     const bool hasc = fc && std::isfinite(fc[j]);
     fill_column(g, j, hasc, hasc ? fc[j] : 0.0, ci, cg, cp ? static_cast<std::size_t>(cp[j]) : 0,
                 cp ? static_cast<std::size_t>(cp[j + 1]) : 0);
+  }
+  return out;
+}
+
+// Every cell of ptr taken to the nearest 0.01 (halves up), as a dosage PGEN is read: the columns whose D is in
+// another unit (hard calls with filled missing cells, 1/16384 steps) get H = that value rounded and D = the rest
+// in steps of 0.01 (quantize_fill), so that every column is on the 0.01 grid (on_grid) and the products take the
+// grid kernels. Hard calls are unchanged. inplace = TRUE changes ptr itself (only for an object nobody else
+// references yet); otherwise a modified copy is returned and ptr is unchanged.
+// [[Rcpp::export]]
+SEXP geno_grid_cpp(SEXP ptr, bool inplace, int threads) {
+  Rcpp::XPtr<Geno> src(ptr);
+  threads = resolve_threads(threads);
+  Rcpp::XPtr<Geno> out = inplace ? src : Rcpp::XPtr<Geno>(new Geno(*src), true);
+  Geno& g = *out;
+  const std::size_t W = g.G.words;
+  #pragma omp parallel for num_threads(threads) schedule(dynamic, 16)
+  for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(g.p); ++jj) {
+    const std::size_t j = static_cast<std::size_t>(jj);
+    if (g.D[j].mask.empty() || g.D[j].unit == kDosUnit) continue;
+    const DCol old = std::move(g.D[j]);
+    std::vector<std::uint32_t> rows;
+    std::vector<int> qs;
+    u64* lo = g.G.bits.data() + 2 * j * W;
+    u64* hi = lo + W;
+    std::size_t e = 0;
+    for (std::size_t w = 0; w < old.mask.size(); ++w)
+      for (u64 bits = old.mask[w]; bits; bits &= bits - 1) {
+        const std::size_t i = 64 * w + __builtin_ctzll(bits);
+        const u64 bit = u64(1) << (i & 63u);
+        const double x = static_cast<double>(h_at(g.G, j, i)) + old.q[e++] * old.unit;
+        unsigned int h;
+        int q;
+        quantize_fill(x, kDosUnit, h, q);
+        lo[w] &= ~bit;
+        hi[w] &= ~bit;
+        if (h == 1) lo[w] |= bit;
+        else if (h == 2) hi[w] |= bit;
+        rows.push_back(static_cast<std::uint32_t>(i));
+        qs.push_back(q);
+      }
+    rebuild_col(g, j, kDosUnit, [&](auto&& emit) {
+      for (std::size_t k = 0; k < rows.size(); ++k) emit(rows[k], qs[k]);
+    });
   }
   return out;
 }

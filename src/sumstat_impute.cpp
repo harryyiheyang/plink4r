@@ -57,8 +57,9 @@ const char* method_name(int code) {
 
 // files: the eigen.bin of each block; blocks: their numbers (for messages and the log);
 // typed_index: list of 0-based strictly increasing eigen-row indices per block; z: matching z-scores.
-// Returns, per block, list(z, r2) of length m by eigen row: typed rows keep their z with r2 = 1; every other row
-// gets the imputed z and r2 = R_jO (R_OO + delta I)^{-1} R_Oj / R_jj, its imputation quality; attr block_log.
+// Returns, per block, list(z, INFO) of length m by eigen row: typed rows keep their z with INFO = 1; every other row
+// gets the imputed z and INFO = w' R_OO w / R_jj, w = (R_OO + delta I)^{-1} R_Oj (the null variance of the imputed z
+// relative to the SNP's own, its imputation quality); attr block_log.
 // Blocks run longest first (cost from the eigen.bin headers), OpenMP over blocks; the dense algebra uses the
 // instruction set chosen at run time (la_dispatch.h).
 // [[Rcpp::export]]
@@ -119,14 +120,14 @@ Rcpp::List sumstat_impute_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector b
   }
   for (int i = 0; i < nb; ++i)
     if (!err[i].empty()) Rcpp::stop("block %d: %s", bv[i], err[i].c_str());
-  // per block, length m by eigen row: typed rows keep their z with r2 = 1, the others get the imputed z and r2
+  // per block, length m by eigen row: typed rows keep their z with INFO = 1, the others get the imputed z and INFO
   Rcpp::List out(nb);
   for (int i = 0; i < nb; ++i) {
     Rcpp::NumericVector zf(mm[i]), qf(mm[i]);
     for (std::size_t j = 0; j < tv[i].size(); ++j) { zf[tv[i][j]] = zv[i][j]; qf[tv[i][j]] = 1; }
     const std::vector<int> miss = missing_indices(mm[i], tv[i]);
     for (std::size_t j = 0; j < miss.size(); ++j) { zf[miss[j]] = res[i][j]; qf[miss[j]] = rq[i][j]; }
-    out[i] = Rcpp::List::create(Rcpp::_["z"] = zf, Rcpp::_["r2"] = qf);
+    out[i] = Rcpp::List::create(Rcpp::_["z"] = zf, Rcpp::_["INFO"] = qf);
   }
   Rcpp::IntegerVector ntyped(nb);
   for (int i = 0; i < nb; ++i) ntyped[i] = static_cast<int>(tv[i].size());

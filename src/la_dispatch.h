@@ -1,6 +1,6 @@
 // Run-time choice of the SIMD kernels in la_kernel.cpp (dense linear algebra and the LD plane dot; compiled for
-// generic, AVX2+FMA and AVX-512 by src/Makevars). la() returns the best table the CPU supports, chosen once per
-// process; PLINK4R_SIMD=avx512|avx2|scalar caps the choice. This is the package's only SIMD dispatch.
+// generic, AVX2+FMA, AVX-512 and AVX-512 VNNI by src/Makevars). la() returns the best table the CPU supports, chosen once per
+// process; PLINK4R_SIMD=avx512vnni|avx512|avx2|scalar caps the choice. This is the package's only SIMD dispatch.
 #ifndef PLINK4R_LA_DISPATCH_H
 #define PLINK4R_LA_DISPATCH_H
 
@@ -10,12 +10,22 @@
 
 namespace plink4r {
 
+constexpr int kIgemmPad = 32;  // columns igemm_tn may read past M and N (above every ISA's tile width less one)
+
 struct LaFns {
   int (*build_C)(const float* U, int ld_m, int k, const float* lambda, double delta, const int* rows, int nrows,
                  float* C, int threads, char* err);
+  // route D of a window over >= 2 blocks (la_kernel.cpp: build_C_chainD): C = I - delta (R + delta I)^{-1} from a dense R
+  // (m x m, column-major; overwritten: delta is added to its diagonal)
+  int (*build_C_chainD)(float* R, int m, double delta, float* C, int threads, char* err);
+  // route L of a window over nb >= 2 blocks in its K = sum k latents (la_kernel.cpp: build_C_chainL): Q[t] the int16 of U_t
+  // on its n[t] working rows (k[t] x n[t] row-major), d[t] = scale sqrt(lambda) (k[t]), H[t] = H_{t,t+1} (k[t] x k[t+1],
+  // column-major). Returns 0, or 1 on error (also when M is not positive definite). nullptr without SSE2.
+  int (*build_C_chainL)(int nb, const int* k, const int* n, const std::int16_t* const* Q, const float* const* d,
+                        const double* const* H, double delta, float* C, int threads, char* err);
   void (*sgemm_nn)(const float* A, int M, int K, int lda, const float* B, int N, int ldb, float* Out, int ldo);
   int (*sumstat_block)(const float* U, int m, int k, const float* lambda, const int* typed, int nt, const float* z,
-                       const int* miss, int nm, float delta, float* zout, float* r2out, char* err);
+                       const int* miss, int nm, float delta, float* zout, float* info, char* err);
   // conditional weights of one block (la_kernel.cpp: cond_weight_block); doubles, column-major; returns the method
   int (*cond_weight_block)(const float* U, int m, int k, const float* lambda, const int* obs, int no, const int* miss,
                            int nm, const double* B, const double* Bk, int q, double delta, int slice, double* dout,
@@ -32,6 +42,20 @@ struct LaFns {
   float (*vi_dot_f16)(const std::uint16_t* v, const float* s, int k);
   void (*vi_axpy_f32)(float* s, const float* v, float a, int k);
   void (*vi_axpy_f16)(float* s, const std::uint16_t* v, float a, int k);
+  // Exact products of small integers (la_kernel.cpp): a column of K values (|value| <= 127) is held as
+  // ceil(K / igemm_rpw) int32 words of igemm_rpw values each (int8 quads with AVX-512 VNNI, int16 pairs
+  // otherwise), a buffer
+  // row-major over the columns (word (w, m) at X[w * ld + m]). igemm_pack writes the words of nj columns of rows
+  // values (V: column t at V + t * ldv) into X; igemm_tn: Out (M x N, ldo) = A' B over KW word rows, one serial
+  // call. The caller bounds K * 255 * max|B| below 2^31; A and B must be readable kIgemmPad columns past M and N
+  // (the values there are not used).
+  void (*igemm_pack)(const std::int16_t* V, int ldv, int nj, int rows, std::int32_t* X, int ld);
+  void (*igemm_tn)(const std::int32_t* A, int KW, int M, int lda, const std::int32_t* B, int N, int ldb,
+                   std::int32_t* Out, int ldo);
+  int igemm_rpw;
+  // Sum of the D nonzero fractions of the two sides above which the integer grid kernel (igemm_tn) beats popcounts
+  // plus the sparse D terms (geno.cpp: grid_pays), for X'X and for A'B; measured per instruction set (la_kernel.cpp).
+  double igemm_frac_xtx, igemm_frac_xty;
   const char* isa;
 };
 
@@ -42,6 +66,7 @@ extern const plink4r::LaFns plink4r_la_generic;
 #include <cpuid.h>
 extern const plink4r::LaFns plink4r_la_avx2;
 extern const plink4r::LaFns plink4r_la_avx512;
+extern const plink4r::LaFns plink4r_la_avx512vnni;
 #endif
 
 namespace plink4r {
@@ -53,12 +78,14 @@ inline const LaFns& pick_la() {
   __builtin_cpu_init();
   const bool a512 = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") &&
                     __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw");
-  // F16C (CPUID.1:ECX bit 29) comes with every AVX2 CPU; checked anyway since both SIMD copies are built with it
+  // F16C (CPUID.1:ECX bit 29) comes with every AVX2 CPU; checked anyway since the SIMD copies are built with it
   unsigned int ea = 0, eb = 0, ec = 0, ed = 0;
   const bool f16c = __get_cpuid(1, &ea, &eb, &ec, &ed) && (ec & (1u << 29));
+  const bool vnni = a512 && f16c && __builtin_cpu_supports("avx512vnni");
   const bool a2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && f16c;
-  if (a512 && (want.empty() || want == "avx512")) return plink4r_la_avx512;
-  if (a2 && (want.empty() || want == "avx512" || want == "avx2")) return plink4r_la_avx2;
+  if (vnni && (want.empty() || want == "avx512vnni")) return plink4r_la_avx512vnni;
+  if (a512 && f16c && (want.empty() || want == "avx512vnni" || want == "avx512")) return plink4r_la_avx512;
+  if (a2 && (want.empty() || want == "avx512vnni" || want == "avx512" || want == "avx2")) return plink4r_la_avx2;
 #endif
   return plink4r_la_generic;
 }
