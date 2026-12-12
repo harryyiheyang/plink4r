@@ -51,7 +51,8 @@
 #' @return An object of class `geno` with fields `n`, `p`, `snp` (the column names, `CHR:BP:A1:A2`), per column
 #'   `CHR` (integer chromosome code, see [geno_file()]), `BP`, `A1` (the counted allele), `A2` (the other allele),
 #'   `A1Freq` (observed frequency of `A1`), `row` (its row of [geno_file()]`$variants`), `flipped` (stored
-#'   value = 2 - file value) and `n_miss` (missing calls); per row `sample` (IID) and `fid`; `impute` (how the
+#'   value = 2 - file value), `ld_fill` (its missing cells hold an LD fill of [genotype_fill()]; see [geno_write()])
+#'   and `n_miss` (missing calls); per row `sample` (IID) and `fid`; `impute` (how the
 #'   missing cells are filled now: "median", "mean", "af", "ld" or "custom"), `scale`, `center`, `sd`, `dosage`
 #'   (whether the PGEN holds dosages), `dosage_nnz` (nonzero entries of the
 #'   int16 deviation D) and `file` = list(type, path). The rows of the missing cells are kept (see
@@ -77,7 +78,8 @@ geno_open <- function(bedfile = NULL, pgenfile = NULL, snp_vec = NULL, sample_ve
   X
 }
 
-# The one constructor of a geno object: per-column fields `cols` (snp, CHR, BP, A1, A2, row, flipped),
+# The one constructor of a geno object: per-column fields `cols` (snp, CHR, BP, A1, A2, row, flipped, ld_fill;
+# ld_fill FALSE when not given),
 # per-row fields `rows` (sample, fid); center, sd, n_miss and A1Freq come from the store.
 .geno_new <- function(ptr, cols, rows, impute, scale, threads, file = NULL) {
   info <- geno_info_cpp(ptr)
@@ -88,14 +90,14 @@ geno_open <- function(bedfile = NULL, pgenfile = NULL, snp_vec = NULL, sample_ve
                  A1Freq = info$af, sample = rows$sample,
                  impute = impute, scale = scale, center = info$mean, sd = info$sd, threads = threads,
                  dosage = isTRUE(info$dosage), dosage_nnz = info$dosage_nnz,
-                 row = cols$row, flipped = cols$flipped,
+                 row = cols$row, flipped = cols$flipped, ld_fill = if (is.null(cols$ld_fill)) rep(FALSE, p) else cols$ld_fill,
                  n_miss = info$n_miss, fid = rows$fid, file = file),
             class = "geno")
 }
 
 .geno_cols <- function(X, j = seq_len(X$p)) {
   list(snp = X$snp[j], CHR = X$CHR[j], BP = X$BP[j], A1 = X$A1[j], A2 = X$A2[j], row = X$row[j],
-       flipped = X$flipped[j])
+       flipped = X$flipped[j], ld_fill = if (is.null(X$ld_fill)) rep(FALSE, length(j)) else X$ld_fill[j])
 }
 
 .geno_index <- function(x, ids, alt_ids, arg) {

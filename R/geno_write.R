@@ -1,0 +1,94 @@
+# Writing a geno object to a genotype file: PGEN, BED or VCF.
+
+#' Write a geno object to a PGEN, BED or VCF file
+#'
+#' Writes the cells of `X` as they are stored now, one variant per column, with the counted allele `A1` as ALT
+#' (`.pvar`, VCF) or as the first allele of the `.bim` (column 5) and the other allele `A2` as REF / column 6, so that
+#' [geno_open()] reads the file back to the same columns (`CHR:BP:A1:A2`).
+#'
+#' An observed cell is written as stored: a hard call, or the dosage of a dosage PGEN on its 0.01 grid. A cell that
+#' was missing in the file is written with its current fill when `fill` covers its column, else as missing:
+#' - `"ld"` (default): the columns whose missing cells hold an LD fill of [genotype_fill()] (`X$ld_fill`); the other
+#'   columns' fills (median, mean, `af`, `const`) are not written;
+#' - `"all"`: every column, whatever its fill;
+#' - `"none"`: no column (the file's missing cells stay missing).
+#'
+#' Hard calls (`hard_call` = t): a value x is called k = round(x) in 0, 1, 2 when |x - k| <= t, else missing, the rule
+#' of plink2 `--hard-call-threshold t` (t = 0.1: the call k holds at least 0.9 of the dosage). Dosages
+#' (`dosage = TRUE`): x itself, clipped to [0, 2].
+#' - `"pgen"`: `<out>.pgen`, `.pvar`, `.psam`, a fixed-width PGEN (storage mode 0x02 with hard calls alone, 0x03 with
+#'   dosages in 1/16384 steps; plink2 reads both and `plink2 --pfile <out> --make-pgen` compresses them). A dosage
+#'   PGEN also stores a hard call per cell: by `hard_call`, or by 0.1 (plink2's default threshold) when it is `NULL`.
+#' - `"bed"`: `<out>.bed`, `.bim`, `.fam`; hard calls only (a BED holds no dosage), so `hard_call` is required.
+#' - `"vcf"`: `<out>.vcf.gz` in BGZF (`bcftools index` takes it), FORMAT `GT` (hard calls, unphased), `DS`
+#'   (dosages, up to 4 decimals) or `GT:DS`.
+#'
+#' @param X A `geno` object.
+#' @param out Output prefix (its folder must exist).
+#' @param format "pgen" (default), "bed" or "vcf".
+#' @param hard_call `NULL` (no hard calls) or the threshold t in [0, 0.5).
+#' @param dosage Write dosages; by default when `hard_call` is `NULL`.
+#' @param fill "ld", "all" or "none": the columns whose missing cells are written with their fill.
+#' @param id Variant IDs, one per column; `NULL` takes `X$snp`.
+#' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
+#' @param level zlib compression level of the VCF (1 to 9).
+#' @return Invisibly, a list: `files` (the paths written); `n_miss_call` and `n_miss_dosage`, per column the cells
+#'   written as missing hard calls and as missing dosages (`NULL` when that kind is not written).
+#' @export
+geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NULL, dosage = is.null(hard_call),
+                       fill = c("ld", "all", "none"), id = NULL, threads = X$threads, level = 6L) {
+  if (!inherits(X, "geno")) stop("X must be a geno object.", call. = FALSE)
+  format <- match.arg(format)
+  fill <- match.arg(fill)
+  if (!is.null(hard_call) && (!is.numeric(hard_call) || length(hard_call) != 1L || !is.finite(hard_call) ||
+                              hard_call < 0 || hard_call >= 0.5))
+    stop("hard_call must be NULL or one number in [0, 0.5).", call. = FALSE)
+  dosage <- isTRUE(dosage)
+  if (is.null(hard_call) && !dosage) stop("nothing to write: give hard_call, or dosage = TRUE.", call. = FALSE)
+  if (format == "bed" && dosage) stop("a BED file holds no dosages: give hard_call (and dosage = FALSE).", call. = FALSE)
+  if (!is.numeric(level) || length(level) != 1L || !level %in% 1:9) stop("level must be one of 1 to 9.", call. = FALSE)
+  if (!dir.exists(dirname(out))) stop("the folder of out does not exist: ", dirname(out), call. = FALSE)
+  id <- if (is.null(id)) X$snp else as.character(id)
+  if (length(id) != X$p) stop("id needs one entry per column.", call. = FALSE)
+  t_call <- if (!is.null(hard_call)) hard_call else if (format == "pgen") 0.1 else -1
+  wf <- switch(fill, ld = if (is.null(X$ld_fill)) rep(FALSE, X$p) else X$ld_fill, all = rep(TRUE, X$p),
+               none = rep(FALSE, X$p))
+  chr <- .chr_label(X$CHR)
+  fid <- if (is.null(X$fid)) X$sample else X$fid
+  hdr <- ""
+  ls <- character(0)
+  if (format == "pgen") {
+    files <- paste0(out, c(".pgen", ".pvar", ".psam"))
+    data.table::fwrite(data.table::data.table(`#CHROM` = chr, POS = X$BP, ID = id, REF = X$A2, ALT = X$A1),
+                       files[2L], sep = "\t", quote = FALSE)
+    data.table::fwrite(data.table::data.table(`#FID` = fid, IID = X$sample), files[3L], sep = "\t", quote = FALSE)
+  } else if (format == "bed") {
+    files <- paste0(out, c(".bed", ".bim", ".fam"))
+    data.table::fwrite(data.table::data.table(chr, id, 0L, X$BP, X$A1, X$A2), files[2L], sep = "\t", quote = FALSE,
+                       col.names = FALSE)
+    data.table::fwrite(data.table::data.table(fid, X$sample, 0L, 0L, 0L, -9L), files[3L], sep = "\t", quote = FALSE,
+                       col.names = FALSE)
+  } else {
+    files <- paste0(out, ".vcf.gz")
+    fmt <- paste(c(if (t_call >= 0) "GT", if (dosage) "DS"), collapse = ":")
+    hdr <- paste0(c("##fileformat=VCFv4.2", "##source=plink4r::geno_write", sprintf("##contig=<ID=%s>", unique(chr)),
+                    if (t_call >= 0) "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">",
+                    if (dosage) "##FORMAT=<ID=DS,Number=A,Type=Float,Description=\"Dosage of the ALT allele\">",
+                    paste(c("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", X$sample),
+                          collapse = "\t")), "\n", collapse = "")
+    ls <- paste(chr, X$BP, id, X$A2, X$A1, ".", ".", ".", fmt, sep = "\t")
+  }
+  res <- geno_write_cpp(X$ptr, path.expand(files[1L]), match(format, c("bed", "pgen", "vcf")) - 1L, t_call, dosage,
+                        as.logical(wf), hdr, ls, as.integer(level), .threads(threads))
+  invisible(list(files = files, n_miss_call = if (t_call >= 0) res$n_miss_call,
+                 n_miss_dosage = if (dosage) res$n_miss_dosage))
+}
+
+# Chromosome labels of the integer codes (see .chr_code): 1..22 as numbers, 23 X, 24 Y, 26 MT.
+.chr_label <- function(code) {
+  x <- as.character(code)
+  x[code %in% 23L] <- "X"
+  x[code %in% 24L] <- "Y"
+  x[code %in% 26L] <- "MT"
+  x
+}

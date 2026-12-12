@@ -97,6 +97,10 @@ geno_table_samples_cpp <- function(ptr) {
     .Call(`_plink4r_geno_table_samples_cpp`, ptr)
 }
 
+geno_write_cpp <- function(ptr, path, format, t, dosage, write_fill, header, line_start, level, threads) {
+    .Call(`_plink4r_geno_write_cpp`, ptr, path, format, t, dosage, write_fill, header, line_start, level, threads)
+}
+
 genotype_fill_chainD_cpp <- function(ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step) {
     invisible(.Call(`_plink4r_genotype_fill_chainD_cpp`, ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step))
 }

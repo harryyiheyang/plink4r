@@ -2021,6 +2021,20 @@ void geno_genovec(SEXP ptr, const std::vector<int>& cols, double step, std::vect
   n_out = static_cast<int>(n);
 }
 
+GenoView geno_view(SEXP ptr) {
+  Rcpp::XPtr<Geno> g(ptr);
+  return GenoView{g.get(), g->n, g->p};
+}
+
+void geno_column(const GenoView& v, std::size_t j, double* dst) {
+  const Geno& g = *static_cast<const Geno*>(v.g);
+  decode_rows<double>(g, j, 0, g.n, dst);
+}
+
+const std::vector<std::uint32_t>& geno_missing_rows(const GenoView& v, std::size_t j) {
+  return static_cast<const Geno*>(v.g)->M[j];
+}
+
 }  // namespace plink4r
 
 // C-callable entry points for other packages' C / C++ code (inst/include/plink4r_api.h; LinkingTo: plink4r): the C functions of

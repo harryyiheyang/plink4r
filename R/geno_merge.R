@@ -51,7 +51,8 @@ geno_merge <- function(..., sample = NULL, threads = 4L) {
   v_first <- which(!duplicated(v_all))
   f <- function(name, na) unlist(lapply(X, function(x) if (is.null(x[[name]])) rep(na, x$p) else x[[name]]), use.names = FALSE)[v_first]
   cols <- list(snp = f("snp", NA_character_), CHR = f("CHR", NA_integer_), BP = f("BP", NA_integer_),
-               A1 = f("A1", NA_character_), A2 = f("A2", NA_character_), row = f("row", NA_integer_), flipped = f("flipped", NA))
+               A1 = f("A1", NA_character_), A2 = f("A2", NA_character_), row = f("row", NA_integer_), flipped = f("flipped", NA),
+               ld_fill = f("ld_fill", FALSE))
   o <- order(cols$CHR, cols$BP, cols$A1, cols$A2, method = "radix")
   v_first <- v_first[o]
   C <- matrix(-1L, K, length(v_first)); R <- matrix(-1L, K, length(s_first))

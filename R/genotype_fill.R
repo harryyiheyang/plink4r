@@ -106,7 +106,9 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
 # Refill the missing cells of X through geno_fill_cpp, which computes the per-column value f: the observed mean (0
 # when every cell is missing), then af (anchored), then const; cells (CSR from .geno_cells_csr) win over all.
 # inplace only for an object nothing else references. ld_write(ptr), when given, writes the LD fills into the new
-# store after the per-column values and before the cells (so cells > LD > f).
+# store after the per-column values and before the cells (so cells > LD > f) and returns the columns it filled.
+# ld_fill of the result: TRUE for those columns, FALSE for the other refilled columns (`cols`, or all), unchanged
+# for the rest.
 .geno_refill <- function(X, af = NULL, const = NULL, cells = NULL, inplace = FALSE, impute = X$impute,
                          threads = X$threads, cols = NULL, ld_write = NULL) {
   p <- X$p
@@ -128,11 +130,14 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
     ptr <- geno_fill_cpp(X$ptr, TRUE, af, const, cols, cells$ptr, cells$i, cells$g, inplace, th)
   } else {
     ptr <- geno_fill_cpp(X$ptr, TRUE, af, const, cols, integer(0), integer(0), numeric(0), inplace, th)
-    ld_write(ptr)
+    ld_cols <- ld_write(ptr)
     if (length(cells$ptr))
       ptr <- geno_fill_cpp(ptr, FALSE, numeric(0), numeric(0), logical(0), cells$ptr, cells$i, cells$g, TRUE, th)
   }
-  .geno_new(ptr, .geno_cols(X), list(sample = X$sample, fid = X$fid), impute = impute, scale = X$scale,
+  cl <- .geno_cols(X)
+  cl$ld_fill <- cl$ld_fill & !(if (length(cols)) cols else rep(TRUE, p))
+  if (!is.null(ld_write)) cl$ld_fill[ld_cols] <- TRUE
+  .geno_new(ptr, cl, list(sample = X$sample, fid = X$fid), impute = impute, scale = X$scale,
             threads = X$threads, file = X$file)
 }
 
@@ -148,7 +153,9 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
 # genotype_fill_ld_cpp (that block); over >= 2 blocks (at most P$max_rows working rows) with K = sum k_t (ld_block_k_cpp)
 # <= m working rows and the int16 layout in every block -> genotype_fill_chainL_cpp (route L), else
 # genotype_fill_chainD_cpp (route D); both read every block first .. last and the H file of each consecutive pair.
+# Returns the columns (1-based) whose missing cells got an LD fill.
 .genotype_fill_ld <- function(ptr, al, ld_dir, use, af, cond, P) {
+  done <- integer(0)
   if (!is.null(af)) {  # anchors are frequencies of the counted allele; the panel column is in panel orientation
     pa <- as.numeric(af)[al$vi + 1L]
     ok <- is.finite(pa)
@@ -177,6 +184,7 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
         w <- w[inc]
       }
       if (!nrow(w)) stop("no SNP of ", at, " found in the geno object", call. = FALSE)
+      done <- c(done, w$vi[w$vi %in% keep] + 1L)
       bl <- seq(min(w$Block), max(w$Block))
       ef <- .ld_block_file(ld_dir, bl)
       wa <- ifelse(w$sign > 0, w$A1Freq, 1 - w$A1Freq)
@@ -195,7 +203,7 @@ genotype_fill <- function(x, af = NULL, ld = NULL, const = NULL, cells = NULL, s
            as.integer(w$Index), P$dosage_step)
     }
   }
-  invisible(NULL)
+  sort(unique(done))
 }
 
 # Per-cell fills cl = data.frame(j = column, IID, g) as CSR over the rows of X: cells matched by IID, unmatched

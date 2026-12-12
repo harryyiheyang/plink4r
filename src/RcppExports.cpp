@@ -352,6 +352,26 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// geno_write_cpp
+Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool dosage, Rcpp::LogicalVector write_fill, std::string header, Rcpp::CharacterVector line_start, int level, int threads);
+RcppExport SEXP _plink4r_geno_write_cpp(SEXP ptrSEXP, SEXP pathSEXP, SEXP formatSEXP, SEXP tSEXP, SEXP dosageSEXP, SEXP write_fillSEXP, SEXP headerSEXP, SEXP line_startSEXP, SEXP levelSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< std::string >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< int >::type format(formatSEXP);
+    Rcpp::traits::input_parameter< double >::type t(tSEXP);
+    Rcpp::traits::input_parameter< bool >::type dosage(dosageSEXP);
+    Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type write_fill(write_fillSEXP);
+    Rcpp::traits::input_parameter< std::string >::type header(headerSEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type line_start(line_startSEXP);
+    Rcpp::traits::input_parameter< int >::type level(levelSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(geno_write_cpp(ptr, path, format, t, dosage, write_fill, header, line_start, level, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // genotype_fill_chainD_cpp
 void genotype_fill_chainD_cpp(SEXP ptr, Rcpp::IntegerVector var_idx, Rcpp::CharacterVector eigen_files, Rcpp::CharacterVector h_files, Rcpp::NumericVector af, Rcpp::IntegerVector sign, double thresh, double delta, double anchor_min_miss, Rcpp::LogicalVector keep_row, int threads, int nb_people, double mem_gb, Rcpp::IntegerVector block, Rcpp::IntegerVector rows, double dosage_step);
 RcppExport SEXP _plink4r_genotype_fill_chainD_cpp(SEXP ptrSEXP, SEXP var_idxSEXP, SEXP eigen_filesSEXP, SEXP h_filesSEXP, SEXP afSEXP, SEXP signSEXP, SEXP threshSEXP, SEXP deltaSEXP, SEXP anchor_min_missSEXP, SEXP keep_rowSEXP, SEXP threadsSEXP, SEXP nb_peopleSEXP, SEXP mem_gbSEXP, SEXP blockSEXP, SEXP rowsSEXP, SEXP dosage_stepSEXP) {
@@ -689,6 +709,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_geno_table_open_cpp", (DL_FUNC) &_plink4r_geno_table_open_cpp, 4},
     {"_plink4r_geno_table_variants_cpp", (DL_FUNC) &_plink4r_geno_table_variants_cpp, 1},
     {"_plink4r_geno_table_samples_cpp", (DL_FUNC) &_plink4r_geno_table_samples_cpp, 1},
+    {"_plink4r_geno_write_cpp", (DL_FUNC) &_plink4r_geno_write_cpp, 10},
     {"_plink4r_genotype_fill_chainD_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainD_cpp, 16},
     {"_plink4r_genotype_fill_chainL_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainL_cpp, 16},
     {"_plink4r_genotype_fill_ld_cpp", (DL_FUNC) &_plink4r_genotype_fill_ld_cpp, 14},

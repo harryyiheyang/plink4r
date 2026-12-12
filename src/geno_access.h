@@ -25,6 +25,21 @@ void geno_genovec(SEXP ptr, const std::vector<int>& cols, double step, std::vect
 void geno_write_cells(SEXP ptr, const std::vector<int>& cols, const std::vector<std::size_t>& off,
                       const std::vector<std::uint32_t>& rows, const std::vector<double>& vals, int threads);
 
+// A read-only view of the geno object ptr: taken on the main thread (it touches R), then usable from any
+// thread while the object lives and nobody changes it.
+struct GenoView {
+  const void* g;
+  std::size_t n, p;
+};
+GenoView geno_view(SEXP ptr);
+
+// Column j (0-based) of the view as stored (H + D, the counted allele), all n rows into dst; a missing cell
+// gives its current fill.
+void geno_column(const GenoView& v, std::size_t j, double* dst);
+
+// Rows (0-based, ascending) of the cells of column j that were missing in the file.
+const std::vector<std::uint32_t>& geno_missing_rows(const GenoView& v, std::size_t j);
+
 }  // namespace plink4r
 
 #endif
