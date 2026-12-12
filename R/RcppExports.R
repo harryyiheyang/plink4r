@@ -105,8 +105,8 @@ geno_write_pgen_cpp <- function(ptr, path, t, dosage, write_fill, block, threads
     .Call(`_plink4r_geno_write_pgen_cpp`, ptr, path, t, dosage, write_fill, block, threads)
 }
 
-geno_write_vcf_cpp <- function(ptr, path, t, dosage, write_fill, header, line_start, level, ds_digits, block, threads) {
-    .Call(`_plink4r_geno_write_vcf_cpp`, ptr, path, t, dosage, write_fill, header, line_start, level, ds_digits, block, threads)
+geno_write_vcf_cpp <- function(ptr, path, t, dosage, write_fill, ac_an, header, line_start, fmt, level, ds_digits, block, threads) {
+    .Call(`_plink4r_geno_write_vcf_cpp`, ptr, path, t, dosage, write_fill, ac_an, header, line_start, fmt, level, ds_digits, block, threads)
 }
 
 genotype_fill_chainD_cpp <- function(ptr, var_idx, eigen_files, h_files, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, block, rows, dosage_step) {

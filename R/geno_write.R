@@ -21,7 +21,9 @@
 #'   dosage PGEN also stores a hard call per cell: by `hard_call`, or by `pgen_hard_call` when it is `NULL`.
 #' - `"bed"`: `<out>.bed`, `.bim`, `.fam`; hard calls only (a BED holds no dosage), so `hard_call` is required.
 #' - `"vcf"`: `<out>.vcf.gz` in BGZF (`bcftools index` takes it), FORMAT `GT` (hard calls, unphased), `DS`
-#'   (dosages, at most `ds_digits` decimals) or `GT:DS`.
+#'   (dosages, at most `ds_digits` decimals) or `GT:DS`. With `GT` and `ac_an = TRUE`, INFO carries `AC` (ALT alleles
+#'   in the called genotypes) and `AN` (alleles in the called genotypes), as `bcftools +fill-tags -t AC,AN` sets them;
+#'   without `GT` INFO is `.`.
 #'
 #' @param X A `geno` object.
 #' @param out Output prefix (its folder must exist).
@@ -35,13 +37,14 @@
 #' @param pgen_hard_call The hard-call threshold of the hard calls a dosage PGEN stores alongside its dosages when
 #'   `hard_call` is `NULL` (0.1: plink2's default `--hard-call-threshold`).
 #' @param ds_digits Decimals of a VCF `DS` value, at most (1 to 9).
+#' @param ac_an VCF with `GT`: write INFO `AC` and `AN`.
 #' @param block Variants whose records are computed in parallel at a time (then written in order).
 #' @return Invisibly, a list: `files` (the paths written); `n_miss_call` and `n_miss_dosage`, per column the cells
 #'   written as missing hard calls and as missing dosages (`NULL` when that kind is not written).
 #' @export
 geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NULL, dosage = is.null(hard_call),
                        fill = c("ld", "all", "none"), id = NULL, threads = X$threads, level = 6L,
-                       pgen_hard_call = 0.1, ds_digits = 4L, block = 64L) {
+                       pgen_hard_call = 0.1, ds_digits = 4L, ac_an = TRUE, block = 64L) {
   if (!inherits(X, "geno")) stop("X must be a geno object.", call. = FALSE)
   format <- match.arg(format)
   fill <- match.arg(fill)
@@ -55,6 +58,7 @@ geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NUL
   if (!is.numeric(pgen_hard_call) || length(pgen_hard_call) != 1L || !is.finite(pgen_hard_call) || pgen_hard_call < 0 ||
       pgen_hard_call >= 0.5) stop("pgen_hard_call must be one number in [0, 0.5).", call. = FALSE)
   if (!is.numeric(ds_digits) || length(ds_digits) != 1L || !ds_digits %in% 1:9) stop("ds_digits must be one of 1 to 9.", call. = FALSE)
+  if (!is.logical(ac_an) || length(ac_an) != 1L || is.na(ac_an)) stop("ac_an must be TRUE or FALSE.", call. = FALSE)
   if (!is.numeric(block) || length(block) != 1L || !is.finite(block) || block < 1) stop("block must be one number >= 1.", call. = FALSE)
   if (!dir.exists(dirname(out))) stop("the folder of out does not exist: ", dirname(out), call. = FALSE)
   id <- if (is.null(id)) X$snp else as.character(id)
@@ -79,17 +83,20 @@ geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NUL
     files <- paste0(out, ".vcf.gz")
     fmt <- paste(c(if (t_call >= 0) "GT", if (dosage) "DS"), collapse = ":")
     hdr <- paste0(c("##fileformat=VCFv4.2", "##source=plink4r::geno_write", sprintf("##contig=<ID=%s>", unique(chr)),
+                    if (t_call >= 0 && ac_an) c(
+                      "##INFO=<ID=AC,Number=A,Type=Integer,Description=\"Allele count in genotypes\">",
+                      "##INFO=<ID=AN,Number=1,Type=Integer,Description=\"Total number of alleles in called genotypes\">"),
                     if (t_call >= 0) "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">",
                     if (dosage) "##FORMAT=<ID=DS,Number=A,Type=Float,Description=\"Dosage of the ALT allele\">",
                     paste(c("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", X$sample),
                           collapse = "\t")), "\n", collapse = "")
-    ls <- paste(chr, X$BP, id, X$A2, X$A1, ".", ".", ".", fmt, sep = "\t")
+    ls <- paste(chr, X$BP, id, X$A2, X$A1, ".", ".", sep = "\t")
   }
   path <- path.expand(files[1L])
   res <- switch(format,
     pgen = geno_write_pgen_cpp(X$ptr, path, t_call, dosage, as.logical(wf), as.integer(block), .threads(threads)),
     bed = geno_write_bed_cpp(X$ptr, path, t_call, as.logical(wf), as.integer(block), .threads(threads)),
-    vcf = geno_write_vcf_cpp(X$ptr, path, t_call, dosage, as.logical(wf), hdr, ls, as.integer(level),
+    vcf = geno_write_vcf_cpp(X$ptr, path, t_call, dosage, as.logical(wf), ac_an, hdr, ls, fmt, as.integer(level),
                              as.integer(ds_digits), as.integer(block), .threads(threads)))
   invisible(list(files = files, n_miss_call = if (t_call >= 0) res$n_miss_call,
                  n_miss_dosage = if (dosage) res$n_miss_dosage))
