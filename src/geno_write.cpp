@@ -1,7 +1,6 @@
 // geno_write_cpp(): the stored cells of a geno object written variant by variant as the genotype part of a PLINK 1
-// .bed, of a PLINK 2 .pgen in a fixed-width storage mode of the PGEN spec (pgenlib/pgenlib_misc.h: 0x02 hard calls,
-// 0x03 hard calls + unphased dosages, "designed to be easy to write"), or as the records of a VCF in BGZF blocks. The
-// text tables (.bim / .fam, .pvar / .psam), the VCF header and the start of each VCF line come from R (geno_write()).
+// .bed or as the records of a VCF in BGZF blocks (PGEN: geno_write_pgen.cpp, pgenlib's writer). The text tables
+// (.bim / .fam), the VCF header and the start of each VCF line come from R (geno_write()).
 #include <Rcpp.h>
 #include <zlib.h>
 #include <algorithm>
@@ -12,51 +11,34 @@
 #include <limits>
 #include <string>
 #include <vector>
-#include "geno_access.h"
+#include "geno_write_cell.h"
 #include "resources.h"
 
 namespace {
 
-enum Format { kBed = 0, kPgen = 1, kVcf = 2 };
+enum Format { kBed = 0, kVcf = 2 };
 
-// Hard call of a cell value x under threshold t: k = round(x) within 0..2 when |x - k| <= t, else 3 (missing);
-// x NaN (a missing cell written as missing) or t < 0 (no hard calls) give 3.
-inline unsigned hard_call(double x, double t) {
-  if (t < 0 || std::isnan(x)) return 3u;
-  const double k = std::min(2.0, std::max(0.0, std::floor(x + 0.5)));
-  return std::fabs(x - k) <= t + 1e-9 ? static_cast<unsigned>(k) : 3u;
-}
-
-// Dosage of x in 1/16384 steps per allele, clipped to [0, 2] (0..32768); 65535 = missing.
-inline std::uint16_t dosage16(double x) {
-  if (std::isnan(x)) return 65535u;
-  return static_cast<std::uint16_t>(std::lround(std::min(2.0, std::max(0.0, x)) * 16384.0));
-}
-
-// x clipped to [0, 2] as text with at most 4 decimals, trailing zeros dropped; "." when missing.
-inline void put_ds(std::string& s, double x) {
+// x clipped to [0, 2] as text with at most `digits` decimals (1..9), trailing zeros dropped; "." when missing.
+inline void put_ds(std::string& s, double x, int digits) {
   if (std::isnan(x)) {
     s.push_back('.');
     return;
   }
-  const long m = std::lround(std::min(2.0, std::max(0.0, x)) * 1e4);
-  s.push_back(static_cast<char>('0' + m / 10000));
-  int f = static_cast<int>(m % 10000);
+  long scale = 1;
+  for (int k = 0; k < digits; ++k) scale *= 10;
+  const long m = std::lround(std::min(2.0, std::max(0.0, x)) * static_cast<double>(scale));
+  s.push_back(static_cast<char>('0' + m / scale));
+  long f = m % scale;
   if (!f) return;
-  char d[4];
-  for (int k = 3; k >= 0; --k) {
+  char d[9];
+  for (int k = digits - 1; k >= 0; --k) {
     d[k] = static_cast<char>('0' + f % 10);
     f /= 10;
   }
-  int e = 4;
+  int e = digits;
   while (d[e - 1] == '0') --e;
   s.push_back('.');
   s.append(d, e);
-}
-
-inline void put_u16(std::string& s, unsigned v) {
-  s.push_back(static_cast<char>(v & 0xffu));
-  s.push_back(static_cast<char>((v >> 8) & 0xffu));
 }
 
 inline void put_u32(std::string& s, std::uint32_t v) {
@@ -108,20 +90,24 @@ const unsigned char kBgzfEof[28] = {31, 139, 8, 4, 0, 0, 0, 0, 0, 255, 6, 0, 66,
 
 }  // namespace
 
-// ptr: the geno object; path: the .bed / .pgen / .vcf.gz to write; format 0 bed, 1 pgen, 2 vcf; t: hard-call
-// threshold (< 0: none); dosage: write dosages (pgen: mode 0x03, the hard calls by t as well; vcf: DS); write_fill: per
+// ptr: the geno object; path: the .bed / .vcf.gz to write; format 0 bed, 2 vcf; t: hard-call threshold (< 0:
+// none); dosage: write dosages (vcf: DS, with ds_digits decimals at most); write_fill: per
 // column, whether its missing cells are written with their fill (else missing); header: the VCF header (vcf);
-// line_start: per column, the VCF line up to FORMAT (vcf); level: zlib level (vcf). Returns per column the cells
+// line_start: per column, the VCF line up to FORMAT (vcf); level: zlib level (vcf); block: variants per parallel
+// batch. Returns per column the cells
 // written as missing hard calls and as missing dosages.
 // [[Rcpp::export]]
 Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool dosage, Rcpp::LogicalVector write_fill,
-                          std::string header, Rcpp::CharacterVector line_start, int level, int threads) {
+                          std::string header, Rcpp::CharacterVector line_start, int level, int ds_digits, int block,
+                          int threads) {
   const plink4r::GenoView v = plink4r::geno_view(ptr);
   const std::size_t n = v.n, p = v.p, sb = (n + 3) / 4;
   threads = plink4r::resolve_threads(threads);
   if (static_cast<std::size_t>(write_fill.size()) != p) Rcpp::stop("write_fill needs one entry per column.");
   if (format == kBed && (t < 0 || dosage)) Rcpp::stop("a BED file takes hard calls only.");
-  if (format == kPgen && t < 0) Rcpp::stop("a PGEN file needs the hard-call threshold.");
+  if (format != kBed && format != kVcf) Rcpp::stop("geno_write_cpp writes BED or VCF.");
+  if (ds_digits < 1 || ds_digits > 9) Rcpp::stop("ds_digits must be 1 to 9.");
+  if (block < 1) Rcpp::stop("block must be at least 1.");
   if (format == kVcf && static_cast<std::size_t>(line_start.size()) != p) Rcpp::stop("line_start needs one entry per column.");
   if (p > std::numeric_limits<std::uint32_t>::max() || n > std::numeric_limits<std::uint32_t>::max())
     Rcpp::stop("too many variants or samples for one file.");
@@ -143,12 +129,6 @@ Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool
     std::string h;
     if (format == kBed) {
       h = std::string("\x6c\x1b\x01", 3);
-    } else if (format == kPgen) {
-      h = std::string("\x6c\x1b", 2);
-      h.push_back(dosage ? '\x03' : '\x02');
-      put_u32(h, static_cast<std::uint32_t>(p));
-      put_u32(h, static_cast<std::uint32_t>(n));
-      h.push_back('\0');  // header control byte: nonref flags not stored (REF = the file's A2)
     } else if (!bgzf_append(header.data(), header.size(), level, h)) {
       std::fclose(f);
       Rcpp::stop("zlib failed on the VCF header.");
@@ -159,7 +139,7 @@ Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool
   static const char* const kGt[4] = {"0/0", "0/1", "1/1", "./."};
   Rcpp::NumericVector nm_call(p, NA_REAL), nm_dos(p, NA_REAL);
   std::vector<double> c_call(p, 0.0), c_dos(p, 0.0);
-  const std::size_t B = std::max<std::size_t>(1, 4 * static_cast<std::size_t>(threads));
+  const std::size_t B = std::min<std::size_t>(static_cast<std::size_t>(block), std::max<std::size_t>(p, 1));
   std::vector<std::string> rec(B);
   for (std::size_t j0 = 0; j0 < p && ok; j0 += B) {
     const std::size_t nb = std::min(B, p - j0);
@@ -173,39 +153,29 @@ Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool
         const std::size_t j = j0 + static_cast<std::size_t>(bb);
         std::string& r = rec[static_cast<std::size_t>(bb)];
         r.clear();
-        plink4r::geno_column(v, j, x.data());
-        if (!wf[j]) for (std::uint32_t i : plink4r::geno_missing_rows(v, j)) x[i] = std::numeric_limits<double>::quiet_NaN();
+        plink4r::geno_write_column(v, j, wf[j] != 0, x.data());
         std::size_t mc = 0, md = 0;
-        if (format == kBed || format == kPgen) {
+        if (format == kBed) {
           r.assign(sb, '\0');
           for (std::size_t i = 0; i < n; ++i) {
-            const unsigned k = hard_call(x[i], t);
+            const unsigned k = plink4r::hard_call(x[i], t);
             mc += k == 3u;
-            const unsigned code = format == kBed ? kBedCode[k] : k;
-            r[i >> 2] = static_cast<char>(static_cast<unsigned char>(r[i >> 2]) | (code << (2 * (i & 3u))));
-          }
-          if (format == kPgen && dosage) {
-            r.reserve(sb + 2 * n);
-            for (std::size_t i = 0; i < n; ++i) {
-              const std::uint16_t d = dosage16(x[i]);
-              md += d == 65535u;
-              put_u16(r, d);
-            }
+            r[i >> 2] = static_cast<char>(static_cast<unsigned char>(r[i >> 2]) | (kBedCode[k] << (2 * (i & 3u))));
           }
         } else {
           text.assign(ls[j]);
-          text.reserve(ls[j].size() + n * ((gt ? 4 : 0) + (dosage ? 7 : 0)) + 1);
+          text.reserve(ls[j].size() + n * ((gt ? 4 : 0) + (dosage ? 3 + ds_digits : 0)) + 1);
           for (std::size_t i = 0; i < n; ++i) {
             text.push_back('\t');
             if (gt) {
-              const unsigned k = hard_call(x[i], t);
+              const unsigned k = plink4r::hard_call(x[i], t);
               mc += k == 3u;
               text.append(kGt[k], 3);
               if (dosage) text.push_back(':');
             }
             if (dosage) {
               md += std::isnan(x[i]);
-              put_ds(text, x[i]);
+              put_ds(text, x[i], ds_digits);
             }
           }
           text.push_back('\n');

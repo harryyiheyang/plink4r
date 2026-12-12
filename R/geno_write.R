@@ -16,12 +16,12 @@
 #' Hard calls (`hard_call` = t): a value x is called k = round(x) in 0, 1, 2 when |x - k| <= t, else missing, the rule
 #' of plink2 `--hard-call-threshold t` (t = 0.1: the call k holds at least 0.9 of the dosage). Dosages
 #' (`dosage = TRUE`): x itself, clipped to [0, 2].
-#' - `"pgen"`: `<out>.pgen`, `.pvar`, `.psam`, a fixed-width PGEN (storage mode 0x02 with hard calls alone, 0x03 with
-#'   dosages in 1/16384 steps; plink2 reads both and `plink2 --pfile <out> --make-pgen` compresses them). A dosage
-#'   PGEN also stores a hard call per cell: by `hard_call`, or by 0.1 (plink2's default threshold) when it is `NULL`.
+#' - `"pgen"`: `<out>.pgen`, `.pvar`, `.psam`, written by pgenlib's own writer (the one plink2 uses): a standard
+#'   compressed PGEN, with dosages (1/16384 steps) stored only for the cells whose value is not a whole genotype. A
+#'   dosage PGEN also stores a hard call per cell: by `hard_call`, or by `pgen_hard_call` when it is `NULL`.
 #' - `"bed"`: `<out>.bed`, `.bim`, `.fam`; hard calls only (a BED holds no dosage), so `hard_call` is required.
 #' - `"vcf"`: `<out>.vcf.gz` in BGZF (`bcftools index` takes it), FORMAT `GT` (hard calls, unphased), `DS`
-#'   (dosages, up to 4 decimals) or `GT:DS`.
+#'   (dosages, at most `ds_digits` decimals) or `GT:DS`.
 #'
 #' @param X A `geno` object.
 #' @param out Output prefix (its folder must exist).
@@ -32,11 +32,16 @@
 #' @param id Variant IDs, one per column; `NULL` takes `X$snp`.
 #' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
 #' @param level zlib compression level of the VCF (1 to 9).
+#' @param pgen_hard_call The hard-call threshold of the hard calls a dosage PGEN stores alongside its dosages when
+#'   `hard_call` is `NULL` (0.1: plink2's default `--hard-call-threshold`).
+#' @param ds_digits Decimals of a VCF `DS` value, at most (1 to 9).
+#' @param block Variants whose records are computed in parallel at a time (then written in order).
 #' @return Invisibly, a list: `files` (the paths written); `n_miss_call` and `n_miss_dosage`, per column the cells
 #'   written as missing hard calls and as missing dosages (`NULL` when that kind is not written).
 #' @export
 geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NULL, dosage = is.null(hard_call),
-                       fill = c("ld", "all", "none"), id = NULL, threads = X$threads, level = 6L) {
+                       fill = c("ld", "all", "none"), id = NULL, threads = X$threads, level = 6L,
+                       pgen_hard_call = 0.1, ds_digits = 4L, block = 64L) {
   if (!inherits(X, "geno")) stop("X must be a geno object.", call. = FALSE)
   format <- match.arg(format)
   fill <- match.arg(fill)
@@ -47,10 +52,14 @@ geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NUL
   if (is.null(hard_call) && !dosage) stop("nothing to write: give hard_call, or dosage = TRUE.", call. = FALSE)
   if (format == "bed" && dosage) stop("a BED file holds no dosages: give hard_call (and dosage = FALSE).", call. = FALSE)
   if (!is.numeric(level) || length(level) != 1L || !level %in% 1:9) stop("level must be one of 1 to 9.", call. = FALSE)
+  if (!is.numeric(pgen_hard_call) || length(pgen_hard_call) != 1L || !is.finite(pgen_hard_call) || pgen_hard_call < 0 ||
+      pgen_hard_call >= 0.5) stop("pgen_hard_call must be one number in [0, 0.5).", call. = FALSE)
+  if (!is.numeric(ds_digits) || length(ds_digits) != 1L || !ds_digits %in% 1:9) stop("ds_digits must be one of 1 to 9.", call. = FALSE)
+  if (!is.numeric(block) || length(block) != 1L || !is.finite(block) || block < 1) stop("block must be one number >= 1.", call. = FALSE)
   if (!dir.exists(dirname(out))) stop("the folder of out does not exist: ", dirname(out), call. = FALSE)
   id <- if (is.null(id)) X$snp else as.character(id)
   if (length(id) != X$p) stop("id needs one entry per column.", call. = FALSE)
-  t_call <- if (!is.null(hard_call)) hard_call else if (format == "pgen") 0.1 else -1
+  t_call <- if (!is.null(hard_call)) hard_call else if (format == "pgen") pgen_hard_call else -1
   wf <- switch(fill, ld = if (is.null(X$ld_fill)) rep(FALSE, X$p) else X$ld_fill, all = rep(TRUE, X$p),
                none = rep(FALSE, X$p))
   chr <- .chr_label(X$CHR)
@@ -78,8 +87,12 @@ geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NUL
                           collapse = "\t")), "\n", collapse = "")
     ls <- paste(chr, X$BP, id, X$A2, X$A1, ".", ".", ".", fmt, sep = "\t")
   }
-  res <- geno_write_cpp(X$ptr, path.expand(files[1L]), match(format, c("bed", "pgen", "vcf")) - 1L, t_call, dosage,
-                        as.logical(wf), hdr, ls, as.integer(level), .threads(threads))
+  res <- if (format == "pgen") {
+    geno_write_pgen_cpp(X$ptr, path.expand(files[1L]), t_call, dosage, as.logical(wf), as.integer(block), .threads(threads))
+  } else {
+    geno_write_cpp(X$ptr, path.expand(files[1L]), match(format, c("bed", "pgen", "vcf")) - 1L, t_call, dosage,
+                   as.logical(wf), hdr, ls, as.integer(level), as.integer(ds_digits), as.integer(block), .threads(threads))
+  }
   invisible(list(files = files, n_miss_call = if (t_call >= 0) res$n_miss_call,
                  n_miss_dosage = if (dosage) res$n_miss_dosage))
 }
