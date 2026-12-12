@@ -352,25 +352,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// geno_write_cpp
-Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool dosage, Rcpp::LogicalVector write_fill, std::string header, Rcpp::CharacterVector line_start, int level, int ds_digits, int block, int threads);
-RcppExport SEXP _plink4r_geno_write_cpp(SEXP ptrSEXP, SEXP pathSEXP, SEXP formatSEXP, SEXP tSEXP, SEXP dosageSEXP, SEXP write_fillSEXP, SEXP headerSEXP, SEXP line_startSEXP, SEXP levelSEXP, SEXP ds_digitsSEXP, SEXP blockSEXP, SEXP threadsSEXP) {
+// geno_write_bed_cpp
+Rcpp::List geno_write_bed_cpp(SEXP ptr, std::string path, double t, Rcpp::LogicalVector write_fill, int block, int threads);
+RcppExport SEXP _plink4r_geno_write_bed_cpp(SEXP ptrSEXP, SEXP pathSEXP, SEXP tSEXP, SEXP write_fillSEXP, SEXP blockSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
     Rcpp::traits::input_parameter< std::string >::type path(pathSEXP);
-    Rcpp::traits::input_parameter< int >::type format(formatSEXP);
     Rcpp::traits::input_parameter< double >::type t(tSEXP);
-    Rcpp::traits::input_parameter< bool >::type dosage(dosageSEXP);
     Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type write_fill(write_fillSEXP);
-    Rcpp::traits::input_parameter< std::string >::type header(headerSEXP);
-    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type line_start(line_startSEXP);
-    Rcpp::traits::input_parameter< int >::type level(levelSEXP);
-    Rcpp::traits::input_parameter< int >::type ds_digits(ds_digitsSEXP);
     Rcpp::traits::input_parameter< int >::type block(blockSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
-    rcpp_result_gen = Rcpp::wrap(geno_write_cpp(ptr, path, format, t, dosage, write_fill, header, line_start, level, ds_digits, block, threads));
+    rcpp_result_gen = Rcpp::wrap(geno_write_bed_cpp(ptr, path, t, write_fill, block, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -388,6 +382,27 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type block(blockSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     rcpp_result_gen = Rcpp::wrap(geno_write_pgen_cpp(ptr, path, t, dosage, write_fill, block, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// geno_write_vcf_cpp
+Rcpp::List geno_write_vcf_cpp(SEXP ptr, std::string path, double t, bool dosage, Rcpp::LogicalVector write_fill, std::string header, Rcpp::CharacterVector line_start, int level, int ds_digits, int block, int threads);
+RcppExport SEXP _plink4r_geno_write_vcf_cpp(SEXP ptrSEXP, SEXP pathSEXP, SEXP tSEXP, SEXP dosageSEXP, SEXP write_fillSEXP, SEXP headerSEXP, SEXP line_startSEXP, SEXP levelSEXP, SEXP ds_digitsSEXP, SEXP blockSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< std::string >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< double >::type t(tSEXP);
+    Rcpp::traits::input_parameter< bool >::type dosage(dosageSEXP);
+    Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type write_fill(write_fillSEXP);
+    Rcpp::traits::input_parameter< std::string >::type header(headerSEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type line_start(line_startSEXP);
+    Rcpp::traits::input_parameter< int >::type level(levelSEXP);
+    Rcpp::traits::input_parameter< int >::type ds_digits(ds_digitsSEXP);
+    Rcpp::traits::input_parameter< int >::type block(blockSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(geno_write_vcf_cpp(ptr, path, t, dosage, write_fill, header, line_start, level, ds_digits, block, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -728,8 +743,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_geno_table_open_cpp", (DL_FUNC) &_plink4r_geno_table_open_cpp, 4},
     {"_plink4r_geno_table_variants_cpp", (DL_FUNC) &_plink4r_geno_table_variants_cpp, 1},
     {"_plink4r_geno_table_samples_cpp", (DL_FUNC) &_plink4r_geno_table_samples_cpp, 1},
-    {"_plink4r_geno_write_cpp", (DL_FUNC) &_plink4r_geno_write_cpp, 12},
+    {"_plink4r_geno_write_bed_cpp", (DL_FUNC) &_plink4r_geno_write_bed_cpp, 6},
     {"_plink4r_geno_write_pgen_cpp", (DL_FUNC) &_plink4r_geno_write_pgen_cpp, 7},
+    {"_plink4r_geno_write_vcf_cpp", (DL_FUNC) &_plink4r_geno_write_vcf_cpp, 11},
     {"_plink4r_genotype_fill_chainD_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainD_cpp, 16},
     {"_plink4r_genotype_fill_chainL_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainL_cpp, 16},
     {"_plink4r_genotype_fill_ld_cpp", (DL_FUNC) &_plink4r_genotype_fill_ld_cpp, 14},

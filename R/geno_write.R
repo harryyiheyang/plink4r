@@ -64,8 +64,6 @@ geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NUL
                none = rep(FALSE, X$p))
   chr <- .chr_label(X$CHR)
   fid <- if (is.null(X$fid)) X$sample else X$fid
-  hdr <- ""
-  ls <- character(0)
   if (format == "pgen") {
     files <- paste0(out, c(".pgen", ".pvar", ".psam"))
     data.table::fwrite(data.table::data.table(`#CHROM` = chr, POS = X$BP, ID = id, REF = X$A2, ALT = X$A1),
@@ -87,12 +85,12 @@ geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NUL
                           collapse = "\t")), "\n", collapse = "")
     ls <- paste(chr, X$BP, id, X$A2, X$A1, ".", ".", ".", fmt, sep = "\t")
   }
-  res <- if (format == "pgen") {
-    geno_write_pgen_cpp(X$ptr, path.expand(files[1L]), t_call, dosage, as.logical(wf), as.integer(block), .threads(threads))
-  } else {
-    geno_write_cpp(X$ptr, path.expand(files[1L]), match(format, c("bed", "pgen", "vcf")) - 1L, t_call, dosage,
-                   as.logical(wf), hdr, ls, as.integer(level), as.integer(ds_digits), as.integer(block), .threads(threads))
-  }
+  path <- path.expand(files[1L])
+  res <- switch(format,
+    pgen = geno_write_pgen_cpp(X$ptr, path, t_call, dosage, as.logical(wf), as.integer(block), .threads(threads)),
+    bed = geno_write_bed_cpp(X$ptr, path, t_call, as.logical(wf), as.integer(block), .threads(threads)),
+    vcf = geno_write_vcf_cpp(X$ptr, path, t_call, dosage, as.logical(wf), hdr, ls, as.integer(level),
+                             as.integer(ds_digits), as.integer(block), .threads(threads)))
   invisible(list(files = files, n_miss_call = if (t_call >= 0) res$n_miss_call,
                  n_miss_dosage = if (dosage) res$n_miss_dosage))
 }

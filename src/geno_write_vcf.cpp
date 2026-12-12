@@ -1,6 +1,7 @@
-// geno_write_cpp(): the stored cells of a geno object written variant by variant as the genotype part of a PLINK 1
-// .bed or as the records of a VCF in BGZF blocks (PGEN: geno_write_pgen.cpp, pgenlib's writer). The text tables
-// (.bim / .fam), the VCF header and the start of each VCF line come from R (geno_write()).
+// geno_write_vcf_cpp(): the stored cells of a geno object written as the records of a VCF in BGZF blocks (bgzip's
+// layout, so bcftools index takes the file): FORMAT GT (hard calls, unphased), DS (dosages) or GT:DS. The header and
+// the start of each line (CHROM .. FORMAT) come from R (geno_write()). The records of a batch of variants are
+// compressed in parallel and written in order. BGZF by zlib: pgenlib's own BGZF writer needs libdeflate and threads.
 #include <Rcpp.h>
 #include <zlib.h>
 #include <algorithm>
@@ -8,15 +9,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <limits>
 #include <string>
 #include <vector>
 #include "geno_write_cell.h"
 #include "resources.h"
 
 namespace {
-
-enum Format { kBed = 0, kVcf = 2 };
 
 // x clipped to [0, 2] as text with at most `digits` decimals (1..9), trailing zeros dropped; "." when missing.
 inline void put_ds(std::string& s, double x, int digits) {
@@ -90,35 +88,27 @@ const unsigned char kBgzfEof[28] = {31, 139, 8, 4, 0, 0, 0, 0, 0, 255, 6, 0, 66,
 
 }  // namespace
 
-// ptr: the geno object; path: the .bed / .vcf.gz to write; format 0 bed, 2 vcf; t: hard-call threshold (< 0:
-// none); dosage: write dosages (vcf: DS, with ds_digits decimals at most); write_fill: per
-// column, whether its missing cells are written with their fill (else missing); header: the VCF header (vcf);
-// line_start: per column, the VCF line up to FORMAT (vcf); level: zlib level (vcf); block: variants per parallel
-// batch. Returns per column the cells
-// written as missing hard calls and as missing dosages.
+// ptr: the geno object; path: the .vcf.gz; t: hard-call threshold (< 0: no GT); dosage: write DS with at most
+// ds_digits decimals; write_fill: per column, whether its missing cells are written with their fill (else missing);
+// header: the VCF header; line_start: per column, the line up to FORMAT; level: zlib level; block: variants per
+// parallel batch. Returns per column the cells written as missing hard calls and as missing dosages.
 // [[Rcpp::export]]
-Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool dosage, Rcpp::LogicalVector write_fill,
-                          std::string header, Rcpp::CharacterVector line_start, int level, int ds_digits, int block,
-                          int threads) {
+Rcpp::List geno_write_vcf_cpp(SEXP ptr, std::string path, double t, bool dosage, Rcpp::LogicalVector write_fill,
+                              std::string header, Rcpp::CharacterVector line_start, int level, int ds_digits, int block,
+                              int threads) {
   const plink4r::GenoView v = plink4r::geno_view(ptr);
-  const std::size_t n = v.n, p = v.p, sb = (n + 3) / 4;
+  const std::size_t n = v.n, p = v.p;
   threads = plink4r::resolve_threads(threads);
+  const bool gt = t >= 0;
   if (static_cast<std::size_t>(write_fill.size()) != p) Rcpp::stop("write_fill needs one entry per column.");
-  if (format == kBed && (t < 0 || dosage)) Rcpp::stop("a BED file takes hard calls only.");
-  if (format != kBed && format != kVcf) Rcpp::stop("geno_write_cpp writes BED or VCF.");
+  if (static_cast<std::size_t>(line_start.size()) != p) Rcpp::stop("line_start needs one entry per column.");
+  if (!gt && !dosage) Rcpp::stop("nothing to write: no hard calls and no dosages.");
   if (ds_digits < 1 || ds_digits > 9) Rcpp::stop("ds_digits must be 1 to 9.");
   if (block < 1) Rcpp::stop("block must be at least 1.");
-  if (format == kVcf && static_cast<std::size_t>(line_start.size()) != p) Rcpp::stop("line_start needs one entry per column.");
-  if (p > std::numeric_limits<std::uint32_t>::max() || n > std::numeric_limits<std::uint32_t>::max())
-    Rcpp::stop("too many variants or samples for one file.");
   std::vector<char> wf(p);
   for (std::size_t j = 0; j < p; ++j) wf[j] = write_fill[j] == TRUE;
-  std::vector<std::string> ls;
-  if (format == kVcf) {
-    ls.resize(p);
-    for (std::size_t j = 0; j < p; ++j) ls[j] = Rcpp::as<std::string>(line_start[j]);
-  }
-  const bool gt = t >= 0;
+  std::vector<std::string> ls(p);
+  for (std::size_t j = 0; j < p; ++j) ls[j] = Rcpp::as<std::string>(line_start[j]);
   std::FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) Rcpp::stop("cannot open " + path + " for writing.");
   bool ok = true;
@@ -127,15 +117,12 @@ Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool
   };
   {
     std::string h;
-    if (format == kBed) {
-      h = std::string("\x6c\x1b\x01", 3);
-    } else if (!bgzf_append(header.data(), header.size(), level, h)) {
+    if (!bgzf_append(header.data(), header.size(), level, h)) {
       std::fclose(f);
       Rcpp::stop("zlib failed on the VCF header.");
     }
     put(h);
   }
-  static const unsigned char kBedCode[4] = {3u, 2u, 0u, 1u};  // A1 count 0 / 1 / 2 / missing -> 11 / 10 / 00 / 01
   static const char* const kGt[4] = {"0/0", "0/1", "1/1", "./."};
   Rcpp::NumericVector nm_call(p, NA_REAL), nm_dos(p, NA_REAL);
   std::vector<double> c_call(p, 0.0), c_dos(p, 0.0);
@@ -155,34 +142,25 @@ Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool
         r.clear();
         plink4r::geno_write_column(v, j, wf[j] != 0, x.data());
         std::size_t mc = 0, md = 0;
-        if (format == kBed) {
-          r.assign(sb, '\0');
-          for (std::size_t i = 0; i < n; ++i) {
+        text.assign(ls[j]);
+        text.reserve(ls[j].size() + n * ((gt ? 4 : 0) + (dosage ? 3 + ds_digits : 0)) + 1);
+        for (std::size_t i = 0; i < n; ++i) {
+          text.push_back('\t');
+          if (gt) {
             const unsigned k = plink4r::hard_call(x[i], t);
             mc += k == 3u;
-            r[i >> 2] = static_cast<char>(static_cast<unsigned char>(r[i >> 2]) | (kBedCode[k] << (2 * (i & 3u))));
+            text.append(kGt[k], 3);
+            if (dosage) text.push_back(':');
           }
-        } else {
-          text.assign(ls[j]);
-          text.reserve(ls[j].size() + n * ((gt ? 4 : 0) + (dosage ? 3 + ds_digits : 0)) + 1);
-          for (std::size_t i = 0; i < n; ++i) {
-            text.push_back('\t');
-            if (gt) {
-              const unsigned k = plink4r::hard_call(x[i], t);
-              mc += k == 3u;
-              text.append(kGt[k], 3);
-              if (dosage) text.push_back(':');
-            }
-            if (dosage) {
-              md += std::isnan(x[i]);
-              put_ds(text, x[i], ds_digits);
-            }
+          if (dosage) {
+            md += std::isnan(x[i]);
+            put_ds(text, x[i], ds_digits);
           }
-          text.push_back('\n');
-          if (!bgzf_append(text.data(), text.size(), level, r)) {
-            #pragma omp atomic write
-            bad = 1;
-          }
+        }
+        text.push_back('\n');
+        if (!bgzf_append(text.data(), text.size(), level, r)) {
+          #pragma omp atomic write
+          bad = 1;
         }
         c_call[j] = static_cast<double>(mc);
         c_dos[j] = static_cast<double>(md);
@@ -195,7 +173,7 @@ Rcpp::List geno_write_cpp(SEXP ptr, std::string path, int format, double t, bool
     for (std::size_t b = 0; b < nb; ++b) put(rec[b]);
     Rcpp::checkUserInterrupt();
   }
-  if (format == kVcf) put(std::string(reinterpret_cast<const char*>(kBgzfEof), sizeof kBgzfEof));
+  put(std::string(reinterpret_cast<const char*>(kBgzfEof), sizeof kBgzfEof));
   if (std::fclose(f) != 0) ok = false;
   if (!ok) Rcpp::stop("write error in " + path + ".");
   for (std::size_t j = 0; j < p; ++j) {

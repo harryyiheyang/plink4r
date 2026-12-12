@@ -1,5 +1,5 @@
 // The cell values that geno_write() writes, shared by its writers (geno_write_pgen.cpp: PGEN through pgenlib;
-// geno_write.cpp: BED and VCF): a column of a geno object as stored with the cells that were missing in the file
+// geno_write_bed.cpp: BED; geno_write_vcf.cpp: VCF): a column of a geno object as stored with the cells that were missing in the file
 // set back to missing unless its fill is written, the hard call of a value, and its dosage in 1/16384 steps.
 #ifndef PLINK4R_GENO_WRITE_CELL_H
 #define PLINK4R_GENO_WRITE_CELL_H
