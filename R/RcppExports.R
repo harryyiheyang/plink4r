@@ -165,8 +165,8 @@ sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, thr
     .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads)
 }
 
-viprs_cpp <- function(files, blocks, keep, z, n, af, thresh, fp16, intercept, tau2, control, threads) {
-    .Call(`_plink4r_viprs_cpp`, files, blocks, keep, z, n, af, thresh, fp16, intercept, tau2, control, threads)
+viprs_cpp <- function(files, blocks, keep, z, n, af, thresh, fp16, control, threads) {
+    .Call(`_plink4r_viprs_cpp`, files, blocks, keep, z, n, af, thresh, fp16, control, threads)
 }
 
 viprs_annot_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, sigma2_init, skip_cols, thresh, fp16, control, threads) {

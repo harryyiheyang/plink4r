@@ -64,6 +64,28 @@ __global__ void k_to_half(const float* A, int rows, int cols, int ld, float s, _
   }
 }
 
+// FP16 copy with the scale read on the device
+__global__ void k_to_half_dev(const float* A, int rows, int cols, int ld, const float* s, __half* H) {
+  const std::size_t n = static_cast<std::size_t>(rows) * cols;
+  const float sc = *s;
+  for (std::size_t t = blockIdx.x * (std::size_t)blockDim.x + threadIdx.x; t < n; t += (std::size_t)gridDim.x * blockDim.x) {
+    const int i = static_cast<int>(t % rows), j = static_cast<int>(t / rows);
+    H[t] = __float2half_rn(A[i + (std::size_t)j * ld] * sc);
+  }
+}
+// *s: the amax of a matrix -> its scale (as scale_for)
+__global__ void k_scale_of(float* s, int e) {
+  if (threadIdx.x != 0 || blockIdx.x != 0) return;
+  const float mx = *s;
+  *s = mx > 0 ? ldexpf(1.0f, e - static_cast<int>(ceilf(log2f(mx)))) : 1.0f;
+}
+// g[0] = alpha / (sa sb), g[1] = beta
+__global__ void k_alpha(const float* sa, const float* sb, float alpha, float beta, float* g) {
+  if (threadIdx.x != 0 || blockIdx.x != 0) return;
+  g[0] = alpha / (*sa * *sb);
+  g[1] = beta;
+}
+
 __global__ void k_add_diag(int n, float* A, int lda, const float* v, float g) {
   for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) A[i + (std::size_t)i * lda] += g * v[i];
 }
@@ -129,6 +151,45 @@ void gemm16(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const fl
                           c.ha.p, CUDA_R_16F, ar, c.hb.p, CUDA_R_16F, br, &beta, C, CUDA_R_32F, ldc,
                           CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP),
              "cublasGemmEx");
+}
+
+void to_half_async(Ctx& c, const float* A, int rows, int cols, int ld, __half* H, float* s) {
+  if (rows == 0 || cols == 0) return;
+  const std::size_t n = (std::size_t)rows * cols;
+  check_cuda(cudaMemsetAsync(s, 0, sizeof(float), c.stream), "memset");
+  k_amax<<<nblk(n), TPB, 0, c.stream>>>(A, rows, cols, ld, s);
+  k_scale_of<<<1, 1, 0, c.stream>>>(s, c.f16_exp);
+  k_to_half_dev<<<nblk(n), TPB, 0, c.stream>>>(A, rows, cols, ld, s, H);
+}
+
+void gemm16h_async(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const __half* A, const float* sa,
+                   const __half* B, const float* sb, float beta, float* C, int ldc) {
+  if (m == 0 || n == 0) return;
+  if (k == 0) throw std::runtime_error("gemm16h_async: inner dimension 0");
+  c.g16.resize(4);
+  k_alpha<<<1, 1, 0, c.stream>>>(sa, sb, alpha, beta, c.g16.p + 2);
+  check_blas(cublasSetPointerMode(c.blas, CUBLAS_POINTER_MODE_DEVICE), "pointer mode");
+  const cublasStatus_t st = cublasGemmEx(c.blas, ta ? CUBLAS_OP_T : CUBLAS_OP_N, tb ? CUBLAS_OP_T : CUBLAS_OP_N, m, n, k,
+                                         c.g16.p + 2, A, CUDA_R_16F, ta ? k : m, B, CUDA_R_16F, tb ? n : k, c.g16.p + 3, C,
+                                         CUDA_R_32F, ldc, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+  check_blas(cublasSetPointerMode(c.blas, CUBLAS_POINTER_MODE_HOST), "pointer mode");
+  check_blas(st, "cublasGemmEx");
+}
+
+void gemm16_async(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const float* A, int lda,
+                  const float* B, int ldb, float beta, float* C, int ldc) {
+  if (m == 0 || n == 0) return;
+  const int ar = ta ? k : m, ac = ta ? m : k, br = tb ? n : k, bc = tb ? k : n;
+  c.g16.resize(4);
+  c.ha.resize((std::size_t)ar * ac);
+  to_half_async(c, A, ar, ac, lda, c.ha.p, c.g16.p);
+  const bool same = A == B && lda == ldb && ar == br && ac == bc;  // e.g. X'X: one FP16 copy
+  if (!same) {
+    c.hb.resize((std::size_t)br * bc);
+    to_half_async(c, B, br, bc, ldb, c.hb.p, c.g16.p + 1);
+  }
+  gemm16h_async(c, ta, tb, m, n, k, alpha, c.ha.p, c.g16.p, same ? c.ha.p : c.hb.p, same ? c.g16.p : c.g16.p + 1, beta, C,
+                ldc);
 }
 
 void gemm32(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const float* A, int lda,

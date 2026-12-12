@@ -2,10 +2,13 @@
 // eigen cutoff and annotation set [PI: "用 B"]; trait-free, built once and read by gcorreml_single_mcp --kernels. Kernels
 // int16 (kern16.hpp), built by int16 x int16 products with float32 accumulation (i16.hpp), written as GCXK0002, as
 // PartitionPRS's copy (ppr_gc_xkernel.cpp) [PI: "隔壁更新了工具：cpu是int16-->fp32，我们跟着"].
-// Steps: (1) the block kernels F_x^(v) of every block (add_kernels); (2) per block t, its neighbours within --band
-// blocks on the same chromosome (those with a band file H_<min>_<max>.bin in the panel), Ft_x^(t) by (*), written to
-// <out>/block<b>.xk.bin. Output also <out>/xkernels.tsv (the settings) and a line per block on stderr at the end.
+// Steps: (1) the kept eigen sizes and the chains (runs of consecutive blocks joined by a band file, one chromosome each);
+// (2) OpenMP over chains, largest first, one chain per thread: along the chain the block kernels F_x^(v) (add_kernels) of
+// the blocks within --band of the current block t are held, Ft_x^(t) by (*) is written to <out>/block<b>.xk.bin and the
+// block kernels left behind are freed. Output also <out>/xkernels.tsv (the settings) and a summary line on stderr.
+#include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -52,60 +55,81 @@ int main(int argc, char** argv) try {
   if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
   const Panel panel = read_panel(snps, cols);
   const int B = static_cast<int>(panel.blocks.size()), K = static_cast<int>(cols.size());
-  std::map<int, int> at;
-  for (int b = 0; b < B; ++b) at[panel.blocks[b]] = b;
-  // (1) block kernels
-  std::vector<AddBlock> base(B);
+  // (1) the kept eigen sizes, and the chains: runs of consecutive blocks joined by a band file (one chromosome each)
   std::vector<int> kk(B);
   OmpErr oe;
 #pragma omp parallel for schedule(dynamic) num_threads(threads)
   for (int b = 0; b < B; ++b) oe.run([&] {
+    const std::string path = eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin";
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) throw std::runtime_error("cannot open " + path);
+    kk[b] = read_eigen_head(in, path, thresh).k;
+  });
+  oe.rethrow();
+  std::vector<std::vector<int>> chains;
+  for (int b = 0; b < B; ++b) {
+    const bool cont = b > 0 && panel.blocks[b] == panel.blocks[b - 1] + 1 &&
+                      file_exists(band_path(eigen_dir, panel.blocks[b - 1], panel.blocks[b]));
+    if (!cont) chains.emplace_back();
+    chains.back().push_back(b);
+  }
+  // (2) one chain per thread [PI 2026-12-11 "按chain分组…分chain算完后就累加，而不是放着到最后累加，openmp按chain分配"],
+  // the largest (sum of k^2) first; along the chain only the block kernels within band of the current block are held
+  const int C = static_cast<int>(chains.size());
+  std::vector<double> work(C, 0);
+  for (int c = 0; c < C; ++c) for (int b : chains[c]) work[c] += double(kk[b]) * kk[b];
+  std::vector<int> order(C);
+  for (int c = 0; c < C; ++c) order[c] = c;
+  std::sort(order.begin(), order.end(), [&](int x, int y) { return work[x] > work[y]; });
+  auto block_kernels = [&](int b) {
     EigenBlock16 eb = read_eigen_block16(eigen_dir + "/block" + std::to_string(panel.blocks[b]) + ".eigen.bin", thresh);
     if (eb.m != static_cast<int>(panel.snp[b].size()))
       throw std::runtime_error("block " + std::to_string(panel.blocks[b]) + ": eigen.bin rows differ from the snp table");
-    AddBlock& bd = base[b];
+    AddBlock bd;
     bd.idx.resize(K);
     bd.val.resize(K);
     for (int i = 0; i < eb.m; ++i)
       for (int c = 0; c < K; ++c)
         if (panel.annot[b][i][c] > 0) { bd.idx[c].push_back(i); bd.val[c].push_back(static_cast<float>(panel.annot[b][i][c])); }
-    kk[b] = eb.k;
     bd.Y = std::move(eb.Y);
     add_kernels(bd, dense_min);
     bd.idx.clear(); bd.val.clear();
-  });
-  oe.rethrow();
-  std::cerr << B << " blocks: block kernels " << secs() << " s\n";
-  // (2) cross kernels, largest blocks first
-  std::vector<int> order(B);
-  for (int b = 0; b < B; ++b) order[b] = b;
-  std::sort(order.begin(), order.end(), [&](int x, int y) { return kk[x] > kk[y]; });
+    return bd;
+  };
   std::vector<int> nn(B, 0);
   double bytes = 0;
-#pragma omp parallel for schedule(dynamic) num_threads(threads) reduction(+ : bytes)
-  for (int q = 0; q < B; ++q) oe.run([&] {
-    const int t = order[q], bt = panel.blocks[t];
-    std::vector<const AddBlock*> nb;
-    std::vector<RowsI16> H;
-    std::vector<int> after;
-    for (int d = -band; d <= band; ++d) {
-      if (d == 0) continue;
-      const auto it = at.find(bt + d);
-      if (it == at.end()) continue;
-      const int v = it->second, bv = bt + d;
-      if (!file_exists(band_path(eigen_dir, std::min(bt, bv), std::max(bt, bv)))) continue;  // other chromosome
-      H.push_back(read_band_rows(eigen_dir, bt, bv, kk[t], kk[v], static_cast<float>(band_scale)));
-      nb.push_back(&base[v]);
-      if (d > 0) after.push_back(bv);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bytes)
+  for (int q = 0; q < C; ++q) oe.run([&] {
+    const std::vector<int>& ch = chains[order[q]];
+    const int L = static_cast<int>(ch.size());
+    std::map<int, AddBlock> win;  // chain position -> block kernels, positions i - band .. i + band
+    for (int i = 0; i < L; ++i) {
+      while (!win.empty() && win.begin()->first < i - band) win.erase(win.begin());
+      for (int j = std::max(0, i - band); j <= std::min(L - 1, i + band); ++j)
+        if (!win.count(j)) win.emplace(j, block_kernels(ch[j]));
+      const int t = ch[i], bt = panel.blocks[t];
+      std::vector<const AddBlock*> nb;
+      std::vector<RowsI16> H;
+      std::vector<int> after;
+      for (int d = -band; d <= band; ++d) {
+        const int j = i + d;
+        if (d == 0 || j < 0 || j >= L) continue;
+        const int v = ch[j], bv = panel.blocks[v];
+        if (!file_exists(band_path(eigen_dir, std::min(bt, bv), std::max(bt, bv)))) continue;
+        H.push_back(read_band_rows(eigen_dir, bt, bv, kk[t], kk[v], static_cast<float>(band_scale)));
+        nb.push_back(&win.at(j));
+        if (d > 0) after.push_back(bv);
+      }
+      const AddBlock x = cross_kernels(win.at(i), nb, H, dense_min);
+      write_xkern(out + "/block" + std::to_string(bt) + ".xk.bin", bt, x, after, thresh);
+      nn[t] = static_cast<int>(nb.size());
+      double by = 2.0 * x.F0.q.size() + 4.0 * x.F0.d.size();
+      for (int c = 0; c < K; ++c) by += 2.0 * x.Fd[c].q.size() + 4.0 * x.Fd[c].d.size() + 2.0 * x.Gc[c].q.size() + 4.0 * x.Gc[c].s.size();
+      bytes += by;
     }
-    const AddBlock x = cross_kernels(base[t], nb, H, dense_min);
-    write_xkern(out + "/block" + std::to_string(bt) + ".xk.bin", bt, x, after, thresh);
-    nn[t] = static_cast<int>(nb.size());
-    double by = 2.0 * x.F0.q.size() + 4.0 * x.F0.d.size();
-    for (int c = 0; c < K; ++c) by += 2.0 * x.Fd[c].q.size() + 4.0 * x.Fd[c].d.size() + 2.0 * x.Gc[c].q.size() + 4.0 * x.Gc[c].s.size();
-    bytes += by;
   });
   oe.rethrow();
+  std::cerr << B << " blocks in " << C << " chains\n";
   std::ofstream man(out + "/xkernels.tsv");
   man << "eigen\t" << eigen_dir << "\nsnps\t" << snps << "\nthresh\t" << thresh << "\ndense_min\t" << dense_min << "\nband\t" << band
       << "\nband_scale\t" << band_scale << "\nannot_cols\t";

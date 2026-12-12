@@ -110,6 +110,74 @@ is the computation and how the shrinkage is set.
   var_j = s_0 + sum_c a_jc s_c with s_c = h2 tau_c / m and s_0 = h2 (1 - sum_c tau_c abar_c) / m),
   `<out>_cv.tsv` (the path: phi, held-out log-likelihood, log-likelihood, passes).
 
+## Single trait with MCP on one GPU: `gcorreml_single_mcp*_gpu`
+
+```
+gcorreml_single_mcp_gpu           --eigen DIR --snps snp_table.tsv --sumstats t1.ma[,t2.ma,...] --kernels XK_DIR
+gcorreml_single_mcp_fixe_gpu      --annot-cols c1,c2,... [all options of gcorreml_single_mcp]
+gcorreml_single_mcp_fixe_tau_gpu  [--streams 3] [--gpu-mem-gb 24] [--device 0] [--f16-exp 14] [--profile-pass]
+gcorreml_single_mcp_tau_gpu       (fixe: [--intercept 1]; tau: [--tau2 x], default estimated)
+```
+
+`gcorreml_single_mcp` (same kernels from `gcorreml_xkernel`, options, MCP algorithm and output files) with the passes
+over the blocks on one GPU, built in three layers so that a model is a small file [PI: "把梯度函数+二阶函数独立出来 ...
+不至于整个重写核心"]:
+
+- Components and their operations (`src/gpu/add_terms_gpu.cuh/.cu`): per block w ~ N(0, V), V = sum_x theta_x C_x,
+  C_x the kernels F_0 (baseline), F_1..F_K (annotations; dense or factor, int16) and the model's diagonal components
+  D_j (a length-k vector per block, D_l = d(lambda_l) of the block's kept eigenvalues, d given by the model file:
+  lambda -> 1, the identity, parameter the intercept e; lambda -> 1 / lambda, parameter tau2, the isotropic noise of z
+  after whitening). Every component gives its share of V,
+  tr(V^-1 C_x) and C_x t, so for any model: log L = -1/2 (log det V + w'V^-1 w), score_x = -1/2 [tr(V^-1 C_x) - t'C_x t],
+  AI_xy = 1/2 (C_x t)'V^-1 (C_y t). Solver: Cholesky L, X = L^-1 (trsm on the identity), V^-1 = X'X, a = X w, t = X'a.
+  No repeated work per block: one read of each dense int16 kernel gives tr(V^-1 F), t'F t and F t (never expanded);
+  the factor kernels are resident in FP16 (int16 q times the file's column scales, converted once at upload, one power
+  of two per kernel kept in alpha) and go straight into V += v H H' and V^-1 H; t'G G't = |G't|^2.
+- Driver (`src/gpu/fit_mcp_gpu.cuh`): the Newton + MCP fit of `fit_strat_mcp.hpp` for any parameter table (ParamSpec:
+  role baseline / annotation / noise, free or fixed, penalised, lower bound; no position is assumed, the baseline
+  allocation included); optional start Newton on given parameters
+  with the annotations at 0 (a noise parameter at its lower bound with a negative score is held; one below it is set to
+  it), then the MCP constants at that start.
+- Models (`src/gpu/main_single_mcp*_gpu.cu`, each ~30 lines: diagonal components, table rows, start; reading and
+  outputs in `src/gpu/single_mcp_run.cuh`):
+
+  | program | V | start |
+  |---|---|---|
+  | `gcorreml_single_mcp_gpu` | F + e I, e free | the flat fit |
+  | `gcorreml_single_mcp_fixe_gpu` | F + e I, e fixed (`--intercept`, 1) | v_0 by moments at e, Newton on v_0 |
+  | `gcorreml_single_mcp_fixe_tau_gpu` | F + e I + tau2 Lambda^-1, e fixed, tau2 >= 0 | moments, Newton on (v_0, tau2) |
+  | `gcorreml_single_mcp_tau_gpu` | F + e I + tau2 Lambda^-1, e free, tau2 >= 0 | flat fit, Newton on (v_0, e, tau2) |
+
+  Flat start: when the flat fit gives v_0 <= 0, v_0 starts at `--start-h2` (default 0.15, in h2 units) [PI: "起点当然是给0.15"].
+  Summary columns as `gcorreml_single_mcp`, plus `tau2`, `tau2_se` for the tau models; a fixed parameter has SE NA.
+- Precision [PI's call: "GPU的标准方案是FP16乘法，FP32累加" (2026-12-09); gpu_core.cuh "全部用你说的FP16计算，FP32累加"]: the large
+  products run on the tensor cores with FP16 inputs and FP32 accumulation (`gpu::gemm16_async` in `src/gpu/gpu_core.cu`:
+  gemm16's power-of-two scaling per matrix, `--f16-exp` 14, without a host synchronisation): V^-1 = X'X,
+  V += v G G' and V^-1 G (factor kernels, resident FP16), V^-1 M; one FP16 copy each of X, V^-1 and M per block. In
+  FP32: Cholesky and X = L^-1 (cuSOLVER / cuBLAS have no FP16 versions), a = Xw, w'V^-1 w = a'a and t = X'a (the
+  likelihood), the thin G u; element-wise kernels (dense F t accumulated in FP32) in FP32; sums in double.
+- Ranks (`src/gpu/rank_pass.cuh`, as `gcorreml_full_mpi`): the four programs are MPI programs, one code path for one
+  rank or many (`srun -n R`, one GPU per rank: node-local rank mod GPUs on the node). Blocks are dealt by cost (sum of
+  k^3, largest first, to the least loaded rank); a rank reads, projects and holds only its blocks' kernels. Per pass the
+  per-block (ll, score, AI) of all blocks go into one flat buffer (zeros for other ranks' blocks), summed on rank 0 and
+  broadcast, so every rank takes the same step; (lambda, w) and tr F_0 are summed once after reading; theta0 is
+  broadcast from rank 0; rank 0 writes. Each rank prints its blocks, cost share, device use and memory.
+- Multi-trait leakage model (`gcorreml_multi_leak_gpu`, `src/gpu/fit_multi_leak_gpu.cuh`, `src/gpu/multi_leak_run.cuh`)
+  [PI 2026-12-11]: one cohort's traits on one panel, composite likelihood over traits with the dense per-block pass;
+  V_s = sum_k v_sk F_k + (1 + a + kappa sigma_s) I + (nu0 + nu1 sigma_s) Lambda^-1, sigma_s = N_s h2_s / M, with
+  (a, kappa, nu0, nu1) shared by the cohort; fixed annotations (no MCP); AI-Newton through the Jacobian of the component
+  coefficients (the pass unchanged); block-clustered sandwich pooling the traits' scores; `--fix-kappa/--fix-nu0/--fix-nu1`
+  for nested checks. Outputs `_cohort.tsv`, `_traits.tsv` (with h2 (1 + kappa / mean LD score) as a separate column),
+  `_annot.tsv`.
+- Device: the int16 kernels stay resident up to `--gpu-mem-gb` (6M panel, 10 annotations, band 1: 22 GB on a 32 GB
+  V100); `--streams` blocks at once, one host thread per stream; `--profile-pass` prints seconds per stage per pass.
+  `--sumstats` takes a comma list (kernels read and uploaded once; each trait writes `<out>_<file stem>_*.tsv`).
+- Checks (2026-12-08/09, V100, 6M, PanUKB HDL): `tests/add_terms_gpu_check.cu` (device pass against a double-precision
+  reference on real blocks, k 166 to 3262; with the identity: ll <= 3e-8, score <= 7.5e-5, AI <= 1e-5 of their scales,
+  CPU vs double score up to 2.8e-3 from its int16 trace; thetas 4 and 5 add tau2 / lambda); whole fit GPU vs CPU
+  (band 0 and band 1): the same annotations and passes, estimates within 1e-4 SE. `tests/pass_bench.cu`: 2.2-2.7 s per
+  pass (3 streams) against 25.7 s for the CPU pass with 4 threads.
+
 ## Outputs
 
 - `<out>_summary.tsv`: per trait pair gcov (diagonal = h2), rg, ecov, with leave-one-block-out

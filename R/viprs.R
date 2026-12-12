@@ -19,30 +19,25 @@
 #' @param ref panel SNP table in place of snpinfo.parquet of `ld_dir` (data.frame or parquet path).
 #' @param thresh eigenvalue variance kept per block; <= 0 (default) keeps every stored eigenpair (as viprs_eigen).
 #' @param fp16 store V as IEEE float16 (half the memory; the data terms are computed from the rounded rows).
-#' @param intercept,tau2 gcorreml noise model of the eigen likelihood, Var(w_t) = (intercept + tau2 / lambda_t) / n:
-#'   the fixed estimates of gcorreml's tau2 model on the same panel and truncation. Each eigen direction of the data
-#'   and the design is whitened by 1 / sqrt(intercept + tau2 / lambda_t) before the fit; `sigma` of the result should
-#'   then be about 1 when the noise model fits. The defaults 1 and 0 are the old likelihood, bit for bit.
 #' @param control [viprs_control()].
 #' @param threads OpenMP threads (0: [plink4r_resources()]).
 #' @param output optional output path (.parquet or text).
 #' @return data.table over the fitted SNPs, by Block and Index: CHR, BP37, BP38, A1, A2, A1Freq (of the panel), Block,
 #'   Index, BETA (per A1 allele, BETA_STD / sqrt(2 A1Freq (1 - A1Freq))), BETA_STD, PIP; attributes `hyp`
-#'   (hyperparameters, iterations, counts; `vg` = eta' R eta on the original LD), `grid` (one row per grid point),
-#'   `best_pseudo_r2` and `pumas_xi`.
+#'   (hyperparameters, iterations, counts; vg = E[beta' R beta] on the unscaled LD, sigma_eig = n E||w - V' beta||^2 / S
+#'   on the data as fitted, intercept, tau2), `grid` (one row per grid point), `best_pseudo_r2` and `pumas_xi`.
 #' @export
-viprs <- function(sumstat, ld_dir, ref = NULL, thresh = 0, fp16 = TRUE, intercept = 1, tau2 = 0,
-                  control = viprs_control(), threads = 4L, output = NULL) {
+viprs <- function(sumstat, ld_dir, ref = NULL, thresh = 0, fp16 = TRUE, control = viprs_control(), threads = 4L,
+                  output = NULL) {
   threads <- .threads(threads)
   d <- .prs_inputs(sumstat, ref, ld_dir)
   ctl <- do.call(viprs_control, control)
   t0 <- Sys.time()
-  res <- viprs_cpp(.ld_block_file(ld_dir, d$blocks), d$blocks, d$keep, d$x$Z, d$x$N, d$x$A1Freq, thresh = thresh, fp16 = fp16,
-                   intercept = as.numeric(intercept), tau2 = as.numeric(tau2), control = ctl,
+  res <- viprs_cpp(.ld_block_file(ld_dir, d$blocks), d$blocks, d$keep, d$x$Z, d$x$N, d$x$A1Freq, thresh = thresh, fp16 = fp16, control = ctl,
                    threads = threads)
   hyp <- res$hyp
-  message(sprintf("viprs: %d SNPs, sum k %d; pi %.4g, h2 %.4f, vg %.4f, sigma %.4f, %d iterations (%s), %.1f s",
-                  as.integer(hyp$n_snps), as.integer(hyp$sum_k), hyp$pi, hyp$h2, hyp$vg, hyp$sigma, as.integer(hyp$iters),
+  message(sprintf("viprs: %d SNPs, sum k %d; pi %.4g, h2 %.4f, sigma %.4f, %d iterations (%s), %.1f s",
+                  as.integer(hyp$n_snps), as.integer(hyp$sum_k), hyp$pi, hyp$h2, hyp$sigma, as.integer(hyp$iters),
                   hyp$message, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   out <- d$x[, .(CHR, BP37, BP38, A1, A2, A1Freq, Block, Index)]
   out[, `:=`(BETA = res$BETA, BETA_STD = res$BETA_STD, PIP = res$PIP)]
@@ -73,13 +68,17 @@ viprs <- function(sumstat, ld_dir, ref = NULL, thresh = 0, fp16 = TRUE, intercep
 #' @param h2_min,h2_max clip of the LDSC start h2 = M (mean chi2 - 1) / (N mean l).
 #' @param pi_lo_count,pi_lo_min,pi_hi_count,pi_hi_max,pi_cap official grid ends max(pi_lo_count / M, pi_lo_min),
 #'   min(pi_hi_count / M, pi_hi_max); extended points above pi_cap are dropped.
+#' @param intercept,tau2 noise of the eigen data from gcorreml's tau2 model (its intercept and tau2):
+#'   Var(w_t) = (intercept + tau2 / lambda_t) / n; the panel's column t of V and w_t are scaled by
+#'   1 / sqrt(intercept + tau2 / lambda_t) and sigma is held at 1. 1, 0: no scaling (VIPRS's sigma updated).
 #' @return a list.
 #' @export
 viprs_control <- function(max_iter = 1000L, grid_max_iter = 200L, stop_after = 2L, pi_steps = 10L, grid_extend = 2L,
                           pi_grid = NULL, prop_train = 0.8, seed = 7209, use_active = TRUE, full_every = 5L,
                           act_tol = 1e-7, refresh_every = 20L, x_tol = 1e-6, f_tol = 1e-6, min_iter = 3L,
                           patience = 5L, sigma_fixed = 0.95, h2_min = 0.01, h2_max = 0.99, pi_lo_count = 10,
-                          pi_lo_min = 1e-5, pi_hi_count = 1e4, pi_hi_max = 0.2, pi_cap = 0.5) {
+                          pi_lo_min = 1e-5, pi_hi_count = 1e4, pi_hi_max = 0.2, pi_cap = 0.5,
+                          intercept = 1, tau2 = 0) {
   list(max_iter = as.integer(max_iter), grid_max_iter = as.integer(grid_max_iter), stop_after = as.integer(stop_after),
        pi_steps = as.integer(pi_steps), grid_extend = as.integer(grid_extend),
        pi_grid = if (is.null(pi_grid)) NULL else as.numeric(pi_grid),
@@ -88,5 +87,6 @@ viprs_control <- function(max_iter = 1000L, grid_max_iter = 200L, stop_after = 2
        x_tol = as.numeric(x_tol), f_tol = as.numeric(f_tol), min_iter = as.integer(min_iter),
        patience = as.integer(patience), sigma_fixed = as.numeric(sigma_fixed), h2_min = as.numeric(h2_min),
        h2_max = as.numeric(h2_max), pi_lo_count = as.numeric(pi_lo_count), pi_lo_min = as.numeric(pi_lo_min),
-       pi_hi_count = as.numeric(pi_hi_count), pi_hi_max = as.numeric(pi_hi_max), pi_cap = as.numeric(pi_cap))
+       pi_hi_count = as.numeric(pi_hi_count), pi_hi_max = as.numeric(pi_hi_max), pi_cap = as.numeric(pi_cap),
+       intercept = as.numeric(intercept), tau2 = as.numeric(tau2))
 }

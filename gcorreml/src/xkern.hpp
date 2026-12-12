@@ -283,5 +283,21 @@ inline std::vector<int> read_xkern(const std::string& path, int block, int k, in
   return nbr;
 }
 
+// scales a block's kernels (after make_packr) on both sides by diag(sc): F -> S F S; dense kernels through their shared
+// row scaling r, factor kernels G -> S G (requantized per column)
+inline void scale_kernels(AddBlock& bd, const Eigen::VectorXd& sc) {
+  const int k = static_cast<int>(bd.r.size());
+  for (int l = 0; l < k; ++l) bd.r[l] *= static_cast<float>(sc[l]);
+  std::vector<float> col(k);
+  for (auto& G : bd.Gc) {
+    if (G.empty()) continue;
+    for (int j = 0; j < G.c; ++j) {
+      std::int16_t* q = G.q.data() + static_cast<std::size_t>(G.r) * j;
+      for (int l = 0; l < G.r; ++l) col[l] = G.s[j] * static_cast<float>(q[l]) * static_cast<float>(sc[l]);
+      G.s[j] = quant16(col.data(), G.r, q);
+    }
+  }
+}
+
 }  // namespace gcorreml
 #endif

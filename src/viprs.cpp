@@ -37,6 +37,7 @@ struct ViprsControl {
   int full_every, refresh_every, min_iter, patience, max_iter, grid_max_iter, stop_after, pi_steps, grid_extend;
   double act_tol, x_tol, f_tol, prop_train, sigma_fixed, h2_min, h2_max, pi_lo_count, pi_lo_min, pi_hi_count,
       pi_hi_max, pi_cap;
+  double intercept, tau2;  // gcorreml's noise (eigen_noise.h); 1, 0 = none
   unsigned long long seed;
   std::vector<double> pi_grid_user;  // empty: official grid
 };
@@ -65,6 +66,8 @@ ViprsControl read_control(const Rcpp::List& c) {
   x.pi_hi_count = Rcpp::as<double>(c["pi_hi_count"]);
   x.pi_hi_max = Rcpp::as<double>(c["pi_hi_max"]);
   x.pi_cap = Rcpp::as<double>(c["pi_cap"]);
+  x.intercept = Rcpp::as<double>(c["intercept"]);
+  x.tau2 = Rcpp::as<double>(c["tau2"]);
   x.seed = static_cast<unsigned long long>(Rcpp::as<double>(c["seed"]));
   if (!Rf_isNull(c["pi_grid"])) x.pi_grid_user = Rcpp::as<std::vector<double>>(c["pi_grid"]);
   std::sort(x.pi_grid_user.begin(), x.pi_grid_user.end());
@@ -324,6 +327,25 @@ struct Fitter {
     }
   }
 
+  // at the state of a fit (tau, sigma of its last sweep, full data): the genetic variance E[beta' R beta] on the LD
+  // without the noise scaling (vg), and the eigen-likelihood noise level n_max E||w - V' beta||^2 / S of the data as
+  // fitted (sigma_eig; about 1 when the noise model of the data holds)
+  void noise_check(const State& st, double tau, double sigma, double& vg, double& sigma_eig) const {
+    double a_d0 = 0, a_d = 0, e_d0 = 0, e_d = 0, eb = 0, ss0 = 0, ss = 0, ww = 0;
+    for (int64_t j = 0; j < P.M; ++j) {
+      const double vt = (double)n[j] * P.d[j] / sigma + tau;
+      const double z = st.gamma[j] * ((double)st.mu[j] * st.mu[j] + 1. / vt), e2 = (double)st.eta[j] * st.eta[j];
+      a_d0 += P.d0[j] * z; a_d += P.d[j] * z; e_d0 += P.d0[j] * e2; e_d += P.d[j] * e2;
+      eb += (double)st.eta[j] * P.bt[j];
+    }
+    for (int64_t i = 0; i < P.S; ++i) {
+      const double s = st.s[i], u = s / P.ws[i];
+      ss += s * s; ss0 += u * u; ww += (double)P.w[i] * P.w[i];
+    }
+    vg = a_d0 + ss0 - e_d0;
+    sigma_eig = n_max * (ww - 2. * eb + (a_d + ss - e_d)) / P.S;
+  }
+
   static void pseudo_r2(const State& st, const std::vector<float>& bv, double& r2, double& rb) {
     rb = 0;
     double bsb = 0;
@@ -335,34 +357,12 @@ struct Fitter {
 
 // ---- output
 
-// eta' R eta on the original (unwhitened) LD: s = V~' eta is kept in the whitened coordinates, so each direction is
-// divided back by its nscale before the square.
-template <typename T>
-double vg_orig(const EigenPanel<T>& P, const State& st) {
-  const bool wn = !P.nscale.empty();
-  double vg = 0;
-  for (int64_t i = 0; i < P.S; ++i) {
-    const double x = wn ? st.s[i] / P.nscale[i] : st.s[i];
-    vg += x * x;
-  }
-  return vg;
-}
-
-// n * mean squared whitened residual per eigen direction: about 1 when the noise model fits the data
-template <typename T>
-double sigma_eig(const EigenPanel<T>& P, const State& st, double n) {
-  double num = 0;
-  for (int64_t i = 0; i < P.S; ++i) {
-    const double r = (double)P.w[i] - st.s[i];
-    num += r * r;
-  }
-  return P.S > 0 ? n * num / P.S : 0.0;
-}
-
 template <typename T>
 Rcpp::List pack(const Fitter<T>& F, const State& st, const RunResult& res, const std::vector<double>& af, double h2_0,
-                double vg, double se, Rcpp::List extra) {
+                Rcpp::List extra) {
   const int64_t M = F.P.M;
+  double vg, sigma_eig;
+  F.noise_check(st, res.tau, res.sigma, vg, sigma_eig);
   Rcpp::NumericVector beta(M), bstd(M), pip(M);
   for (int64_t j = 0; j < M; ++j) {
     const double p = std::min(std::max(af[j], 1e-6), 1 - 1e-6);
@@ -372,11 +372,12 @@ Rcpp::List pack(const Fitter<T>& F, const State& st, const RunResult& res, const
   }
   Rcpp::List hyp = Rcpp::List::create(
       Rcpp::_["pi"] = res.pi, Rcpp::_["tau"] = res.tau, Rcpp::_["sigma"] = res.sigma, Rcpp::_["h2"] = res.h2,
-      Rcpp::_["vg"] = vg, Rcpp::_["sigma_eig"] = se,
       Rcpp::_["elbo"] = res.elbo, Rcpp::_["iters"] = res.iters, Rcpp::_["converged"] = res.converged,
       Rcpp::_["message"] = res.message, Rcpp::_["sigma_fixed"] = res.sigma_fixed, Rcpp::_["h2_ldsc_init"] = h2_0,
       Rcpp::_["n_snps"] = (double)M, Rcpp::_["sum_k"] = (double)F.P.S, Rcpp::_["sweeps_full"] = (double)F.sweeps_full,
-      Rcpp::_["sweeps_partial"] = (double)F.sweeps_part, Rcpp::_["snp_visits_per_M"] = (double)F.snp_visits / M);
+      Rcpp::_["sweeps_partial"] = (double)F.sweeps_part, Rcpp::_["snp_visits_per_M"] = (double)F.snp_visits / M,
+      Rcpp::_["vg"] = vg, Rcpp::_["sigma_eig"] = sigma_eig, Rcpp::_["intercept"] = F.c.intercept,
+      Rcpp::_["tau2"] = F.c.tau2);
   return Rcpp::List::create(Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = pip,
                             Rcpp::_["hyp"] = hyp, Rcpp::_["extra"] = extra);
 }
@@ -415,11 +416,14 @@ Inputs read_inputs(Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVec
 // pi ascending with warm start, PUMAS pseudo-validation, early stop after stop_after consecutive drops of pseudo R2,
 // refit of the best converged point on all data (points that did not converge are never chosen)
 template <typename T>
-Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, double thresh, const ViprsControl& c,
-                    plink4r::EigenNoise noise, int threads) {
-  const EigenPanel<T> P = plink4r::load_eigen_panel<T>(files, in.blocks, in.keep, in.bstd, thresh, threads, noise);
+Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, double thresh, const ViprsControl& c, int threads) {
+  const EigenPanel<T> P = plink4r::load_eigen_panel<T>(files, in.blocks, in.keep, in.bstd, thresh, threads, c.intercept,
+                                                       c.tau2);
   Fitter<T> F(P, c, in.n, in.z, threads);
   const double h2_0 = F.h2_ldsc();
+  // whitened data: the noise is I / n by construction, sigma held at 1 (VIPRS's sigma update assumes y'y / N = 1 of
+  // the unscaled data)
+  const bool whiten = c.intercept != 1.0 || c.tau2 != 0.0;
   const std::vector<double> grid = F.pi_grid();
   std::vector<float> train, valid, n_tr;
   std::vector<double> xi;
@@ -429,12 +433,12 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
   double best_r2 = -INFINITY, bpi = 0, btau = 0, bsig = 0, best_here = -INFINITY;
   State st(P.M, P.S, grid[0]), best(0, 0, 0.);
   bool have_best = false;
-  double tau = grid[0] * P.M / h2_0, sigma = 1. - h2_0, prev_pi = grid[0];
+  double tau = grid[0] * P.M / h2_0, sigma = whiten ? 1. : 1. - h2_0, prev_pi = grid[0];
   int drops = 0;
   for (double pi : grid) {
     tau = tau * pi / prev_pi;  // keep the implied h2 when pi moves
     const auto t1 = std::chrono::steady_clock::now();
-    const RunResult r = F.run(st, n_tr.data(), train.data(), pi, tau, sigma, false, true, true, c.grid_max_iter,
+    const RunResult r = F.run(st, n_tr.data(), train.data(), pi, tau, sigma, false, true, !whiten, c.grid_max_iter,
                               valid.data());
     tau = r.tau; sigma = r.sigma; prev_pi = pi;
     double r2, rb;
@@ -450,12 +454,12 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
     else if (c.stop_after && ++drops >= c.stop_after) break;
   }
   if (!have_best) Rcpp::stop("no grid point converged with a positive pseudo R2");
-  RunResult res = F.run(best, in.n.data(), P.bt.data(), bpi, btau, bsig, false, true, true, c.max_iter, nullptr);
+  RunResult res = F.run(best, in.n.data(), P.bt.data(), bpi, btau, bsig, false, true, !whiten, c.max_iter, nullptr);
   Rcpp::DataFrame tab = Rcpp::DataFrame::create(
       Rcpp::_["pi"] = gpi, Rcpp::_["tau"] = gtau, Rcpp::_["sigma"] = gsig, Rcpp::_["h2"] = gh2,
       Rcpp::_["pseudo_r2"] = gr2, Rcpp::_["rb"] = grb, Rcpp::_["iters"] = git, Rcpp::_["converged"] = gconv,
       Rcpp::_["seconds"] = gsec);
-  return pack(F, best, res, in.af, h2_0, vg_orig(P, best), sigma_eig(P, best, F.n_max),
+  return pack(F, best, res, in.af, h2_0,
               Rcpp::List::create(Rcpp::_["grid"] = tab, Rcpp::_["best_pseudo_r2"] = best_r2,
                                  Rcpp::_["pumas_xi"] = Rcpp::NumericVector(xi.begin(), xi.end())));
 }
@@ -464,20 +468,17 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
 
 // Entries: blocks (ids), keep (0-based eigen rows with data per block, increasing), z / n / af per kept SNP (blocks
 // concatenated in that order; af = frequency of the effect allele, for BETA = BETA_STD / sqrt(2 af (1 - af))),
-// thresh (eigen truncation, <= 0 = every stored pair), fp16 (store V as float16), intercept / tau2 (gcorreml noise
-// model of eigen_noise.h; 1 and 0 = the old likelihood, bit for bit), control (viprs_control()).
+// thresh (eigen truncation, <= 0 = every stored pair), fp16 (store V as float16), control (viprs_control()).
 
 // [[Rcpp::export]]
 Rcpp::List viprs_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z,
-                     Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, double intercept,
-                     double tau2, Rcpp::List control, int threads) {
+                     Rcpp::NumericVector n, Rcpp::NumericVector af, double thresh, bool fp16, Rcpp::List control,
+                     int threads) {
   const int T = plink4r::resolve_threads(threads);
   const ViprsControl c = read_control(control);
   const Inputs in = read_inputs(blocks, keep, z, n, af);
-  if (!(intercept > 0) || !(tau2 >= 0)) Rcpp::stop("intercept must be > 0 and tau2 >= 0");
-  const plink4r::EigenNoise noise{intercept, tau2};
   try {
-    return fp16 ? fit_path<uint16_t>(in, files, thresh, c, noise, T) : fit_path<float>(in, files, thresh, c, noise, T);
+    return fp16 ? fit_path<uint16_t>(in, files, thresh, c, T) : fit_path<float>(in, files, thresh, c, T);
   } catch (const std::exception& e) {
     Rcpp::stop(e.what());
   }

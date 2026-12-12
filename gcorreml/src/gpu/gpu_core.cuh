@@ -54,6 +54,7 @@ struct Ctx {
   Buf<__half> ha, hb;      // FP16 copies of the gemm16 inputs
   Buf<float> work;         // cuSOLVER workspace
   Buf<int> info;
+  Buf<float> g16;          // gemm16_async: the two scales; gemm16h_async: alpha and beta (device)
   explicit Ctx(int device = 0);
   ~Ctx();
   Ctx(const Ctx&) = delete;
@@ -67,6 +68,17 @@ float amax(Ctx& c, const float* A, int rows, int cols, int ld);
 // C = alpha op(A) op(B) + beta C; op(A) m x k, op(B) k x n; FP16 inputs, FP32 accumulation.
 void gemm16(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const float* A, int lda,
             const float* B, int ldb, float beta, float* C, int ldc);
+
+// gemm16 without a host synchronisation (for many products per stream in flight): the same power-of-two scaling rule
+// (largest |entry| -> 2^f16_exp per matrix), computed on the device; alpha and beta are passed to cuBLAS by device
+// pointer for this call only (the handle's pointer mode is restored). A and B the same matrix: one FP16 copy.
+void gemm16_async(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const float* A, int lda,
+                  const float* B, int ldb, float beta, float* C, int ldc);
+// its two parts, for an FP16 copy used in several products: H (rows x cols, ld rows) = A scaled, the scale into *s
+// (device); then C = alpha op(A) op(B) + beta C from such copies and their scales.
+void to_half_async(Ctx& c, const float* A, int rows, int cols, int ld, __half* H, float* s);
+void gemm16h_async(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const __half* A, const float* sa,
+                   const __half* B, const float* sb, float beta, float* C, int ldc);
 
 // The same in FP32 throughout (thin products, e.g. solves with a few right-hand sides).
 void gemm32(Ctx& c, bool ta, bool tb, int m, int n, int k, float alpha, const float* A, int lda,

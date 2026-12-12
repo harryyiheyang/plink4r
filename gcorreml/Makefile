@@ -65,12 +65,23 @@ build/$(1)/gcorreml_full_mpi: src/gpu/main_full_mpi.cu $$(GPU_SRC) $$(GPU_HDRS) 
 	$$(NVCC) -ccbin $$(MPICXX) -O3 -std=c++17 $$(GPU_ARCH) -Xcompiler "$$(BASE_CXXFLAGS) $$(ISA_$(1))" -I$$(EIGEN) -o $$@ \
 	  src/gpu/main_full_mpi.cu $$(GPU_SRC) -lcublas -lcusolver $$(LDLIBS) -lgomp
 endef
+# single-trait MCP models with the passes on the GPU, MPI programs (one rank per GPU; srun -n R; one rank as well):
+# one entry per model (src/gpu/main_<program>.cu), sharing add_terms_gpu (component operations), rank_pass (blocks over
+# ranks), fit_mcp_gpu (driver) and single_mcp_run (reading, outputs); needs an MPI module (OpenMPI/4.1.5-GCC-12.3.0)
+GPU_MCP_PROGS := gcorreml_single_mcp_gpu gcorreml_single_mcp_fixe_gpu gcorreml_single_mcp_fixe_tau_gpu gcorreml_single_mcp_tau_gpu \
+                 gcorreml_multi_leak_gpu gcorreml_single_mcp_spoet_gpu
+define GPU_MCP_RULE
+build/$(1)/$(2): src/gpu/main_$(patsubst gcorreml_%,%,$(2)).cu src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu $$(GPU_HDRS) $$(HDRS)
+	@mkdir -p build/$(1)
+	$$(NVCC) -ccbin $$(MPICXX) -O3 -std=c++17 $$(GPU_ARCH) -Xcompiler "$$(BASE_CXXFLAGS) $$(CPU_BLAS) $$(ISA_$(1))" -I$$(EIGEN) -o $$@ src/gpu/main_$(patsubst gcorreml_%,%,$(2)).cu src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu -lcublas -lcusolver $$(LDLIBS) -lgomp
+endef
 $(foreach i,$(ISAS),$(eval $(call GPU_RULE,$(i))))
+$(foreach i,$(ISAS),$(foreach p,$(GPU_MCP_PROGS),$(eval $(call GPU_MCP_RULE,$(i),$(p)))))
 $(foreach i,$(ISAS),$(eval $(call MPI_RULE,$(i))))
 
 .PHONY: all gpu mpi tests clean
 all: $(foreach i,$(ISAS),$(foreach p,$(CPU_PROGS),build/$(i)/$(p)))
-gpu: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_gpu)
+gpu: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_gpu $(foreach p,$(GPU_MCP_PROGS),build/$(i)/$(p)))
 mpi: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_mpi)
 
 # unit checks, built for the machine at hand (run them there; band16_check is built per machine class above,
@@ -90,6 +101,14 @@ build/test/band_gpu_check: tests/band_gpu_check.cpp $(GPU_SRC) $(GPU_HDRS) $(HDR
 	@mkdir -p build/test
 	$(NVCC) -O3 -std=c++17 $(GPU_ARCH) -Xcompiler "$(TEST_FLAGS)" -I$(EIGEN) -o $@ -x cu $< $(GPU_SRC) \
 	  -lcublas -lcusolver $(LDLIBS) -lgomp
+
+build/test/add_terms_gpu_check: tests/add_terms_gpu_check.cu src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu $(GPU_HDRS) $(HDRS)
+	@mkdir -p build/test
+	$(NVCC) -O3 -std=c++17 $(GPU_ARCH) -Xcompiler "$(TEST_FLAGS)" -I$(EIGEN) -o $@ $< src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu -lcublas -lcusolver $(LDLIBS) -lgomp
+
+build/test/pass_bench: tests/pass_bench.cu src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu $(GPU_HDRS) $(HDRS)
+	@mkdir -p build/test
+	$(NVCC) -O3 -std=c++17 $(GPU_ARCH) -Xcompiler "$(TEST_FLAGS)" -I$(EIGEN) -o $@ $< src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu -lcublas -lcusolver $(LDLIBS) -lgomp
 
 clean:
 	rm -rf build
