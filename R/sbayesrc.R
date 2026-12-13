@@ -120,7 +120,7 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
 #' @param replay NULL; a list(normal, seed, chisq) of recorded random draws replays them (validation only).
 #' @return a list.
 #' @export
-sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995, 0.999), chain_iter = 10L, chain_burn = NULL,
+sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995), chain_iter = 10L, chain_burn = NULL,
                              main_iter = 80L, main_burn = 30L, main_thin = 1L, record = integer(0), rel_r_min = 1.25, bin_r2 = 0.95,
                              train_frac = 0.9, pseudo_seed = 22,
                              seed = 1, gam = c(0, 1e-3, 1e-2, 1e-1, 1), pi0 = NULL, ve = 1,
