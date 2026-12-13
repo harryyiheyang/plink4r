@@ -36,6 +36,14 @@ inline NoiseLik noise_lik(const std::vector<double>& y2, const std::vector<doubl
   return o;
 }
 
+// l over the directions [i0, i1) only (one LD block)
+inline double noise_ll_range(const std::vector<double>& y2, const std::vector<double>& lam, std::size_t i0,
+                             std::size_t i1, double e, double tau2) {
+  double ll = 0;
+  for (std::size_t t = i0; t < i1; ++t) { const double v = e + tau2 / lam[t]; ll -= 0.5 * (std::log(v) + y2[t] / v); }
+  return ll;
+}
+
 // maximum of l by Fisher scoring (step halving until l does not decrease), tau2 >= 0 and e >= e_floor; returns the
 // iterations used. On return e, tau2 hold the maximum.
 inline int noise_mode(const std::vector<double>& y2, const std::vector<double>& lam, double& e, double& tau2,
@@ -64,6 +72,24 @@ inline int noise_mode(const std::vector<double>& y2, const std::vector<double>& 
     if (ch < tol) { ++it; break; }
   }
   return it;
+}
+
+// one stochastic-approximation (SAEM / Robbins-Monro) step on (e, tau2): theta += a I(theta)^{-1} g(theta; y2), the score
+// and Fisher information of l at the current theta from the residuals of the current draw (Fisher's identity: the root of
+// the expected score is the maximum of the marginal likelihood, beta integrated out); a = 1 is one Fisher-scoring step,
+// a decreasing a (sum a = inf, sum a^2 < inf) converges. tau2 >= 0 and e >= e_floor by projection.
+inline void noise_sa_step(const std::vector<double>& y2, const std::vector<double>& lam, double& e, double& tau2,
+                          double e_floor, double a) {
+  const NoiseLik L = noise_lik(y2, lam, e, tau2);
+  double de, dt;
+  if (tau2 <= 0 && L.gt <= 0) { de = L.ge / L.iee; dt = 0; }
+  else {
+    const double det = L.iee * L.itt - L.iet * L.iet;
+    de = (L.itt * L.ge - L.iet * L.gt) / det;
+    dt = (L.iee * L.gt - L.iet * L.ge) / det;
+  }
+  e = std::max(e + a * de, e_floor);
+  tau2 = std::max(tau2 + a * dt, 0.0);
 }
 
 // one independence MH draw of (e, tau2) | y2 under a flat prior on e >= e_floor, tau2 >= 0; proposal t_df(mode, I^{-1})
