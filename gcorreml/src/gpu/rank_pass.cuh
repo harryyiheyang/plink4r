@@ -26,6 +26,8 @@ class RankPass {
     MPI_Comm_rank(comm_, &rank_);
   }
   void set_w(const std::vector<AddBlock>& mine) { dev_.set_w(mine); }
+  // diagonal component j of this rank's blocks (d[i]: the block idx[i])
+  void set_diag(int j, const std::vector<std::vector<float>>& d) { dev_.set_diag(j, d); }
   // per block b of all B: ll, sc, I (active: as AddTermsGpu::pass)
   void pass(const VectorXd& th, const std::vector<char>* active, std::vector<detail::AddTerms>& out) {
     dev_.pass(th, active, loc_);

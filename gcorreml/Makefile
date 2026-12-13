@@ -87,7 +87,7 @@ mpi: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_mpi)
 # unit checks, built for the machine at hand (run them there; band16_check is built per machine class above,
 # since jobs run it)
 TEST_FLAGS := $(BASE_CXXFLAGS) $(CPU_BLAS) -march=native
-tests: build/test/band_check build/test/fm_check build/test/cv_check_single
+tests: build/test/band_check build/test/fm_check build/test/cv_check_single build/test/block_e_profile_check
 build/test/band_check: tests/band_check.cpp $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
@@ -95,6 +95,9 @@ build/test/fm_check: tests/fm_check.cpp $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
 build/test/cv_check_single: test/cv_check_single.cpp $(HDRS)
+	@mkdir -p build/test
+	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
+build/test/block_e_profile_check: tests/block_e_profile_check.cpp src/gpu/block_e_profile.cuh $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
 build/test/band_gpu_check: tests/band_gpu_check.cpp $(GPU_SRC) $(GPU_HDRS) $(HDRS)

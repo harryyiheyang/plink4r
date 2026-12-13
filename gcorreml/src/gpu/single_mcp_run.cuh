@@ -35,6 +35,7 @@
 #include "../fit_flat.hpp"
 #include "fit_mcp_gpu.cuh"
 #include "rank_pass.cuh"
+#include "block_e_profile.cuh"
 #include "../io.hpp"
 #include "../xkern.hpp"
 
@@ -119,6 +120,52 @@ inline std::string mem_now() {
 
 }  // namespace single_mcp_detail
 
+// the per-block intercept profile: one line per block and a summary on the log.
+// noise_fit: the model's diagonal share of E w'w at the fit (sum_j theta_j sum_l D_j,l); signal_mom = w'w - noise_fit;
+// maxchi2: the block's largest z^2; dll2 = 2 (ll_b(e_b) - ll_b(e)). Summary: mean and variance of e_b over the blocks,
+// the mean squared SE (the variance expected from sampling alone), their difference (the excess, between-block
+// variance), sum dll2 (B extra parameters), the correlation of e_b with signal_mom / k.
+inline void write_block_e(const std::string& path, const BlockEProfile& pr, const Panel& panel, const Sumstats& ss,
+                          const std::vector<VectorXd>& lam, const std::vector<MatrixXd>& W, const SingleMcpModel& model,
+                          const std::map<std::string, double>& opt, const VectorXd& theta, int K, std::ostream& log) {
+  const int B = static_cast<int>(lam.size()), J = static_cast<int>(model.diag.size());
+  std::ofstream f(path);
+  f << "block\tp\tk\twtw\tnoise_fit\tsignal_mom\tmaxchi2\te_b\te_b_se\tll_e\tll_eb\tdll2\thalvings\n";
+  f << std::setprecision(10);
+  double se2 = 0, sdll = 0, n = 0;
+  std::vector<double> x, y;
+  for (int b = 0; b < B; ++b) {
+    const int p = static_cast<int>(panel.snp[b].size()), k = static_cast<int>(lam[b].size());
+    double noise = 0;
+    for (int j = 0; j < J; ++j) {
+      const std::vector<float> d = model.diag[j].d(lam[b], p, opt);
+      double sd = 0;
+      for (float v : d) sd += v;
+      noise += theta[K + 1 + j] * sd;
+    }
+    const double wtw = W[b].col(0).squaredNorm();
+    double mx = 0;
+    for (double z : ss.z[b]) mx = std::max(mx, z * z);
+    const double dll2 = 2.0 * (pr.ll[b] - pr.ll0[b]);
+    f << panel.blocks[b] << "\t" << p << "\t" << k << "\t" << wtw << "\t" << noise << "\t" << wtw - noise << "\t" << mx
+      << "\t" << pr.e[b] << "\t" << pr.se[b] << "\t" << pr.ll0[b] << "\t" << pr.ll[b] << "\t" << dll2 << "\t"
+      << pr.halvings[b] << "\n";
+    if (std::isfinite(pr.se[b])) {
+      se2 += pr.se[b] * pr.se[b]; sdll += dll2; n += 1;
+      x.push_back(pr.e[b]); y.push_back((wtw - noise) / k);
+    }
+  }
+  const double mx_ = std::accumulate(x.begin(), x.end(), 0.0) / n, my = std::accumulate(y.begin(), y.end(), 0.0) / n;
+  double vx = 0, vy = 0, cxy = 0;
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    vx += (x[i] - mx_) * (x[i] - mx_); vy += (y[i] - my) * (y[i] - my); cxy += (x[i] - mx_) * (y[i] - my);
+  }
+  vx /= n - 1;
+  log << "per-block intercept: " << n << " blocks; mean e_b " << mx_ << ", var e_b " << vx << ", mean SE^2 " << se2 / n
+      << ", excess (between-block) variance " << vx - se2 / n << "; sum 2 dll " << sdll << " on " << n
+      << " parameters; cor(e_b, signal_mom / k) " << cxy / std::sqrt(vx * (n - 1) * vy) << "\n";
+}
+
 inline int run_single_mcp_ranks(int argc, char** argv, const SingleMcpModel& model, MPI_Comm comm) try {
   using namespace single_mcp_detail;
   using clk = std::chrono::steady_clock;
@@ -132,6 +179,8 @@ inline int run_single_mcp_ranks(int argc, char** argv, const SingleMcpModel& mod
   double start_h2 = 0.15;  // flat start: h2 used when the flat fit gives v_0 <= 0
   McpOpts ao;
   GpuPassOpts go;
+  BlockEOpts beo;
+  int block_e_passes = 0;  // per-block intercept profile after the fit (block_e_profile.cuh); 0: not run
   std::map<std::string, double> opt;
   auto need = [&](int& i) -> std::string {
     if (++i >= argc) throw std::runtime_error("missing value after " + std::string(argv[i - 1]));
@@ -165,6 +214,9 @@ inline int run_single_mcp_ranks(int argc, char** argv, const SingleMcpModel& mod
     else if (k == "--streams") go.n_streams = std::stoi(need(i));
     else if (k == "--profile-pass") go.profile = true;
     else if (k == "--f16-exp") go.f16_exp = std::stoi(need(i));
+    else if (k == "--block-e-passes") block_e_passes = std::stoi(need(i));
+    else if (k == "--block-e-floor") beo.floor = std::stod(need(i));
+    else if (k == "--block-e-tol") beo.tol = std::stod(need(i));
     else throw std::runtime_error("unknown option " + k);
   }
   if (eigen_dir.empty() || snps.empty() || sumstats.empty() || kernels.empty() || annot_cols.empty()) {
@@ -175,6 +227,8 @@ inline int run_single_mcp_ranks(int argc, char** argv, const SingleMcpModel& mod
         "        [--threshold by|bh|bonferroni|universal] [--alpha 0.1] [--mcp-gamma 2] [--cbh-rounds 10]\n"
         "        [--cd-sweeps 200] [--step-init 1] [--step-min 0.1] [--step-max 1]\n"
         "        [--gpu-mem-gb 24] [--streams 3] [--f16-exp 14] [--profile-pass]\n"
+        "        [--block-e-passes 0 (per-block intercept profile after the fit; 8 is enough)] [--block-e-floor 1e-3]\n"
+        "        [--block-e-tol 1e-4]\n"
         "        (MPI: srun -n R, one GPU per rank: node-local rank mod GPUs on the node)";
     for (const auto& mo : model.options) u += "\n        " + mo.second;
     throw std::runtime_error(u);
@@ -441,6 +495,15 @@ inline int run_single_mcp_ranks(int argc, char** argv, const SingleMcpModel& mod
       if (fit.zc.size() == K) co << fit.zc[c]; else co << "NA";
       co << "\n";
     }
+    }
+    if (block_e_passes > 0) {  // per-block intercept at the fitted signal (diagnostic of locus-specific inflation)
+      if (ie < 0) throw std::runtime_error("--block-e-passes: the model has no intercept");
+      const auto tb = clk::now();
+      beo.passes = block_e_passes;
+      const BlockEProfile pr = block_e_profile(dev, fit.theta, ie, ie - (K + 1), diag[ie - (K + 1)], lb, B, beo);
+      if (root) write_block_e(outp + "_block_e.tsv", pr, panel, ss[tr], lam, W, model, opt, fit.theta, K, log);
+      log << "per-block intercept profile: " << pr.passes << " passes, " << secs(tb) << " s; output " << outp
+          << "_block_e.tsv\n";
     }
     log << "trait done: " << secs(t0) << " s; outputs " << outp << "_summary.tsv, _components.tsv\n";
   }

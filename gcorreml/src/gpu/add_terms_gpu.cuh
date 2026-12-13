@@ -53,6 +53,8 @@ class AddTermsGpu {
   AddTermsGpu& operator=(const AddTermsGpu&) = delete;
   // uploads the blocks' current w (a new trait)
   void set_w(const std::vector<AddBlock>& blocks);
+  // replaces diagonal component j (d[b]: block b's D_j, length k_b, every block of this device)
+  void set_diag(int j, const std::vector<std::vector<float>>& d);
   // one pass at theta (K + 1 + J values): out[b] holds ll, score and AI of every parameter; active (one flag per
   // parameter, optional): a parameter not flagged gets a zero score and a zero AI row and column
   void pass(const VectorXd& th, const std::vector<char>* active, std::vector<detail::AddTerms>& out);

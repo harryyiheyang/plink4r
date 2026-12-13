@@ -691,6 +691,17 @@ AddTermsGpu::AddTermsGpu(const std::vector<AddBlock>& blocks, int K, const DiagC
 int AddTermsGpu::n_params() const { return p_->np; }
 AddTermsGpu::~AddTermsGpu() = default;
 void AddTermsGpu::set_w(const std::vector<AddBlock>&) { p_->set_w(); }
+void AddTermsGpu::set_diag(int j, const std::vector<std::vector<float>>& d) {
+  Impl& q = *p_;
+  if (j < 0 || j >= q.J) throw std::runtime_error("add_terms_gpu: set_diag of a component that does not exist");
+  if ((int)d.size() != q.B) throw std::runtime_error("add_terms_gpu: set_diag without every block");
+  std::vector<float> h;
+  for (int b = 0; b < q.B; ++b) {
+    if ((int)d[b].size() != q.lay[b].k) throw std::runtime_error("add_terms_gpu: set_diag of wrong length");
+    h.insert(h.end(), d[b].begin(), d[b].end());
+  }
+  ck(cudaMemcpy(q.ddiag[j], h.data(), 4 * h.size(), cudaMemcpyHostToDevice), "upload diagonal component");
+}
 void AddTermsGpu::pass(const VectorXd& th, const std::vector<char>* active, std::vector<detail::AddTerms>& out) {
   p_->pass(th, active, out);
 }

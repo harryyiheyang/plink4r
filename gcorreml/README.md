@@ -169,6 +169,15 @@ over the blocks on one GPU, built in three layers so that a model is a small fil
   coefficients (the pass unchanged); block-clustered sandwich pooling the traits' scores; `--fix-kappa/--fix-nu0/--fix-nu1`
   for nested checks. Outputs `_cohort.tsv`, `_traits.tsv` (with h2 (1 + kappa / mean LD score) as a separate column),
   `_annot.tsv`.
+- Per-block intercept profile (`src/gpu/block_e_profile.cuh`, `--block-e-passes n`, default 0 = off; 8 is enough;
+  `--block-e-floor 1e-3`, `--block-e-tol 1e-4`): a diagnostic of locus-specific inflation, no new model. After the fit,
+  the signal and every other diagonal parameter stay at the estimate and each block gets its own intercept e_b: the
+  intercept's diagonal component of block b is scaled by e_b / e on the device (`set_diag`, theta unchanged), so one
+  pass gives every block's ll, score and AI in e_b; per-block Newton with step halving. Output `<out>_block_e.tsv`
+  (block, p, k, w'w, the model's noise share at the fit, w'w minus it, the block's largest z^2, e_b, its SE, ll_b at e
+  and at e_b, 2 dll); the log gives the between-block (excess) variance var(e_b) - mean SE^2, sum 2 dll on B parameters
+  and cor(e_b, local signal per direction). Checks: `tests/block_e_profile_check.cpp` (host, mock diagonal pass: e_b
+  equals the per-block MLE), `tests/add_terms_gpu_check.cu` (set_diag against double, and restored bit for bit).
 - Device: the int16 kernels stay resident up to `--gpu-mem-gb` (6M panel, 10 annotations, band 1: 22 GB on a 32 GB
   V100); `--streams` blocks at once, one host thread per stream; `--profile-pass` prints seconds per stage per pass.
   `--sumstats` takes a comma list (kernels read and uploaded once; each trait writes `<out>_<file stem>_*.tsv`).

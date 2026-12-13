@@ -206,6 +206,31 @@ int main(int argc, char** argv) try {
               << "): GPU vs double: ll " << gd.ll << ", score " << gd.sc << ", AI " << gd.I << (ok ? "  PASS" : "  FAIL") << std::endl;
     bad += !ok;
   }
+  {  // set_diag (block_e_profile.cuh): the identity scaled per block by s_b, against double; then restored, bit for bit
+    std::vector<std::vector<float>> ds(B);
+    std::vector<double> sb(B);
+    for (int b = 0; b < B; ++b) {
+      sb[b] = 0.5 + 0.4 * (b % 5);
+      ds[b].assign(lam[b].size(), static_cast<float>(sb[b]));
+    }
+    dev.set_diag(0, ds);
+    std::vector<detail::AddTerms> gs, gr;
+    dev.pass(th[1], nullptr, gs);
+    dev.set_diag(0, d1[0]);
+    dev.pass(th[1], nullptr, gr);
+    Diff gd;
+    double same = 0;
+    for (int b = 0; b < B; ++b) {
+      const std::vector<MatrixXd> F = expand(blocks[b]);
+      const VectorXd sone = VectorXd::Constant(lam[b].size(), sb[b]);
+      cmp(gs[b], ref_terms(blocks[b], F, th[1], nullptr, {sone}), b, gd);
+      same = std::max(same, std::abs(gr[b].ll - gt[1][b].ll) + (gr[b].sc - gt[1][b].sc).cwiseAbs().maxCoeff());
+    }
+    const bool ok = gd.ll <= 1e-6 && gd.sc <= 1e-3 && gd.I <= 1e-3 && same == 0;
+    std::cout << "set_diag (identity times s_b per block, theta 2): GPU vs double: ll " << gd.ll << ", score " << gd.sc
+              << ", AI " << gd.I << "; restored vs first pass: " << same << (ok ? "  PASS" : "  FAIL") << std::endl;
+    bad += !ok;
+  }
   std::cout << (bad ? "FAILED" : "all checks passed") << " (criteria: ll 1e-6, score and AI 1e-3 of scale)\n";
   return bad != 0;
 } catch (const std::exception& e) {
