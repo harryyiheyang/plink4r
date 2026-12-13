@@ -174,7 +174,8 @@ over the blocks on one GPU, built in three layers so that a model is a small fil
   each block's intercept from a fixed grid, w_b ~ sum_k pi_k N(0, F(v) + s_k I + tau2 Lambda^-1), `--e-grid 1,1.3,1.8,2.5,5`,
   `--e-prior 0.40,0.30,0.17,0.10,0.03` (fixed, never estimated). MixPass runs the model's pass once per class with the
   intercept component scaled by s_k (`set_diag`) and returns per block the mixture ll, the exact score sum_k r_bk sc_bk and
-  the information sum_k r_bk AI_bk (r_bk the block's posterior class probabilities); the driver, MCP and sandwich are
+  the information sum_k r_bk AI_bk minus the between-class spread of the scores (Louis; r_bk the block's posterior class
+  probabilities); the driver, MCP and sandwich are
   unchanged. Cost: one pass per class (5). Outputs as the tau model plus `<out>_mix.tsv` and `<out>_block_post.tsv` (per
   block: ll per class, posterior per class, posterior mean intercept). Checks: `tests/mix_pass_check.cpp` (host, mock pass:
   score against differences, recovery, posterior classes), the set_diag case of `tests/add_terms_gpu_check.cu`.
