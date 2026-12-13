@@ -5,7 +5,10 @@
 // w = Lambda^{-1} X' bhat, e ~ N(0, I / n); beta_j ~ sum_k pi_jk N(0, gam_k sigma^2), gam_0 = 0. Annotations enter the
 // prior weights through the nested logistic structure P(delta_j >= k | delta_j >= k-1) = logistic(f_j' theta_k),
 // f_j = (1, A_j), with the adaptive spike-and-slab lasso on the slopes (lam0 = ratio lam1).
-// Fit (sbrc_mc.fit): per iteration one Gibbs sweep per block (blocks in parallel; Rao-Blackwell means kept), sigma^2
+// Fit (sbrc_mc.fit): per iteration one Gibbs sweep per block (blocks in parallel; Rao-Blackwell means kept), the
+// residual variance per block as SBayesRC's sSamVe = "allMixVe" (SBayesRC.cpp: a block with sum beta_j^2 / beta' R_b beta
+// > resam_thresh draws vare_b ~ (n ||w_b - X_b' beta||^2 + nue scalee) / chi^2_{k_b + nue}, scalee = (nue - 2) / nue ve,
+// kept when vare_b / ve > ve_keep, else ve; samve = "fixVe": ve everywhere), sigma^2
 // from its scaled inverse chi^2, theta by stochastic-approximation EM on the soft counts (Newton / coordinate descent
 // with soft thresholding on the q x q quadratic model; Hessian refreshed every hess_every iterations).
 // Pipeline (fast_chain.py): SBayesRC pseudo training / validation summaries, warm-start chain over eigen cutoffs,
@@ -145,6 +148,8 @@ void gibbs_block16(int m, int ld, int k, int K, const int16_t* Q, const float* c
 
 struct Ctl {
   std::vector<double> gam, pi0;
+  std::string samve;              // "allMixVe" (SBayesRC's default) or "fixVe"
+  double resam_thresh, nue, ve_keep, ve_eps;  // allMixVe: ratio threshold, prior df, acceptance ratio, small-variance floor
   double ve, het_floor, lam_eps, vg_floor, ridge_prec, ssl_ratio, ssl_l1, nu, eta_clip, w_floor, h_floor, pen_intercept, cd_tol, irls_tol;
   int warm, newton_steps, hess_every, slope_start, cd_maxit;
   std::vector<double> ssl_a, ssl_b;  // Beta mixture prior of the SSL slab weight
@@ -333,7 +338,9 @@ struct FitOut {
   std::vector<double> rec_beta, rec_rb, rec_pip, tr_theta, tr_bb;
   FitState st;
   std::vector<double> tr_vg, tr_nnz, tr_s2;
-  double sigma_eig = 0;  // n ||w - X' beta||^2 / sum k at the last draw, on the data as fitted (about 1 when its noise holds)
+  double sigma_eig = 0;  // n sum_b ||w_b - X_b' beta||^2 / vare_b / sum k at the last draw (about 1 when its noise holds)
+  std::vector<double> tr_vare;  // mean vare_b per iteration
+  double vare_mean = 0, vare_frac = 0;  // after burn-in: mean vare_b, share of blocks with a drawn vare_b
 };
 
 FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const std::vector<int>& kact,
@@ -355,6 +362,10 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   const std::vector<double> th0 = theta_from_pi(c.pi0);
   for (int l = 0; l < L; ++l) th[(size_t)l * q] = th0[l];
   const double prec = n / c.ve;
+  std::vector<double> vare(nb, c.ve), precb(nb, prec);  // per-block residual variance (allMixVe) and precision n / vare_b
+  const bool allmix = c.samve == "allMixVe";
+  const double scalee = (c.nue - 2) / c.nue * c.ve;
+  double vsum = 0, fsum = 0;
   double vg0 = 0, pg = 0;
   for (int b = 0; b < nb; ++b) {
     double ww = 0;
@@ -435,8 +446,37 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       const Block16& B = P[b];
       const int64_t i0 = off[b];
       gibbs_block16(B.nk, B.ld, kact[b], K, B.Q.data(), c2[b].data(), d[b].data(), rc[b].data(), mb[b].data(),
-                    logpi.data() + (size_t)i0 * K, s2, c.gam.data(), prec, rb.data() + i0, cnts.data() + (size_t)b * K,
+                    logpi.data() + (size_t)i0 * K, s2, c.gam.data(), precb[b], rb.data() + i0, cnts.data() + (size_t)b * K,
                     &ssbs[b], phi.data() + (size_t)i0 * K, seeds[b]);
+    }
+    // residual variance per block (SBayesRC allMixVe): Vg_b = ||X_b' beta||^2, ssq_b = sum beta_j^2, residual w - X' beta
+    if (allmix) {
+      std::vector<double> vgb(nb, 0.0), ssqb(nb, 0.0), rrb(nb, 0.0);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+#endif
+      for (int b = 0; b < nb; ++b) {
+        for (int t = 0; t < kact[b]; ++t) {
+          const double r = cc[b][t] > 0 ? rc[b][t] / (double)cc[b][t] : 0.0, x = W[b][t] - r;
+          vgb[b] += x * x; rrb[b] += r * r;
+        }
+        for (double v : mb[b]) ssqb[b] += v * v;
+      }
+      int ndraw = 0;
+      for (int b = 0; b < nb; ++b) {
+        vare[b] = c.ve;
+        if (vgb[b] >= c.ve_eps && ssqb[b] >= c.ve_eps && ssqb[b] / vgb[b] > c.resam_thresh) {
+          const double v = (n * rrb[b] + c.nue * scalee) / rng.chisq(kact[b] + c.nue);
+          if (v / c.ve > c.ve_keep) { vare[b] = v; ++ndraw; }
+        }
+        precb[b] = n / vare[b];
+      }
+      double vm = 0;
+      for (double v : vare) vm += v;
+      out.tr_vare.push_back(vm / nb);
+      if (it > burn) { vsum += vm / nb; fsum += (double)ndraw / nb; }
+    } else {
+      out.tr_vare.push_back(c.ve);
     }
     double nnz = 0, ssb = 0;
     for (int b = 0; b < nb; ++b) {
@@ -524,9 +564,12 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     for (int b = 0; b < nb; ++b)
       for (int t = 0; t < kact[b]; ++t) {
         kk += 1;
-        if (cc[b][t] > 0) { const double x = rc[b][t] / (double)cc[b][t]; q2 += x * x; }
+        if (cc[b][t] > 0) { const double x = rc[b][t] / (double)cc[b][t]; q2 += x * x / vare[b]; }
       }
     out.sigma_eig = n * q2 / std::max(kk, 1.0);
+    const int npost = niter - burn;
+    out.vare_mean = allmix && npost > 0 ? vsum / npost : c.ve;
+    out.vare_frac = allmix && npost > 0 ? fsum / npost : 0.0;
   }
   out.beta.resize(M);
   out.pip.resize(M);
@@ -616,6 +659,12 @@ Ctl read_ctl(const Rcpp::List& x) {
   c.gam = Rcpp::as<std::vector<double>>(x["gam"]);
   c.pi0 = Rcpp::as<std::vector<double>>(x["pi0"]);
   c.ve = Rcpp::as<double>(x["ve"]);
+  c.samve = Rcpp::as<std::string>(x["samve"]);
+  c.resam_thresh = Rcpp::as<double>(x["resam_thresh"]);
+  c.nue = Rcpp::as<double>(x["nue"]);
+  c.ve_keep = Rcpp::as<double>(x["ve_keep"]);
+  c.ve_eps = Rcpp::as<double>(x["ve_eps"]);
+  if (c.samve != "allMixVe" && c.samve != "fixVe") Rcpp::stop("samve must be \"allMixVe\" or \"fixVe\"");
   c.het_floor = Rcpp::as<double>(x["het_floor"]);
   c.lam_eps = Rcpp::as<double>(x["lam_eps"]);
   c.vg_floor = Rcpp::as<double>(x["vg_floor"]);
@@ -815,11 +864,12 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
     return Rcpp::List::create(
         Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
         Rcpp::_["cutoff"] = cutoffs[ich], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
-        Rcpp::_["sigma_eig"] = r.sigma_eig,
+        Rcpp::_["sigma_eig"] = r.sigma_eig, Rcpp::_["vare_mean"] = r.vare_mean, Rcpp::_["vare_frac"] = r.vare_frac,
         Rcpp::_["nnz"] = nnz, Rcpp::_["main_seconds"] = main_sec, Rcpp::_["n_bins"] = (double)n_bins,
         Rcpp::_["suppressed"] = Rcpp::LogicalVector(sup.begin(), sup.end()),
         Rcpp::_["trace"] = Rcpp::DataFrame::create(Rcpp::_["vg"] = r.tr_vg, Rcpp::_["nnz"] = r.tr_nnz,
-                                                   Rcpp::_["sigma2"] = r.tr_s2, Rcpp::_["beta_bhat"] = r.tr_bb),
+                                                   Rcpp::_["sigma2"] = r.tr_s2, Rcpp::_["beta_bhat"] = r.tr_bb,
+                                                   Rcpp::_["vare"] = r.tr_vare),
         Rcpp::_["record"] = Rcpp::List::create(
             Rcpp::_["beta"] = rec_mat(r.rec_beta, main_iter, (int)rec.size()),
             Rcpp::_["rb"] = rec_mat(r.rec_rb, main_iter, (int)rec.size()),

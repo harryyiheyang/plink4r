@@ -23,6 +23,11 @@
 #' 4. Main fit on bhat at the chosen cutoff, warm from that level: `main_iter` iterations, posterior mean over the
 #'    iterations after `main_burn`.
 #'
+#' Residual variance: as SBayesRC's default sSamVe = "allMixVe" (`samve`), every iteration a block whose
+#' sum beta_j^2 / beta' R_b beta exceeds `resam_thresh` draws its own residual variance
+#' vare_b ~ (n ||w_b - X_b' beta||^2 + nue scalee) / chi^2_{k_b + nue}, scalee = (nue - 2) / nue ve, kept when
+#' vare_b / ve > `ve_keep` (else ve); the precision of that block is n / vare_b. `samve = "fixVe"`: ve everywhere.
+#'
 #' @param sumstat output of [sumstat_impute()] (or [summarystat_tidy()]) with this panel: A1, A2, Z, N, Block, Index (r2 optional; rows with
 #'   r2 <= 0 are dropped). bhat = Z / sqrt(N + Z^2); N = median N. The original fits every panel SNP, so the input
 #'   should cover the panel (the output of [summarystat_impute()]); otherwise only the panel rows with data are used.
@@ -39,7 +44,8 @@
 #'   posterior inclusion probability of the main fit after burn-in); attributes `chain` (one row
 #'   per cutoff), `cutoff` (chosen), `record` (list of iteration x SNP matrices beta, rb, pip and iteration x
 #'   coefficient matrix theta of the main fit; see `record`), `theta` (levels x (intercept, annotations)), `sigma2`,
-#'   `sigma_eig` (n ||w - X' beta||^2 / sum k at the last draw; about 1 when the noise I / n holds), `nnz` (mean number of
+#'   `sigma_eig` (n sum_b ||w_b - X_b' beta||^2 / vare_b / sum k at the last draw; about 1 when the noise holds),
+#'   `vare` (after burn-in: mean vare_b and the share of blocks with a drawn vare_b), `nnz` (mean number of
 #'   nonzero effects after burn-in), `trace` of the main fit (vg, nnz, sigma2, beta_bhat = sampled beta' bhat per iteration), `n_bins` and `n_suppressed` (LD-bin suppression), and
 #'   column SUPPRESSED (TRUE: held at 0 by the suppression).
 #' @export
@@ -73,6 +79,7 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
   attr(out, "theta") <- th
   attr(out, "sigma2") <- res$sigma2
   attr(out, "sigma_eig") <- res$sigma_eig
+  attr(out, "vare") <- c(mean = res$vare_mean, drawn = res$vare_frac)
   attr(out, "nnz") <- res$nnz
   attr(out, "trace") <- data.table::as.data.table(res$trace)
   attr(out, "record") <- res$record
@@ -98,7 +105,10 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
 #' @param train_frac,pseudo_seed pseudo training proportion and its random seed.
 #' @param seed seed of the Gibbs sampler (every fit restarts it, as the original).
 #' @param gam,pi0 mixture variances (relative to sigma^2; 0 = point mass) and their starting weights.
-#' @param ve residual variance of the eigen likelihood (precision n / ve).
+#' @param ve residual variance of the eigen likelihood (precision n / ve), the value of every block not resampled.
+#' @param samve residual variance per block: "allMixVe" (SBayesRC's default, see above) or "fixVe" (ve everywhere).
+#' @param resam_thresh,nue,ve_keep,ve_eps allMixVe: threshold of sum beta^2 / beta' R_b beta, prior degrees of freedom,
+#'   minimum vare_b / ve kept, floor of both sums below which the block keeps ve (SBayesRC: 1.1, 4, 0.7, 1e-8).
 #' @param nu prior degrees of freedom of sigma^2 (scaled inverse chi^2 centred at the current value).
 #' @param hess_every refresh the Hessian of the annotation M-step every this many iterations.
 #' @param slope_start annotation slopes enter after this many iterations (intercepts only before, unless warm-started).
@@ -119,7 +129,8 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
 sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995), chain_iter = 10L, chain_burn = NULL,
                              main_iter = 80L, main_burn = 30L, main_thin = 1L, record = integer(0), rel_r_min = 1.25, bin_r2 = 0.95,
                              train_frac = 0.9, pseudo_seed = 22,
-                             seed = 1, gam = c(0, 1e-3, 1e-2, 1e-1, 1), pi0 = NULL, ve = 1,
+                             seed = 1, gam = c(0, 1e-3, 1e-2, 1e-1, 1), pi0 = NULL, ve = 1, samve = "allMixVe",
+                             resam_thresh = 1.1, nue = 4, ve_keep = 0.7, ve_eps = 1e-8,
                              nu = 4, hess_every = 5L,
                              slope_start = 5L, warm = 10L, ridge_prec = 1, ssl_ratio = 10, ssl_l1 = 0.5,
                              ssl_beta = rbind(c(1.5, 8.5), c(7.5, 42.5), c(30, 170)), ssl_gamma = c(2, 1),
@@ -133,7 +144,9 @@ sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995), chain_iter = 1
        main_iter = as.integer(main_iter), main_burn = as.integer(main_burn), main_thin = as.integer(main_thin),
        record = as.integer(record), rel_r_min = as.numeric(rel_r_min), bin_r2 = as.numeric(bin_r2),
        train_frac = as.numeric(train_frac), pseudo_seed = as.numeric(pseudo_seed), seed = as.numeric(seed),
-       gam = as.numeric(gam), pi0 = as.numeric(pi0), ve = as.numeric(ve),
+       gam = as.numeric(gam), pi0 = as.numeric(pi0), ve = as.numeric(ve), samve = as.character(samve),
+       resam_thresh = as.numeric(resam_thresh), nue = as.numeric(nue), ve_keep = as.numeric(ve_keep),
+       ve_eps = as.numeric(ve_eps),
        nu = as.numeric(nu),
        hess_every = as.integer(hess_every), slope_start = as.integer(slope_start), warm = as.integer(warm),
        ridge_prec = as.numeric(ridge_prec), ssl_ratio = as.numeric(ssl_ratio), ssl_l1 = as.numeric(ssl_l1),
