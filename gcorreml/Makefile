@@ -69,7 +69,7 @@ endef
 # one entry per model (src/gpu/main_<program>.cu), sharing add_terms_gpu (component operations), rank_pass (blocks over
 # ranks), fit_mcp_gpu (driver) and single_mcp_run (reading, outputs); needs an MPI module (OpenMPI/4.1.5-GCC-12.3.0)
 GPU_MCP_PROGS := gcorreml_single_mcp_gpu gcorreml_single_mcp_fixe_gpu gcorreml_single_mcp_fixe_tau_gpu gcorreml_single_mcp_tau_gpu \
-                 gcorreml_multi_leak_gpu gcorreml_single_mcp_spoet_gpu
+                 gcorreml_multi_leak_gpu gcorreml_single_mcp_spoet_gpu gcorreml_single_mcp_emix_gpu
 define GPU_MCP_RULE
 build/$(1)/$(2): src/gpu/main_$(patsubst gcorreml_%,%,$(2)).cu src/gpu/add_terms_gpu.cu src/gpu/gpu_core.cu $$(GPU_HDRS) $$(HDRS)
 	@mkdir -p build/$(1)
@@ -87,7 +87,7 @@ mpi: $(foreach i,$(ISAS),build/$(i)/gcorreml_full_mpi)
 # unit checks, built for the machine at hand (run them there; band16_check is built per machine class above,
 # since jobs run it)
 TEST_FLAGS := $(BASE_CXXFLAGS) $(CPU_BLAS) -march=native
-tests: build/test/band_check build/test/fm_check build/test/cv_check_single build/test/block_e_profile_check
+tests: build/test/band_check build/test/fm_check build/test/cv_check_single build/test/mix_pass_check
 build/test/band_check: tests/band_check.cpp $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
@@ -97,7 +97,7 @@ build/test/fm_check: tests/fm_check.cpp $(HDRS)
 build/test/cv_check_single: test/cv_check_single.cpp $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
-build/test/block_e_profile_check: tests/block_e_profile_check.cpp src/gpu/block_e_profile.cuh $(HDRS)
+build/test/mix_pass_check: tests/mix_pass_check.cpp src/gpu/mix_pass.cuh src/gpu/fit_mcp_gpu.cuh $(HDRS)
 	@mkdir -p build/test
 	$(CXX) $(TEST_FLAGS) -I$(EIGEN) -o $@ $< $(LDLIBS)
 build/test/band_gpu_check: tests/band_gpu_check.cpp $(GPU_SRC) $(GPU_HDRS) $(HDRS)
