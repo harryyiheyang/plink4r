@@ -39,7 +39,7 @@
 #'   posterior inclusion probability of the main fit after burn-in); attributes `chain` (one row
 #'   per cutoff), `cutoff` (chosen), `record` (list of iteration x SNP matrices beta, rb, pip and iteration x
 #'   coefficient matrix theta of the main fit; see `record`), `theta` (levels x (intercept, annotations)), `sigma2`,
-#'   `sigma_eig` (n ||w - X' beta||^2 / sum k at the last draw on the data as fitted), `noise` (intercept, tau2), `nnz` (mean number of
+#'   `sigma_eig` (n ||w - X' beta||^2 / sum k at the last draw; about 1 when the noise I / n holds), `nnz` (mean number of
 #'   nonzero effects after burn-in), `trace` of the main fit (vg, nnz, sigma2, beta_bhat = sampled beta' bhat per iteration), `n_bins` and `n_suppressed` (LD-bin suppression), and
 #'   column SUPPRESSED (TRUE: held at 0 by the suppression).
 #' @export
@@ -73,7 +73,6 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
   attr(out, "theta") <- th
   attr(out, "sigma2") <- res$sigma2
   attr(out, "sigma_eig") <- res$sigma_eig
-  attr(out, "noise") <- c(intercept = res$intercept, tau2 = res$tau2)
   attr(out, "nnz") <- res$nnz
   attr(out, "trace") <- data.table::as.data.table(res$trace)
   attr(out, "record") <- res$record
@@ -100,9 +99,6 @@ sbayesrc <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file = NULL,
 #' @param seed seed of the Gibbs sampler (every fit restarts it, as the original).
 #' @param gam,pi0 mixture variances (relative to sigma^2; 0 = point mass) and their starting weights.
 #' @param ve residual variance of the eigen likelihood (precision n / ve).
-#' @param intercept,tau2 noise of the eigen data from gcorreml's tau2 model (its intercept and tau2):
-#'   Var(w_t) = (intercept + tau2 / lambda_t) / n; every fit scales direction t of w and of X by
-#'   1 / sqrt(intercept + tau2 / lambda_t) (the trace vg stays on the unscaled LD). 1, 0: no scaling.
 #' @param nu prior degrees of freedom of sigma^2 (scaled inverse chi^2 centred at the current value).
 #' @param hess_every refresh the Hessian of the annotation M-step every this many iterations.
 #' @param slope_start annotation slopes enter after this many iterations (intercepts only before, unless warm-started).
@@ -124,7 +120,7 @@ sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995), chain_iter = 1
                              main_iter = 80L, main_burn = 30L, main_thin = 1L, record = integer(0), rel_r_min = 1.25, bin_r2 = 0.95,
                              train_frac = 0.9, pseudo_seed = 22,
                              seed = 1, gam = c(0, 1e-3, 1e-2, 1e-1, 1), pi0 = NULL, ve = 1,
-                             intercept = 1, tau2 = 0, nu = 4, hess_every = 5L,
+                             nu = 4, hess_every = 5L,
                              slope_start = 5L, warm = 10L, ridge_prec = 1, ssl_ratio = 10, ssl_l1 = 0.5,
                              ssl_beta = rbind(c(1.5, 8.5), c(7.5, 42.5), c(30, 170)), ssl_gamma = c(2, 1),
                              ssl_th_range = c(1e-3, 0.999), newton_steps = 3L, pen_intercept = 1e-8, cd_maxit = 200L,
@@ -138,7 +134,7 @@ sbayesrc_control <- function(cutoffs = c(0.9, 0.95, 0.99, 0.995), chain_iter = 1
        record = as.integer(record), rel_r_min = as.numeric(rel_r_min), bin_r2 = as.numeric(bin_r2),
        train_frac = as.numeric(train_frac), pseudo_seed = as.numeric(pseudo_seed), seed = as.numeric(seed),
        gam = as.numeric(gam), pi0 = as.numeric(pi0), ve = as.numeric(ve),
-       intercept = as.numeric(intercept), tau2 = as.numeric(tau2), nu = as.numeric(nu),
+       nu = as.numeric(nu),
        hess_every = as.integer(hess_every), slope_start = as.integer(slope_start), warm = as.integer(warm),
        ridge_prec = as.numeric(ridge_prec), ssl_ratio = as.numeric(ssl_ratio), ssl_l1 = as.numeric(ssl_l1),
        ssl_beta = matrix(as.numeric(ssl_beta), ncol = 2), ssl_gamma = as.numeric(ssl_gamma),

@@ -2,8 +2,7 @@
 #'
 #' [viprs()] with gcorreml's noise model estimated by nested variational EM: per eigen direction t the noise of w_t is
 #' (e + tau2 / lambda_t) / n, direction t of V and w is scaled by 1 / sqrt(e + tau2 / lambda_t) and sigma is held at 1.
-#' (1) The pi path of [viprs()] at the starting (e, tau2) (`intercept`, `tau2` of the control, e.g. gcorreml's
-#' estimates). (2) Outer loop at the refitted state: y2_t = n E_q[r_t^2] on the unscaled data, with the posterior-variance
+#' (1) The pi path of [viprs()] at the starting (e, tau2) (`intercept`, `tau2` of the control). (2) Outer loop at the refitted state: y2_t = n E_q[r_t^2] on the unscaled data, with the posterior-variance
 #' term sum_j V_tj^2 Var_q(beta_j); (e, tau2) = argmax -1/2 sum_t [log v_t + y2_t / v_t], v_t = e + tau2 / lambda_t
 #' (Fisher scoring, tau2 >= 0); the panel rescaled; refit at the chosen pi; until the relative change of (e, tau2) is
 #' below `noise_tol`. (3) The pi path again at the final (e, tau2). The estimates maximise the ELBO, which leaves out
@@ -41,17 +40,19 @@ viprs_noise <- function(sumstat, ld_dir, ref = NULL, thresh = 0, control = viprs
 
 #' Control settings of [viprs_noise()]
 #'
-#' [viprs_control()] (its `intercept` and `tau2` are the starting noise) plus the outer noise loop.
+#' [viprs_control()] plus the starting noise and the outer noise loop.
 #' @param ... arguments of [viprs_control()].
+#' @param intercept,tau2 starting (e, tau2).
 #' @param noise_maxit,noise_tol outer iterations and the relative change of (e, tau2) that stops them.
 #' @param noise_newton_maxit,noise_newton_tol Fisher-scoring iterations and relative tolerance of each M-step.
 #' @param e_floor lower bound of e.
 #' @param lam_eps eigenvalues at or below are left out of the noise likelihood (w = 0 there).
 #' @return a list.
 #' @export
-viprs_noise_control <- function(..., noise_maxit = 20L, noise_tol = 1e-3, noise_newton_maxit = 50L,
+viprs_noise_control <- function(..., intercept = 1, tau2 = 0, noise_maxit = 20L, noise_tol = 1e-3, noise_newton_maxit = 50L,
                                 noise_newton_tol = 1e-10, e_floor = 1e-3, lam_eps = 1e-8) {
-  c(viprs_control(...), list(noise_maxit = as.integer(noise_maxit), noise_tol = as.numeric(noise_tol),
+  c(viprs_control(...), list(intercept = as.numeric(intercept), tau2 = as.numeric(tau2),
+                             noise_maxit = as.integer(noise_maxit), noise_tol = as.numeric(noise_tol),
                              noise_newton_maxit = as.integer(noise_newton_maxit),
                              noise_newton_tol = as.numeric(noise_newton_tol), e_floor = as.numeric(e_floor),
                              lam_eps = as.numeric(lam_eps)))

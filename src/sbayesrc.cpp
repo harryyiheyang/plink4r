@@ -27,7 +27,6 @@
 #include <omp.h>
 #endif
 #include "eigen_int16.h"
-#include "eigen_noise.h"
 #include "ld_bins.h"
 #include "resources.h"
 
@@ -146,7 +145,6 @@ void gibbs_block16(int m, int ld, int k, int K, const int16_t* Q, const float* c
 
 struct Ctl {
   std::vector<double> gam, pi0;
-  double intercept, tau2;  // gcorreml's noise (eigen_noise.h); 1, 0 = none
   double ve, het_floor, lam_eps, vg_floor, ridge_prec, ssl_ratio, ssl_l1, nu, eta_clip, w_floor, h_floor, pen_intercept, cd_tol, irls_tol;
   int warm, newton_steps, hess_every, slope_start, cd_maxit;
   std::vector<double> ssl_a, ssl_b;  // Beta mixture prior of the SSL slab weight
@@ -341,10 +339,7 @@ struct FitOut {
 FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const std::vector<int>& kact,
            const std::vector<std::vector<double>>& W, double n, const std::vector<double>& F, int q, int niter, int burn,
            const FitState* init, const std::vector<char>& sup, const Ctl& c, Rng& rng, int threads, int thin = 1,
-           const std::vector<int64_t>& rec = std::vector<int64_t>(), const std::vector<double>* bh = nullptr,
-           const std::vector<std::vector<float>>* sw = nullptr) {
-  // noise whitening (eigen_noise.h): direction t of w and of X scaled by s_t (sw; none = 1); vg on the unscaled LD
-  auto sc = [&](int b, int t) -> double { return sw ? (double)(*sw)[b][t] : 1.0; };
+           const std::vector<int64_t>& rec = std::vector<int64_t>(), const std::vector<double>* bh = nullptr) {
   const int nb = (int)P.size();
   const int64_t M = off[nb];
   const bool any_sup = !sup.empty();
@@ -363,7 +358,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   double vg0 = 0, pg = 0;
   for (int b = 0; b < nb; ++b) {
     double ww = 0;
-    for (int t = 0; t < kact[b]; ++t) { const double x = W[b][t] * sc(b, t); ww += x * x; }
+    for (int t = 0; t < kact[b]; ++t) ww += W[b][t] * W[b][t];
     vg0 += std::max(ww - kact[b] / prec, 0.0);
   }
   for (int k = 0; k < K; ++k) pg += c.pi0[k] * c.gam[k];
@@ -383,8 +378,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   for (int b = 0; b < nb; ++b) {
     const Block16& B = P[b];
     const int ka = kact[b];
-    cc[b].resize(ka);
-    for (int t = 0; t < ka; ++t) cc[b][t] = (float)(B.c[t] * sc(b, t));
+    cc[b].assign(B.c.begin(), B.c.begin() + ka);
     c2[b].resize(ka);
     for (int t = 0; t < ka; ++t) c2[b][t] = cc[b][t] * cc[b][t];
     d[b].resize(B.nk);
@@ -393,8 +387,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     bool any = false;
     if (has_init)
       for (int j = 0; j < B.nk; ++j) { mb[b][j] = init->beta_last[off[b] + j]; any = any || mb[b][j] != 0; }
-    std::vector<double> r(ka);
-    for (int t = 0; t < ka; ++t) r[t] = W[b][t] * sc(b, t);
+    std::vector<double> r(W[b].begin(), W[b].begin() + ka);
     if (any) {  // r = w - c * (Q' m) (float32 product, as the original)
       std::vector<float> acc(ka, 0.f);
       for (int j = 0; j < B.nk; ++j) {
@@ -499,8 +492,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     double vg = 0;
     for (int b = 0; b < nb; ++b)
       for (int t = 0; t < kact[b]; ++t) {
-        const double s = sc(b, t);
-        const double x = (W[b][t] * s - (cc[b][t] > 0 ? rc[b][t] / (double)cc[b][t] : 0.0)) / s;
+        const double x = W[b][t] - (cc[b][t] > 0 ? rc[b][t] / (double)cc[b][t] : 0.0);
         vg += x * x;
       }
     out.tr_vg.push_back(vg); out.tr_nnz.push_back(nnz); out.tr_s2.push_back(s2);
@@ -624,8 +616,6 @@ Ctl read_ctl(const Rcpp::List& x) {
   c.gam = Rcpp::as<std::vector<double>>(x["gam"]);
   c.pi0 = Rcpp::as<std::vector<double>>(x["pi0"]);
   c.ve = Rcpp::as<double>(x["ve"]);
-  c.intercept = Rcpp::as<double>(x["intercept"]);
-  c.tau2 = Rcpp::as<double>(x["tau2"]);
   c.het_floor = Rcpp::as<double>(x["het_floor"]);
   c.lam_eps = Rcpp::as<double>(x["lam_eps"]);
   c.vg_floor = Rcpp::as<double>(x["vg_floor"]);
@@ -718,17 +708,6 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
       catch (const std::exception& e) { err[b] = e.what(); }
     }
     for (int b = 0; b < nb; ++b) if (!err[b].empty()) Rcpp::stop("block %d: %s", blocks[b], err[b].c_str());
-    // gcorreml's noise: per-direction whitening of w and X in every fit (pseudo summaries, cutoffs and the
-    // pseudo-validation use the panel as stored)
-    std::vector<std::vector<float>> sw;
-    if (c.intercept != 1.0 || c.tau2 != 0.0) {
-      sw.resize(nb);
-      for (int b = 0; b < nb; ++b) {
-        sw[b].resize(P[b].ld);
-        for (int t = 0; t < P[b].ld; ++t) sw[b][t] = plink4r::eigen_noise_scale(P[b].lambda[t], c.intercept, c.tau2);
-      }
-    }
-    const std::vector<std::vector<float>>* swp = sw.empty() ? nullptr : &sw;
     // LD-bin suppression: annotated = any nonzero binary (0/1) annotation column
     std::vector<char> sup;
     int64_t n_bins = 0;
@@ -780,8 +759,7 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
     for (double cut : cutoffs) {
       const auto t0 = std::chrono::steady_clock::now();
       const std::vector<int> ks = kcut(P, cut);
-      FitOut r = fit(P, off, ks, W_t, n_t, F, q, chain_iter, chain_burn, init, sup, c, *rng, T, 1,
-                     std::vector<int64_t>(), nullptr, swp);
+      FitOut r = fit(P, off, ks, W_t, n_t, F, q, chain_iter, chain_burn, init, sup, c, *rng, T);
       double bv = 0, bb = 0;
       for (int64_t j = 0; j < M; ++j) { bv += r.beta[j] * bh_v[j]; bb += r.beta[j] * r.beta[j]; }
       states.push_back(r.st);
@@ -821,7 +799,7 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
       rec.push_back(i - 1);
     }
     FitOut r = fit(P, off, kcut(P, cutoffs[ich]), W, N, F, q, main_iter, main_burn, &states[ich], sup, c, *rng, T,
-                   main_thin, rec, &bh, swp);
+                   main_thin, rec, &bh);
     const double main_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     Rcpp::NumericVector beta(M), bstd(M);
     for (int64_t j = 0; j < M; ++j) {
@@ -837,7 +815,7 @@ Rcpp::List sbayesrc_cpp(const std::vector<std::string>& files, Rcpp::IntegerVect
     return Rcpp::List::create(
         Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
         Rcpp::_["cutoff"] = cutoffs[ich], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
-        Rcpp::_["sigma_eig"] = r.sigma_eig, Rcpp::_["intercept"] = c.intercept, Rcpp::_["tau2"] = c.tau2,
+        Rcpp::_["sigma_eig"] = r.sigma_eig,
         Rcpp::_["nnz"] = nnz, Rcpp::_["main_seconds"] = main_sec, Rcpp::_["n_bins"] = (double)n_bins,
         Rcpp::_["suppressed"] = Rcpp::LogicalVector(sup.begin(), sup.end()),
         Rcpp::_["trace"] = Rcpp::DataFrame::create(Rcpp::_["vg"] = r.tr_vg, Rcpp::_["nnz"] = r.tr_nnz,

@@ -37,7 +37,6 @@ struct ViprsControl {
   int full_every, refresh_every, min_iter, patience, max_iter, grid_max_iter, stop_after, pi_steps, grid_extend;
   double act_tol, x_tol, f_tol, prop_train, sigma_fixed, h2_min, h2_max, pi_lo_count, pi_lo_min, pi_hi_count,
       pi_hi_max, pi_cap;
-  double intercept, tau2;  // gcorreml's noise (eigen_noise.h); 1, 0 = none
   unsigned long long seed;
   std::vector<double> pi_grid_user;  // empty: official grid
 };
@@ -66,8 +65,6 @@ ViprsControl read_control(const Rcpp::List& c) {
   x.pi_hi_count = Rcpp::as<double>(c["pi_hi_count"]);
   x.pi_hi_max = Rcpp::as<double>(c["pi_hi_max"]);
   x.pi_cap = Rcpp::as<double>(c["pi_cap"]);
-  x.intercept = Rcpp::as<double>(c["intercept"]);
-  x.tau2 = Rcpp::as<double>(c["tau2"]);
   x.seed = static_cast<unsigned long long>(Rcpp::as<double>(c["seed"]));
   if (!Rf_isNull(c["pi_grid"])) x.pi_grid_user = Rcpp::as<std::vector<double>>(c["pi_grid"]);
   std::sort(x.pi_grid_user.begin(), x.pi_grid_user.end());
@@ -376,8 +373,7 @@ Rcpp::List pack(const Fitter<T>& F, const State& st, const RunResult& res, const
       Rcpp::_["message"] = res.message, Rcpp::_["sigma_fixed"] = res.sigma_fixed, Rcpp::_["h2_ldsc_init"] = h2_0,
       Rcpp::_["n_snps"] = (double)M, Rcpp::_["sum_k"] = (double)F.P.S, Rcpp::_["sweeps_full"] = (double)F.sweeps_full,
       Rcpp::_["sweeps_partial"] = (double)F.sweeps_part, Rcpp::_["snp_visits_per_M"] = (double)F.snp_visits / M,
-      Rcpp::_["vg"] = vg, Rcpp::_["sigma_eig"] = sigma_eig, Rcpp::_["intercept"] = F.c.intercept,
-      Rcpp::_["tau2"] = F.c.tau2);
+      Rcpp::_["vg"] = vg, Rcpp::_["sigma_eig"] = sigma_eig);
   return Rcpp::List::create(Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = pip,
                             Rcpp::_["hyp"] = hyp, Rcpp::_["extra"] = extra);
 }
@@ -417,13 +413,9 @@ Inputs read_inputs(Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVec
 // refit of the best converged point on all data (points that did not converge are never chosen)
 template <typename T>
 Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, double thresh, const ViprsControl& c, int threads) {
-  const EigenPanel<T> P = plink4r::load_eigen_panel<T>(files, in.blocks, in.keep, in.bstd, thresh, threads, c.intercept,
-                                                       c.tau2);
+  const EigenPanel<T> P = plink4r::load_eigen_panel<T>(files, in.blocks, in.keep, in.bstd, thresh, threads);
   Fitter<T> F(P, c, in.n, in.z, threads);
   const double h2_0 = F.h2_ldsc();
-  // whitened data: the noise is I / n by construction, sigma held at 1 (VIPRS's sigma update assumes y'y / N = 1 of
-  // the unscaled data)
-  const bool whiten = c.intercept != 1.0 || c.tau2 != 0.0;
   const std::vector<double> grid = F.pi_grid();
   std::vector<float> train, valid, n_tr;
   std::vector<double> xi;
@@ -433,12 +425,12 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
   double best_r2 = -INFINITY, bpi = 0, btau = 0, bsig = 0, best_here = -INFINITY;
   State st(P.M, P.S, grid[0]), best(0, 0, 0.);
   bool have_best = false;
-  double tau = grid[0] * P.M / h2_0, sigma = whiten ? 1. : 1. - h2_0, prev_pi = grid[0];
+  double tau = grid[0] * P.M / h2_0, sigma = 1. - h2_0, prev_pi = grid[0];
   int drops = 0;
   for (double pi : grid) {
     tau = tau * pi / prev_pi;  // keep the implied h2 when pi moves
     const auto t1 = std::chrono::steady_clock::now();
-    const RunResult r = F.run(st, n_tr.data(), train.data(), pi, tau, sigma, false, true, !whiten, c.grid_max_iter,
+    const RunResult r = F.run(st, n_tr.data(), train.data(), pi, tau, sigma, false, true, true, c.grid_max_iter,
                               valid.data());
     tau = r.tau; sigma = r.sigma; prev_pi = pi;
     double r2, rb;
@@ -454,7 +446,7 @@ Rcpp::List fit_path(const Inputs& in, const std::vector<std::string>& files, dou
     else if (c.stop_after && ++drops >= c.stop_after) break;
   }
   if (!have_best) Rcpp::stop("no grid point converged with a positive pseudo R2");
-  RunResult res = F.run(best, in.n.data(), P.bt.data(), bpi, btau, bsig, false, true, !whiten, c.max_iter, nullptr);
+  RunResult res = F.run(best, in.n.data(), P.bt.data(), bpi, btau, bsig, false, true, true, c.max_iter, nullptr);
   Rcpp::DataFrame tab = Rcpp::DataFrame::create(
       Rcpp::_["pi"] = gpi, Rcpp::_["tau"] = gtau, Rcpp::_["sigma"] = gsig, Rcpp::_["h2"] = gh2,
       Rcpp::_["pseudo_r2"] = gr2, Rcpp::_["rb"] = grb, Rcpp::_["iters"] = git, Rcpp::_["converged"] = gconv,

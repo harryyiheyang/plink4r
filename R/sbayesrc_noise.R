@@ -57,9 +57,9 @@ sbayesrc_noise <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file =
 
 #' Control settings of [sbayesrc_noise()]
 #'
-#' [sbayesrc_control()] (its `intercept` and `tau2` are the starting noise, e.g. gcorreml's estimates; `ve` is not
-#' used) plus the noise step.
+#' [sbayesrc_control()] (`ve` is not used) plus the starting noise and the noise step.
 #' @param ... arguments of [sbayesrc_control()].
+#' @param intercept,tau2 starting (e, tau2).
 #' @param noise_every draw (e, tau2) every this many iterations (0: never, the noise stays at its start).
 #' @param noise_maxit,noise_tol Fisher-scoring iterations and relative tolerance of the maximum of the noise likelihood
 #'   (centre of the MH proposal).
@@ -69,9 +69,10 @@ sbayesrc_noise <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file =
 #' @param noise_seed seed of the noise step (every fit restarts it).
 #' @return a list.
 #' @export
-sbayesrc_noise_control <- function(..., noise_every = 1L, noise_maxit = 50L, noise_tol = 1e-10, e_floor = 1e-3,
+sbayesrc_noise_control <- function(..., intercept = 1, tau2 = 0, noise_every = 1L, noise_maxit = 50L, noise_tol = 1e-10, e_floor = 1e-3,
                                    noise_t_df = 4, noise_seed = 11) {
-  c(sbayesrc_control(...), list(noise_every = as.integer(noise_every), noise_maxit = as.integer(noise_maxit),
+  c(sbayesrc_control(...), list(intercept = as.numeric(intercept), tau2 = as.numeric(tau2),
+                                noise_every = as.integer(noise_every), noise_maxit = as.integer(noise_maxit),
                                 noise_tol = as.numeric(noise_tol), e_floor = as.numeric(e_floor),
                                 noise_t_df = as.numeric(noise_t_df), noise_seed = as.numeric(noise_seed)))
 }
