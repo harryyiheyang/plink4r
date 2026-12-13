@@ -153,6 +153,10 @@ sbayesrc_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, 
     .Call(`_plink4r_sbayesrc_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
 
+sbayesrc_noise_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_noise_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
 sldsc_multi_cpp <- function(Z, N, L, block, acov, M_ref, control) {
     .Call(`_plink4r_sldsc_multi_cpp`, Z, N, L, block, acov, M_ref, control)
 }
@@ -171,6 +175,10 @@ viprs_cpp <- function(files, blocks, keep, z, n, af, thresh, fp16, control, thre
 
 viprs_annot_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, sigma2_init, skip_cols, thresh, fp16, control, threads) {
     .Call(`_plink4r_viprs_annot_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, sigma2_init, skip_cols, thresh, fp16, control, threads)
+}
+
+viprs_noise_cpp <- function(files, blocks, keep, z, n, af, thresh, control, threads) {
+    .Call(`_plink4r_viprs_noise_cpp`, files, blocks, keep, z, n, af, thresh, control, threads)
 }
 
 weight_condition_cpp <- function(p_chr, p_bp37, p_bp38, p_a1, p_a2, p_freq, p_block, p_index, blocks, files, t_chr, t_bp, t_a1, t_a2, w_chr, w_bp, w_a1, w_a2, W, thresh, delta, slice, dup, threads) {
