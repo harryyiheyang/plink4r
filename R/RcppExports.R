@@ -85,6 +85,10 @@ resources_cpp <- function(threads, mem_gb) {
     .Call(`_plink4r_resources_cpp`, threads, mem_gb)
 }
 
+geno_construct_cpp <- function(M, t, threads) {
+    .Call(`_plink4r_geno_construct_cpp`, M, t, threads)
+}
+
 geno_table_open_cpp <- function(path, bed, variant_text, sample_text) {
     .Call(`_plink4r_geno_table_open_cpp`, path, bed, variant_text, sample_text)
 }

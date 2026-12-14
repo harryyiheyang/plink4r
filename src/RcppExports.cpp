@@ -316,6 +316,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// geno_construct_cpp
+SEXP geno_construct_cpp(const Rcpp::NumericMatrix& M, double t, int threads);
+RcppExport SEXP _plink4r_geno_construct_cpp(SEXP MSEXP, SEXP tSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type M(MSEXP);
+    Rcpp::traits::input_parameter< double >::type t(tSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(geno_construct_cpp(M, t, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // geno_table_open_cpp
 SEXP geno_table_open_cpp(const std::string& path, bool bed, const std::string& variant_text, const std::string& sample_text);
 RcppExport SEXP _plink4r_geno_table_open_cpp(SEXP pathSEXP, SEXP bedSEXP, SEXP variant_textSEXP, SEXP sample_textSEXP) {
@@ -742,6 +755,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_geno_miss_cpp", (DL_FUNC) &_plink4r_geno_miss_cpp, 1},
     {"_plink4r_simd_isa_cpp", (DL_FUNC) &_plink4r_simd_isa_cpp, 0},
     {"_plink4r_resources_cpp", (DL_FUNC) &_plink4r_resources_cpp, 2},
+    {"_plink4r_geno_construct_cpp", (DL_FUNC) &_plink4r_geno_construct_cpp, 3},
     {"_plink4r_geno_table_open_cpp", (DL_FUNC) &_plink4r_geno_table_open_cpp, 4},
     {"_plink4r_geno_table_variants_cpp", (DL_FUNC) &_plink4r_geno_table_variants_cpp, 1},
     {"_plink4r_geno_table_samples_cpp", (DL_FUNC) &_plink4r_geno_table_samples_cpp, 1},
