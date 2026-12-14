@@ -2035,6 +2035,33 @@ const std::vector<std::uint32_t>& geno_missing_rows(const GenoView& v, std::size
   return static_cast<const Geno*>(v.g)->M[j];
 }
 
+SEXP geno_encode(std::size_t n, const std::vector<GenoRecord>& rec, bool dosage, int threads) {
+  threads = resolve_threads(threads);
+  Rcpp::XPtr<Geno> g(new Geno, true);
+  init_geno(*g, n, rec.size());
+  g->dosage = dosage;
+  const std::size_t W = g->G.words, p = g->p;
+  std::vector<u64> missbuf(static_cast<std::size_t>(threads) * W);
+  for (std::size_t g0 = 0; g0 < p; g0 += kGroup) {
+    const std::size_t count = std::min(kGroup, p - g0);
+    long long range = -1;
+    #pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(count); ++k) {
+      const std::size_t j = g0 + static_cast<std::size_t>(k);
+      const GenoRecord& r = rec[j];
+      u64* miss = missbuf.data() + static_cast<std::size_t>(thread_id()) * W;
+      if (!encode_variant(*g, j, r.genovec, r.present, r.main, r.dosage_ct, miss)) {
+        #pragma omp atomic write
+        range = static_cast<long long>(j);
+      }
+    }
+    if (range >= 0) Rcpp::stop("Dosage above 2 in the record of column " + std::to_string(range + 1) + ".");
+    Rcpp::checkUserInterrupt();
+  }
+  finish_stats(*g);
+  return g;
+}
+
 }  // namespace plink4r
 
 // C-callable entry points for other packages' C / C++ code (inst/include/plink4r_api.h; LinkingTo: plink4r): the C functions of

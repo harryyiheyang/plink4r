@@ -40,6 +40,20 @@ void geno_column(const GenoView& v, std::size_t j, double* dst);
 // Rows (0-based, ascending) of the cells of column j that were missing in the file.
 const std::vector<std::uint32_t>& geno_missing_rows(const GenoView& v, std::size_t j);
 
+// One column as PgenFile::read_sparse gives it (pgen_reader.h): genovec ((n + 31) / 32 words, codes 0 / 1 / 2 =
+// count, 3 = missing, first row in the low bits) and its explicit dosages (present: (n + 63) / 64 words, one bit per
+// row; main: dosage_ct values in 1/16384 steps, row order; both unused when dosage_ct = 0).
+struct GenoRecord {
+  const std::uint64_t* genovec;
+  const std::uint64_t* present;
+  const std::uint16_t* main;
+  std::uint32_t dosage_ct;
+};
+
+// A new geno object of n rows whose column j is rec[j], encoded as geno_open_pgen_cpp encodes a line of a PGEN
+// (encode_variant); dosage: the flag of the file (PgenFile::dosage()). Stops when a dosage is above 2.
+SEXP geno_encode(std::size_t n, const std::vector<GenoRecord>& rec, bool dosage, int threads);
+
 }  // namespace plink4r
 
 #endif
