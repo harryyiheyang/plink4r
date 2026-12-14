@@ -88,27 +88,12 @@ Rcpp::List geno_write_pgen_cpp(SEXP ptr, std::string path, double t, bool dosage
         const std::size_t j = j0 + static_cast<std::size_t>(bb);
         PgenRecord& r = rec[static_cast<std::size_t>(bb)];
         plink4r::geno_write_column(v, j, wf[j] != 0, x.data());
-        uintptr_t* gv = r.genovec.words();
-        uintptr_t* pr = r.present.words();
-        std::uint16_t* dm = reinterpret_cast<std::uint16_t*>(r.main.p);
-        std::fill(gv, gv + geno_bytes / sizeof(uintptr_t), uintptr_t(0));
-        std::fill(pr, pr + present_bytes / sizeof(uintptr_t), uintptr_t(0));
-        std::uint32_t dc = 0;
-        std::size_t mc = 0, md = 0;
-        for (std::size_t i = 0; i < n; ++i) {
-          const unsigned k = plink4r::hard_call(x[i], t);
-          mc += k == 3u;
-          gv[i / plink2::kBitsPerWordD2] |= static_cast<uintptr_t>(k) << (2 * (i % plink2::kBitsPerWordD2));
-          if (!dosage) continue;
-          if (std::isnan(x[i])) { ++md; continue; }
-          const std::uint16_t d = plink4r::dosage16(x[i]);
-          if (d % 16384u == 0 && k != 3u) continue;  // a whole genotype: the hard call holds it
-          pr[i / plink2::kBitsPerWord] |= uintptr_t(1) << (i % plink2::kBitsPerWord);
-          dm[dc++] = d;
-        }
-        r.dosage_ct = dc;
-        r.n_miss_call = mc;
-        r.n_miss_dosage = md;
+        std::uint64_t* gv = reinterpret_cast<std::uint64_t*>(r.genovec.p);
+        std::uint64_t* pr = reinterpret_cast<std::uint64_t*>(r.present.p);
+        std::fill(gv, gv + geno_bytes / sizeof(std::uint64_t), std::uint64_t(0));
+        std::fill(pr, pr + present_bytes / sizeof(std::uint64_t), std::uint64_t(0));
+        r.dosage_ct = plink4r::pgen_record(x.data(), n, t, dosage, gv, pr, reinterpret_cast<std::uint16_t*>(r.main.p),
+                                           r.n_miss_call, r.n_miss_dosage);
       }
     }
     for (std::size_t b = 0; b < nb; ++b) {
