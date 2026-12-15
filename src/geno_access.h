@@ -1,4 +1,4 @@
-// Access to a geno object (struct Geno stays in geno.cpp) for the other compilation units.
+// Access to a geno object (struct Geno is internal to geno_store.h) for the other compilation units.
 #ifndef PLINK4R_GENO_ACCESS_H
 #define PLINK4R_GENO_ACCESS_H
 

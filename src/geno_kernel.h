@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include "geno_planes.h"
 #include "la_dispatch.h"
 #ifdef _OPENMP
 #include <omp.h>
@@ -24,37 +25,10 @@
 
 namespace {
 
-using u64 = std::uint64_t;
+using namespace geno_planes;
+
 constexpr std::size_t kTile = 64;          // variants per tile side
 constexpr std::size_t kChunk = 512;        // 64-bit words per cache chunk
-
-struct Planes {
-  std::size_t words = 0;              // words is a multiple of 4
-  std::vector<u64> bits;              // variant j: lo at 2jW, hi at (2j+1)W
-  std::vector<std::int64_t> s, v;     // sum x and n*sum x^2 - (sum x)^2
-  const u64* lo(std::size_t j) const { return bits.data() + 2 * j * words; }
-  const u64* hi(std::size_t j) const { return bits.data() + (2 * j + 1) * words; }
-};
-
-inline std::size_t plane_words(std::size_t n) { return ((n + 63) / 64 + 3) / 4 * 4; }
-
-inline int popcount64(u64 x) { return __builtin_popcountll(x); }
-
-// Marks a function whose loops are popcounts: with GCC on x86-64 ELF it is built twice and the copy with the popcnt
-// instruction is chosen at load time when the CPU has it (R's default flags target x86-64 without popcnt, where
-// __builtin_popcountll is a library call). Elsewhere it is a plain function.
-#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__ELF__)
-#define PLINK4R_POPCNT __attribute__((target_clones("popcnt", "default")))
-#else
-#define PLINK4R_POPCNT
-#endif
-
-inline void reset_planes(Planes& out, std::size_t n, std::size_t m) {
-  out.words = plane_words(n);
-  out.bits.assign(2 * m * out.words, 0);
-  out.s.assign(m, 0);
-  out.v.assign(m, 0);
-}
 
 // Cross products of one tile: acc[a * kTile + b] = sum x_{i0+a} y_{j0+b}.
 using TileKernel = void (*)(const Planes&, std::size_t, std::size_t,

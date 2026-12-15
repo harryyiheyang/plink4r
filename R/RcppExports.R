@@ -13,16 +13,36 @@ cox_null_cpp <- function(time, status, X, max_iter, mu_eps, f_tol, rank_tol, pro
     .Call(`_plink4r_cox_null_cpp`, time, status, X, max_iter, mu_eps, f_tol, rank_tol, proj)
 }
 
-geno_open_bed_cpp <- function(file, variants, samples, threads) {
-    .Call(`_plink4r_geno_open_bed_cpp`, file, variants, samples, threads)
+simd_isa_cpp <- function() {
+    .Call(`_plink4r_simd_isa_cpp`)
 }
 
-geno_open_pgen_cpp <- function(file_table, variants, samples, threads) {
-    .Call(`_plink4r_geno_open_pgen_cpp`, file_table, variants, samples, threads)
+resources_cpp <- function(threads, mem_gb) {
+    .Call(`_plink4r_resources_cpp`, threads, mem_gb)
 }
 
-geno_info_cpp <- function(ptr) {
-    .Call(`_plink4r_geno_info_cpp`, ptr)
+geno_construct_cpp <- function(M, t, threads) {
+    .Call(`_plink4r_geno_construct_cpp`, M, t, threads)
+}
+
+geno_take_cpp <- function(ptr, rows, cols, flip, threads) {
+    .Call(`_plink4r_geno_take_cpp`, ptr, rows, cols, flip, threads)
+}
+
+geno_merge_cpp <- function(ptrs, cols, rows, threads) {
+    .Call(`_plink4r_geno_merge_cpp`, ptrs, cols, rows, threads)
+}
+
+geno_fill_cpp <- function(ptr, use_mean, af, fill_const, cols, cell_ptr, cell_i, cell_g, inplace, threads) {
+    .Call(`_plink4r_geno_fill_cpp`, ptr, use_mean, af, fill_const, cols, cell_ptr, cell_i, cell_g, inplace, threads)
+}
+
+geno_grid_cpp <- function(ptr, inplace, threads) {
+    .Call(`_plink4r_geno_grid_cpp`, ptr, inplace, threads)
+}
+
+geno_miss_cpp <- function(ptr) {
+    .Call(`_plink4r_geno_miss_cpp`, ptr)
 }
 
 geno_xtx_cpp <- function(ptr, scale, threads) {
@@ -57,36 +77,16 @@ geno_xtwx_bin_cpp <- function(ptr, w, scale, threads) {
     .Call(`_plink4r_geno_xtwx_bin_cpp`, ptr, w, scale, threads)
 }
 
-geno_take_cpp <- function(ptr, rows, cols, flip, threads) {
-    .Call(`_plink4r_geno_take_cpp`, ptr, rows, cols, flip, threads)
+geno_open_bed_cpp <- function(file, variants, samples, threads) {
+    .Call(`_plink4r_geno_open_bed_cpp`, file, variants, samples, threads)
 }
 
-geno_merge_cpp <- function(ptrs, cols, rows, threads) {
-    .Call(`_plink4r_geno_merge_cpp`, ptrs, cols, rows, threads)
+geno_open_pgen_cpp <- function(file_table, variants, samples, threads) {
+    .Call(`_plink4r_geno_open_pgen_cpp`, file_table, variants, samples, threads)
 }
 
-geno_fill_cpp <- function(ptr, use_mean, af, fill_const, cols, cell_ptr, cell_i, cell_g, inplace, threads) {
-    .Call(`_plink4r_geno_fill_cpp`, ptr, use_mean, af, fill_const, cols, cell_ptr, cell_i, cell_g, inplace, threads)
-}
-
-geno_grid_cpp <- function(ptr, inplace, threads) {
-    .Call(`_plink4r_geno_grid_cpp`, ptr, inplace, threads)
-}
-
-geno_miss_cpp <- function(ptr) {
-    .Call(`_plink4r_geno_miss_cpp`, ptr)
-}
-
-simd_isa_cpp <- function() {
-    .Call(`_plink4r_simd_isa_cpp`)
-}
-
-resources_cpp <- function(threads, mem_gb) {
-    .Call(`_plink4r_resources_cpp`, threads, mem_gb)
-}
-
-geno_construct_cpp <- function(M, t, threads) {
-    .Call(`_plink4r_geno_construct_cpp`, M, t, threads)
+geno_info_cpp <- function(ptr) {
+    .Call(`_plink4r_geno_info_cpp`, ptr)
 }
 
 geno_table_open_cpp <- function(path, bed, variant_text, sample_text) {

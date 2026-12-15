@@ -48,7 +48,7 @@ struct LaFns {
                    std::int32_t* Out, int ldo);
   int igemm_rpw;
   // Sum of the D nonzero fractions of the two sides above which the integer grid kernel (igemm_tn) beats popcounts
-  // plus the sparse D terms (geno.cpp: grid_pays), for X'X and for A'B; measured per instruction set (la_kernel.cpp).
+  // plus the sparse D terms (geno_prod.cpp: grid_pays), for X'X and for A'B; measured per instruction set (la_kernel.cpp).
   double igemm_frac_xtx, igemm_frac_xty;
   const char* isa;
 };
