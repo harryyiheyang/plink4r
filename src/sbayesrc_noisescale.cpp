@@ -38,6 +38,7 @@
 #include "eigen_int16.h"
 #include "eigen_noise.h"
 #include "eigen_noise_fit.h"
+#include "prs_discrete.h"
 #include "ld_bins.h"
 #include "resources.h"
 
@@ -570,7 +571,9 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     }
     // noise step: residual of this draw on the unscaled data, r_t = (rc / cc) / s_t, then (e, tau2) | r and the new
     // scaling (cc, c2, rc = cc s r, d)
-    if (c.noise_every > 0 && it % c.noise_every == 0) {
+    const bool refresh_noise = c.noise_every > 0 && it % c.noise_every == 0;
+    const bool keep_draw = it > burn && (it - burn - 1) % thin == 0;
+    if (refresh_noise || (keep_draw && !c.resid_idx.empty())) {
       std::size_t i = 0;
       for (int b = 0; b < nb; ++b)
         for (int t = 0; t < kact[b]; ++t) {
@@ -578,6 +581,8 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
           const double rs = cc[b][t] > 0 ? rc[b][t] / (double)cc[b][t] : 0.0, r = rs / sw[b][t];
           y2[i++] = n * r * r;
         }
+    }
+    if (refresh_noise) {
       // z_b | r, pi
       std::vector<double> llb((size_t)nb * NC);
 #ifdef _OPENMP
@@ -596,17 +601,11 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
           llb[(size_t)b * NC + NG] = mx + std::log(sp);
         }
       }
-      std::vector<int> zold = zb;
-      std::vector<double> cnt(NC, 0.0);
       std::uniform_real_distribution<double> U01(0.0, 1.0);
       for (int b = 0; b < nb; ++b) {
-        double mx = -INFINITY, sp = 0;
-        for (int k = 0; k < NC; ++k) mx = std::max(mx, std::log(pic[k]) + llb[(size_t)b * NC + k]);
-        for (int k = 0; k < NC; ++k) { const double v = std::exp(std::log(pic[k]) + llb[(size_t)b * NC + k] - mx); zp[(size_t)b * NC + k] = v; sp += v; }
-        double u = U01(neng) * sp, acc = 0;
-        int kk = NC - 1;
-        for (int k = 0; k < NC; ++k) { zp[(size_t)b * NC + k] /= sp; acc += zp[(size_t)b * NC + k] * sp; if (u <= acc) { kk = k; break; } }
-        zb[b] = kk; cnt[kk] += 1;
+        const size_t row = (size_t)b * NC;
+        const int kk = plink4r::draw_noise_row(pic.data(), llb.data() + row, zp.data() + row, NC, U01(neng));
+        zb[b] = kk;
         if (kk < NG) eb[b] = ce[kk];
         else {  // e_b | free, r: a grid cell by its posterior mass, uniform on log e within it
           const double* lg = &flg[(size_t)b * G];
@@ -677,13 +676,16 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
         out.tr_bb.push_back(bb);
       }
     }
-    if (it > burn && (it - burn - 1) % thin == 0) {
+    if (keep_draw) {
       for (int64_t j = 0; j < M; ++j) {
         bsum[j] += rb[j];
         psum[j] += k0 < K ? 1 - phi[(size_t)j * K + k0] : 1.0;
         if (c.class_prob) for (int k = 0; k < K; ++k) csum[(size_t)j * K + k] += phi[(size_t)j * K + k];
       }
-      for (std::size_t i = 0; i < zsum.size(); ++i) zsum[i] += zp[i];
+      for (int b = 0; b < nb; ++b) {
+        const size_t row = (size_t)b * NC;
+        plink4r::add_noise_state(zsum.data() + row, zp.data() + row, NC, zb[b], refresh_noise);
+      }
       for (int b = 0; b < nb; ++b) ebsum[b] += eb[b];
       if (out.res_std.size() != c.resid_idx.size()) {
         out.res_std.assign(c.resid_idx.size(), std::vector<double>());
@@ -815,6 +817,7 @@ Ctl read_ctl(const Rcpp::List& x) {
   c.tau2_start = Rcpp::as<double>(x["tau2_start"]);
   c.weights = Rcpp::as<std::vector<double>>(x["weights"]);
   c.noise_every = Rcpp::as<int>(x["noise_every"]);
+  if (c.noise_every < 0) Rcpp::stop("noise_every must be nonnegative");
   c.e_floor = Rcpp::as<double>(x["e_floor"]);
   c.noise_seed = (unsigned long long)Rcpp::as<double>(x["noise_seed"]);
   c.class_prob = Rcpp::as<bool>(x["class_prob"]);
@@ -877,6 +880,8 @@ Rcpp::List sbayesrc_noisescale_cpp(const std::vector<std::string>& files, Rcpp::
   const int chain_iter = Rcpp::as<int>(control["chain_iter"]), chain_burn = Rcpp::as<int>(control["chain_burn"]);
   const int main_iter = Rcpp::as<int>(control["main_iter"]), main_burn = Rcpp::as<int>(control["main_burn"]);
   const int main_thin = Rcpp::as<int>(control["main_thin"]);
+  if (main_thin < 1 || main_burn < 0 || main_iter <= main_burn || chain_burn < 0 || chain_iter <= chain_burn || cutoffs.empty())
+    Rcpp::stop("need nonempty cutoffs, positive main_thin and 0 <= burn < iter for both fits");
   const std::vector<int> rec1 = Rcpp::as<std::vector<int>>(control["record"]);
   const double train_frac = Rcpp::as<double>(control["train_frac"]), rel_r_min = Rcpp::as<double>(control["rel_r_min"]);
   const int nb = blocks.size();

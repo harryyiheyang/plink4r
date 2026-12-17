@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <random>
+#include <limits>
 #include <vector>
 
 namespace plink4r {
@@ -81,10 +82,15 @@ inline int noise_mode(const std::vector<double>& y2, const std::vector<double>& 
 inline void noise_sa_step(const std::vector<double>& y2, const std::vector<double>& lam, double& e, double& tau2,
                           double e_floor, double a) {
   const NoiseLik L = noise_lik(y2, lam, e, tau2);
+  if (y2.empty()) return;
   double de, dt;
-  if (tau2 <= 0 && L.gt <= 0) { de = L.ge / L.iee; dt = 0; }
-  else {
-    const double det = L.iee * L.itt - L.iet * L.iet;
+  const double det = L.iee * L.itt - L.iet * L.iet;
+  // A single eigenvalue identifies e + tau2/lambda only. Hold tau2 fixed
+  // and step in the identifiable direction when the Fisher matrix loses rank.
+  if ((tau2 <= 0 && L.gt <= 0) || det <= std::numeric_limits<double>::epsilon() * L.iee * L.itt) {
+    de = L.ge / L.iee;
+    dt = 0;
+  } else {
     de = (L.itt * L.ge - L.iet * L.gt) / det;
     dt = (L.iee * L.gt - L.iet * L.ge) / det;
   }

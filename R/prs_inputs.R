@@ -57,3 +57,26 @@
   if (is.null(output)) return(invisible())
   if (grepl("\\.parquet$", output)) arrow::write_parquet(out, output) else data.table::fwrite(out, output, sep = "\t")
 }
+
+# Shared interface for fixed-mixture chain fits. Use explicit placeholders so
+# that the generic control constructor never estimates weights or burn-in here.
+.prs_chain_control <- function(..., pi0 = NULL, chain_burn = NULL, warm_burn_fraction = 0.5, spike_share = 0.99) {
+  ctl <- sbayesrc_control(..., pi0 = numeric(), chain_burn = 0L)
+  ctl$pi0 <- as.numeric(pi0)
+  ctl["chain_burn"] <- list(chain_burn)
+  ctl$warm_burn_fraction <- warm_burn_fraction
+  ctl$spike_share <- spike_share
+  ctl
+}
+
+.prs_chain_links <- function(d, ld_dir) {
+  nb <- length(d$blocks)
+  cross <- rep("", nb)
+  if (nb > 1L) {
+    chr <- d$x$CHR[match(d$blocks, d$x$Block)]
+    hf <- .ld_cross_file(ld_dir, d$blocks[-nb], d$blocks[-1L])
+    adjacent <- which(diff(d$blocks) == 1L & chr[-nb] == chr[-1L] & file.exists(hf))
+    cross[adjacent] <- hf[adjacent]
+  }
+  cross
+}

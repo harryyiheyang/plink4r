@@ -35,3 +35,8 @@ la_avx512.o: la_kernel.cpp la_dispatch.h i16.hpp half.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mf16c -mavx512f -mavx512dq -mavx512vl -mavx512bw -DPLINK4R_LA_ISA=avx512 -c la_kernel.cpp -o $@
 la_avx512vnni.o: la_kernel.cpp la_dispatch.h i16.hpp half.h
 	$(CXX) $(ALL_CPPFLAGS) $(ALL_CXXFLAGS) -mavx2 -mfma -mf16c -mavx512f -mavx512dq -mavx512vl -mavx512bw -mavx512vnni -DPLINK4R_LA_ISA=avx512vnni -c la_kernel.cpp -o $@
+
+sbayesrc_anchor.o: prs_anchor_moves.h
+sbayesrc_anchor.o sbayesrc_noisechain.o: prs_chain_output.h prs_chain_transition.h prs_chain_panel.h
+sbayesrc_anchor.o sbayesrc_noisechain.o sbayesrc_noisegrid.o sbayesrc_noisemix.o sbayesrc_noisescale.o: prs_discrete.h
+sbayesrc_noisemix.o sbayesrc_noisegrid.o sbayesrc_noisescale.o: eigen_noise_fit.h

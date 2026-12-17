@@ -1,118 +1,160 @@
-\documentclass[UTF8,fontset=windows,11pt]{ctexart}
-\usepackage[a4paper,margin=2.2cm]{geometry}
-\usepackage{amsmath,amssymb,booktabs,longtable,array,enumitem,hyperref}
-\setlist{nosep}
-\title{\texttt{plink4r::sbayesrc\_anchor}：锚点单效应 + 弥散混合 + 分块噪声 + 马尔科夫补全\\[2pt]\large 核心模块说明（供其他任务检验）}
-\date{2026-12-17}
-\begin{document}
-\maketitle
+% Build twice with XeLaTeX, ctex and Noto CJK fonts.
+\documentclass[UTF8,fontset=none,11pt]{ctexart}
+\usepackage[a4paper,left=22mm,right=22mm,top=20mm,bottom=21mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,longtable,array,enumitem,xcolor,hyperref}
+\setCJKmainfont[BoldFont=Noto Serif CJK SC Bold]{Noto Serif CJK SC}
+\setCJKsansfont{Noto Sans CJK SC}
+\setCJKmonofont{Noto Sans Mono CJK SC}
+\definecolor{ink}{HTML}{114F61}
+\ctexset{section={format=\Large\sffamily\bfseries\color{ink},beforeskip=1em,afterskip=.55em}}
+\setlist{nosep,leftmargin=1.7em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.4em}
+\setlength{\abovedisplayskip}{.4em}
+\setlength{\belowdisplayskip}{.4em}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\topic}[1]{\textbf{\color{ink}#1}\quad}
+\newcommand{\hdr}[1]{\textcolor{ink}{\sffamily plink4r \hfill sbayesrc\_anchor \quad / \quad #1}\par\vspace{.2em}{\color{ink}\hrule}\vspace{.35em}}
+\hypersetup{hidelinks,pdftitle={plink4r 锚点单效应模型与数值检验}}
+\begin{document}\pagestyle{plain}
+\hdr{2026-12-17}
+{\LARGE\bfseries 锚点单效应与弥散背景的联合估计}
 
-\section*{来源标注}
-\textbf{[PI]}：PI 在线程中明确给出；\textbf{[mine]}：本线程的工作选择，可改；\textbf{[待定]}：需要 PI 决定。每个硬编码的数都是参数，带默认值（第 5 节）。
+用汇总统计量估计 PRS，允许极少数大效应使用全基因组共享的独立方差。强峰附近，LD 面板和 GWAS 的小差异可能产生一对相消的大系数。建议同时检验总权重、两层归属、区域残差和样本外预测。本文记录从 \code{db906f4} 修改的工作分支，参数来源沿用原说明。
 
-\section{模型}
-记第 $b$ 个 LD block 的特征分解 $R_b = U_b\Lambda_b U_b^\top$，保留累计方差到截断 $c$ 的 $k_b$ 个方向，$F_b = U_b\Lambda_b^{1/2}$。GWAS 汇总统计量标准化为 $\hat b_j = z_j/\sqrt{n_j + z_j^2}$，白化坐标 $w_b = \Lambda_b^{-1/2}U_b^\top \hat b_b$。
+\section{观测模型}
+第 $b$ 块保留 $k_b$ 个特征方向。记 $F_b=U_b\Lambda_b^{1/2}$，$F$ 为其块对角矩阵。令 $C_{bb}=I$，相邻块 $C_{b,b+1}=H_b$，远端 $C_{st}=H_s\cdots H_{t-1}$（$s<t$），反向取转置。缺失连接、块号不连续或染色体改变时断链。对应 LD 为 $R=FCF^\top$。
+\[
+ \hat b_j=\frac{z_j}{\sqrt{n_j+z_j^2}},\qquad
+ w_b=\Lambda_b^{-1}F_b^\top\hat b_b,\qquad
+ g=F^\top\beta,\qquad r=w-Cg.
+\]
+工作似然为 $w\mid\beta,D\sim N(Cg,D/n)$，其中 $n$ 取样本量中位数，
+$D_{bt,bt}=e_b+\tau_b^2/\lambda_{bt}$。给定状态后，误差按特征方向独立。
+$C$ 描述均值中的 LD 传播。若 GWAS 抽样误差本身在块间相关，需要另立噪声模型。
+每块从两套网格的笛卡尔积抽取一对噪声参数，先验质量取两项权重之积。
 
-\paragraph{效应的分解 [PI]。}
-\begin{equation}
-\beta_j = \beta_j^{S} + \sum_{a} \mathbf{1}(g_a = j)\, b_a .
-\end{equation}
-\begin{itemize}
-\item \textbf{弥散部分} $\beta^S$：$\beta_j^S \sim \pi_0\,\delta_0 + \sum_{k=1}^{4}\pi_k\,\mathcal N(0,\gamma_k\sigma^2)$，
-$\gamma = (0.001, 0.01, 0.1, 1)$（SBayesRC 原版四档）。先验比例 $\pi$ \textbf{全程固定}，每轮按"先验 $\times$ 似然"抽每个 SNP 的档位 [PI]。默认 $\pi = (0.99, 0.005, 0.003, 0.001, 0.001)$，即 SBayesRC 0.2.6 的 \texttt{startPi} [mine]。$\sigma^2$ 由弥散部分的共轭更新抽样。
-\item \textbf{锚点单效应}：锚点 $a$ 是 $|z|\ge z_0$ 的 SNP，按 $|z|$ 从大到小贪婪选取，同一染色体上两锚点至少相隔 \texttt{anchor\_sep} 个 SNP [mine]。每个锚点有一个以它为中心、$W$ 个 SNP 的窗口（不跨染色体，可跨 block；$W=3000$ [PI]）和一个指示
-\begin{equation}
-P(g_a=\varnothing)=1-\pi_L,\qquad P(g_a=j)=\pi_L/W\quad (j\in\text{窗口}),\qquad b_a\sim\mathcal N(0,V).
-\end{equation}
-$\pi_L$ 与弥散部分的 $\pi$ 互不约束 [PI]；$\pi_L\sim\text{Beta}(a_\pi,b_\pi)$，$V\sim\text{IG}(a_V,b_V)$，全基因组各一个 [PI: "大效应只有一个 V"]。
-\end{itemize}
+\section{效应与先验}
+\[
+ \beta_j=\beta^S_j+\sum_{a=1}^{A}{\bf1}(g_a^L=j)b_a,\qquad
+ P(k_j=k)=\pi_k,\qquad
+ \beta^S_j\mid k_j=k\sim N(0,\gamma_k\sigma^2).
+\]
+$\gamma_0=0$ 表示零点质量，$\pi$ 固定。令 $\sigma^2\sim\mathrm{IG}(\nu/2,\nu s_0/2)$，
+逆伽马参数化为 $p(x)\propto x^{-a-1}\exp(-b/x)$。
+$s_0$ 为固定先验尺度。旧更新把上一轮的 $\sigma^2$ 代入尺度，新实现把初值与先验分开。
 
-\paragraph{似然与噪声。} 在白化坐标中，block $b$ 第 $t$ 个方向
-\begin{equation}
-w_{bt} = (F_b^\top\beta_b)_t + \ell_{bt} + \rho_{bt} + \varepsilon_{bt},\qquad
-\varepsilon_{bt}\sim\mathcal N\!\Big(0,\ \frac{e_b + \tau_b^2/\lambda_{bt}}{n}\Big).
-\end{equation}
-$(e_b,\tau_b^2)$ 从 $e\in\{1,1.2,1.6,2,4,8,16,32\}$（先验 15\%$\times$6、9\%、1\%）与 $\tau^2\in\{0,0.03,0.06,0.09\}$（先验 45\%、45\%、7.5\%、2.5\%）的组合中按后验抽取 [PI]。
+对超过阈值的 SNP 按 $|z|$ 从高到低贪婪选取，间距由同染色体内的拟合行数定义。窗口可以重叠、跨块，遇到染色体边缘尽量平移补足。第 $a$ 窗口实际大小为 $W_a$。
+\[
+ P(g_a^L=\varnothing)=1-\pi_L,\quad
+ P(g_a^L=j)=\pi_L/W_a,\, b_a\sim N(0,V),\quad
+ V\sim\mathrm{IG}(a_V,b_V),\quad \pi_L\sim\mathrm{Beta}(a_\pi,b_\pi).
+\]
+$V,\pi_L$ 在一次拟合内共享。按染色体分开调用时会分别估计。窗口由数据选定，报告的是给定候选窗口的后验量，不能直接用作经过选择校正的因果证据。
 
-\paragraph{block 间 LD（马尔科夫补全）。} 面板文件 \texttt{H\_<t>\_<t+1>.bin} 给出相邻 block 白化坐标的交叉协方差 $H_t$（$R_{t,t+1}=F_tH_tF_{t+1}^\top$）。补全后 $\mathrm{Cov}(z_s,z_t) = H_s\cdots H_{t-1}$（$s<t$），于是
-\begin{equation}
-\ell_{t+1} = H_t^\top(\gamma_t+\ell_t),\qquad \rho_t = H_t(\gamma_{t+1}+\rho_{t+1}),\qquad \gamma_t = F_t^\top\beta_t .
-\end{equation}
-没有 H 文件处链条断开；不同链互相独立，可并行。
+\topic{截断预跑}令 $n_t$ 为伪训练样本量，在面板保留方向上生成
+$\delta\sim N(0,D_0(1/n_t-1/n))$。采用 $w_t=w+\delta$ 和 $w_v=w-n_t\delta/(n-n_t)$。预跑的窗口、初始化和强位点排序只看训练侧。按验证相关性选截断后，用全数据重新选窗。若锚点序列改变，主链重新初始化。伪拆分的独立性依赖假设的 $D_0$ 与真实噪声相符。
 
-\section{每一轮的抽样步骤}
-\begin{enumerate}
-\item \textbf{弥散部分（沿每条染色体链）：} 后向递推得到所有 $\rho_t$；从左往右，对 block $t$ 先把 $\ell_t+\rho_t$ 从其数据中扣除，再逐个 SNP 抽档位与 $\beta_j^S$（残差中已含当前的锚点效应），然后由新的 $\beta$ 递推 $\ell_{t+1}$。这是补全 LD 下的精确条件分布。
-\item \textbf{锚点单效应（逐个锚点）：} 把 $b_a$ 从残差中拿掉；对窗口内每个 SNP，用当前（噪声白化的）残差 $r_j$ 和对角 $d_j$ 计算单效应对数 Bayes 因子（与 susieR / SuSiE4I \texttt{susiecore/ibss.h} 的 SER 公式相同）：
-\begin{equation}
-v_j = \frac{1}{n d_j + 1/V},\quad \mu_j = v_j\, n\, r_j,\quad \mathrm{lbf}_j = \tfrac12\log\frac{v_j}{V} + \tfrac12\frac{\mu_j^2}{v_j}.
-\end{equation}
-按 $P(g_a=\varnothing)\propto 1-\pi_L$，$P(g_a=j)\propto (\pi_L/W)\,e^{\mathrm{lbf}_j}$ 抽 $g_a$；若非空，$b_a\sim\mathcal N(\mu_{g_a},v_{g_a})$，放回残差。
-\item \textbf{超参数：} $\sigma^2$（弥散部分，共轭）；$V\mid\{b_a\}\sim\text{IG}(a_V+n_{\text{act}}/2,\ b_V+\tfrac12\sum b_a^2)$；$\pi_L\mid n_{\text{act}}\sim\text{Beta}(a_\pi+n_{\text{act}},\ b_\pi+N_A-n_{\text{act}})$。
-\item \textbf{噪声：} 由残差抽每个 block 的 $(e_b,\tau_b^2)$，并按新噪声重新缩放该 block 的白化坐标。
-\end{enumerate}
-\textbf{输出权重（Rao-Blackwell，burn-in 之后平均）：} $\bar\beta_j = E[\beta_j^S] + \sum_a \alpha_{aj}\mu_{aj}$，其中 $\alpha_{aj}=P(g_a=j\mid\cdot)$。
+\newpage
+\hdr{抽样与记账}
+\section{每一轮如何更新}
+\topic{一　弥散层}令 $P=nD^{-1}$，$h_j=CF^\top e_j$ 为位点 $j$ 对所有块的响应，$e_j$ 在这里指单位向量。先移除正在更新的效应，所得残差为 $r_0$。定义 $u=h_j^\top P r_0$、$d=h_j^\top P h_j$。先验方差为 $s$ 时
+\[
+ v=s/(1+ds),\quad \mu=vu,\quad L(s)=\{\mu u-\log(1+ds)\}/2.
+\]
+按 $\pi_k\exp L(\gamma_k\sigma^2)$ 抽档，再抽对应正态效应。孤立块和相连块中预先指定的高信号位点直接使用完整条件分布。其余位点在块内以等概率选择正向或反向扫描，得到对局部目标可逆的提议。若均值变化为 $h$，接受概率为
+\[
+ \min\{1,\exp[\sum_{\ell\ne b}h_\ell^\top P_\ell(r_\ell-h_\ell/2)]\}.
+\]
+接受后立刻更新整条链的残差。独立链可并行。长链传播有额外开销，每个发生变化的块均可能遍历该链全部连接。
 
-\section{记账与恒等式}
-\begin{itemize}
-\item 预测方差（PRS 方差）：$\bar\beta^\top R\bar\beta = \sum_t \bar\gamma_t^\top\bar\gamma_t + 2\sum_t \bar\gamma_t^\top\bar\ell_t$，补全的 LD 已含交叉项（输出 \texttt{vg\_beta}）。
-\item 遗传方差分账：$\mathrm{Var}_g \approx \mathrm{Var}_g(\beta^S) + \sum_a E[b_a^2] + 2\,\mathrm{Cov}$。用的是锚点效应的\textbf{后验} $E[b_a^2]$，不是先验方差 $V$。
-\item 每轮的 \texttt{vg} 迹是抽样 $\beta$ 的 $\beta^\top R\beta$，含后验方差；不能当作 PRS 方差（$\bar\beta^\top R\bar\beta$ 才是）。
-\end{itemize}
+\topic{二　窗口单效应}先从全链移除旧效应。空状态权重为 $1-\pi_L$，位置 $j$ 的提议权重为 $\pi_L\exp L(V)/W_a$。直接更新的位点使用完整列，其他位点用本块列。令 $q$ 为候选在其余块贡献的对数似然增量，空状态和已用完整列的候选取零。以 $\min(1,\exp(q_{\rm new}-q_{\rm old}))$ 接受，同时恢复到所选状态。窗口依次更新。
 
-\section{接口、输出与文件}
-\paragraph{调用。}
-\texttt{sbayesrc\_anchor(sumstat, ld\_dir, ref, control = sbayesrc\_anchor\_control(...), threads)}，
-\texttt{sumstat} 含 \texttt{A1, A2, Z, N, Block, Index}；不支持注释。
-\paragraph{输出列。} \texttt{BETA}（每等位基因）、\texttt{BETA\_STD}（标准化，含锚点效应）、\texttt{PIP}（弥散部分非零概率）、\texttt{BETA\_STD\_LARGE}（$\sum_a\alpha_{aj}\mu_{aj}$）、\texttt{PIP\_LARGE}（$\sum_a\alpha_{aj}$）。
-属性：\texttt{anchors}（锚点、窗口、$P(\varnothing)$、后验最可能 SNP 及其 $\alpha$）、\texttt{trace\_anchor}（每轮 $V,\pi_L,n_{\text{act}}$）、\texttt{noise}（各 block 的 $e,\tau^2$）、\texttt{vg\_beta}、\texttt{chain}（截断预跑链）。
-\paragraph{文件（分支 \texttt{claude/prs-noise-whiten}）。}
-\texttt{src/sbayesrc\_anchor.cpp}（全部计算），\texttt{R/sbayesrc\_anchor.R}（接口与控制参数），\texttt{NAMESPACE}、\texttt{src/Makevars}、\texttt{R/RcppExports.R}、\texttt{src/RcppExports.cpp}（注册），本说明 \texttt{docs/sbayesrc\_anchor.tex/.pdf}，检验脚本 \texttt{docs/anchor\_test.R}。
-\paragraph{编译。} \texttt{R CMD INSTALL --preclean .}（需 RcppEigen、OpenMP）。面板：\texttt{PanUKB\_EUR\_LD\_6M}（1292 个 block，1266 个 H 文件）。
+\topic{三　层间转移}积分消去 $\sigma^2,V,\pi_L$。当窗口为空且 $\beta_j^S=t\ne0$，或窗口占据 $j$ 且 $\beta_j^S=0$ 时，在这组互通状态内重新分配 $t$。设 $m$ 为其他活跃锚点数。锚点权重与弥散第 $k$ 档权重分别为
+\[
+ \pi_0\frac{a_\pi+m}{b_\pi+A-1-m}\frac{p_L(t)}{W_a},
+ \qquad \pi_k p_{S,k}(t).
+\]
+这里 $p$ 为剔除当前位置后的正态逆伽马预测密度。总效应不变，似然抵消。两层同时占据同一位置的情形仍由常规更新处理。
 
-\section{参数表}
-\begin{longtable}{>{\ttfamily}p{3.2cm} p{5.2cm} p{6.4cm}}
+\topic{四　联合调整尺度}循环选取 lead。保持该位置的两层合计 $t$，令 $B_0=\nu s_0$，$B_k=B_0+t^2/\gamma_k$。固定其他弥散效应除以 $\sqrt{B_k}$ 后的坐标。积分消去 $\sigma^2$ 后，变量变换的雅可比使这些坐标的条件先验与分配无关。使用弥散层先验预测密度，并乘以其余弥散效应按 $\sqrt{B_{\rm new}/B_{\rm old}}$ 缩放引起的全链似然比。每次从抽样系数重建缩放方向。
+
+\topic{五　超参数与噪声}完成上述步骤后立即重抽三个超参数。以下 $S,L$ 为当前非零弥散位点和活跃窗口集合。
+\[
+ \sigma^2=\frac{\nu s_0+\sum_{j\in S}(\beta_j^S)^2/\gamma_{k_j}}{\chi^2_{\nu+|S|}},\quad
+ V\sim\mathrm{IG}(a_V+|L|/2,b_V+\tfrac12\sum_{a\in L}b_a^2),\quad
+ \pi_L\sim\mathrm{Beta}(a_\pi+|L|,b_\pi+A-|L|).
+\]
+每块用当前 $r$ 和 $D$ 计算网格对数似然 $-\tfrac12\sum_t(\log D_{bt}+nr_{bt}^2/D_{bt})$。先归一化整行再抽取。跳过更新时，概率按实际保留的状态累计，残差仍重新计算。
+
+\newpage
+\hdr{接口与默认值}
+\section{参数和结果}
+\code{sbayesrc\_anchor(sumstat, ld\_dir, ref, control = sbayesrc\_anchor\_control(...))}
+
+输入列为 \code{A1, A2, Z, N, Block, Index}，等位基因与面板一致。固定混合比例的两个入口均不接受注释或 LD 分箱。PI 与原版分别标明原说明中的 PI 决定和实现选择。新增默认值均可调。
+
+\begingroup
+\small\renewcommand{\arraystretch}{1.0}\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\ttfamily}p{4.6cm}p{5.0cm}p{6.2cm}@{}}
 \toprule
-参数 & 默认值 & 含义 / 来源 \\ \midrule
-gam & 0, 0.001, 0.01, 0.1, 1 & 弥散各档方差（乘 $\sigma^2$）；SBayesRC 原版 [PI] \\
-pi0 & 0.99, 0.005, 0.003, 0.001, 0.001 & 弥散各档先验比例，全程固定 [PI 固定；数值 mine=官方 startPi] \\
-e\_grid / weights & 1,1.2,1.6,2,4,8,16,32 / 15\%$\times$6, 9\%, 1\% & block 噪声倍数及先验 [PI] \\
-tau2\_grid / tau2\_weights & 0, 0.03, 0.06, 0.09 / 45, 45, 7.5, 2.5\% & block $\tau^2$ 及先验 [PI] \\
-anchor\_z & 5.45（双侧 $p<5\times10^{-8}$） & 锚点阈值 [mine] \\
-anchor\_window & 3000 & 窗口 SNP 数 [PI] \\
-anchor\_sep & 1500 & 锚点最小间距（SNP 数）[mine] \\
-piL\_start, piL\_a, piL\_b & 0.5, 1, 1 & $\pi_L$ 起点与 Beta 先验 [mine] \\
-V\_start, V\_a, V\_b & 0（=锚点 $\hat b^2$ 均值）, 1, $10^{-6}$ & $V$ 起点与 IG 先验 [mine] \\
-cutoffs & 0.9, 0.95, 0.99, 0.995 & 截断预跑链（SBayesRC 规则选截断） \\
-main\_iter / main\_burn & 80 / 30 & 主拟合迭代与 burn-in（fastSBayesRC 默认）[PI] \\
-noise\_every, e\_floor, noise\_seed & 1, $10^{-3}$, 11 & 噪声更新间隔、$e$ 下限、种子 \\
+参数 & 默认值 & 用途和来源\\\midrule
+gam & 0, .001, .01, .1, 1 & 弥散方差倍数，PI\\
+pi0 & .99, .005, .003, .001, .001 & 全程固定由 PI 指定，数值沿用原版\\
+e\_grid / weights & 1, 1.2, 1.6, 2, 4, 8, 16, 32 \newline 前六档各 15，末两档 9, 1 & 块噪声及其先验，PI\\
+tau2\_grid / tau2\_weights & 0, .03, .06, .09 \newline 45, 45, 7.5, 2.5 & 小特征值噪声及其先验，PI\\
+anchor\_z & 约 5.45131 & 双侧 $5\times10^{-8}$，原版\\
+anchor\_window / anchor\_sep & 3000 / 1500 & 窗口宽度由 PI 指定，间距沿用原版\\
+piL\_start / piL\_a / piL\_b & .5 / 1 / 1 & 原版。初值为 0 则关闭锚点\\
+V\_start / V\_a / V\_b & 0 / 1 / $10^{-6}$ & 原版。0 用 lead 边际效应平方均值\\
+anchor\_init & 0 & 新增。冷启动时取 lead 边际效应的比例\\
+nu / sigma2\_scale & 4 / $10^{-5}$ & 原自由度与新增的固定先验尺度\\
+sigma2\_start & 0 & 新增。零值用投影数据估算初值\\
+linked\_exact & 1 & 新增。每个相连块直接更新的强位点数\\
+rescale\_moves & 1 & 新增。每轮联合调整次数，零值跳过\\
+pseudo\_e / pseudo\_tau2 & 1 / 0 & 新增。伪拆分假设的 $D_0$ 参数\\
+cutoffs / rel\_r\_min & .9, .95, .99, .995 / 1.25 & 截断候选和相关性提升阈值，原版\\
+train\_frac / pseudo\_seed & .9 / 22 & 训练比例、伪拆分种子，原版\\
+chain\_iter / chain\_burn & 10 / NULL & 预跑轮数，默认舍弃前一半，原版\\
+warm\_burn\_fraction & .5 & 新增。仅自动预跑预热时使用\\
+spike\_share & .99 & 新增。仅显式给 pi0=NULL 时使用\\
+main\_iter / main\_burn & 80 / 30 & 主链与预热轮数，PI\\
+main\_thin / seed / threads & 1 / 1 / 4 & 保存间隔、采样种子、并行线程，原版\\
+noise\_every / noise\_seed & 1 / 11 & 原版。更新间隔为 0 则冻结噪声\\
+e\_floor / lam\_eps & $10^{-3}$ / $10^{-8}$ & 噪声下界、特征值阈值，原版\\
+het\_floor / vg\_floor & $10^{-6}$ / $10^{-6}$ & 等位基因转换和初值保护，原版\\
+class\_prob / record & FALSE / 空 & 分档概率与记录的拟合行号，原版\\
+resid\_blocks / replay & 空 / NULL & 残差块号和随机数回放接口，原版\\
 \bottomrule
-\end{longtable}
+\end{tabular}
+\endgroup
 
-\section{待定项（默认值 + 备选）}
+\topic{默认值的解释}当 $\nu=4$ 时，$E(\sigma^2)=2s_0$。以 600 万个标准化位点和表中混合比例估算，弥散先验的期望遗传方差约为 0.1362。该数值未经真实面板校准。短染色体或小窗口拟合时应检查对先验的敏感性。预跑和主链连续消耗随机数，旧版回放序列不可直接复用。
+\newpage
+\hdr{检验与适用边界}
+\section{如何读输出}
+\topic{权重} \code{BETA\_STD} 和 \code{BETA} 分别是标准化与每等位基因总效应。\code{BETA\_STD\_LARGE} 是锚点部分。直接 Gibbs 使用条件均值，带校正的步骤对接受或拒绝的随机数求条件均值。\code{record} 中 \code{beta}、\code{rb} 是每轮总量，带 \code{\_diffuse} 的列记录弥散层。
+
+\topic{概率} \code{PIP} 是弥散非零概率，\code{PIP\_LARGE} 为至少一个锚点命中，\code{E\_N\_LARGE} 为命中个数的期望，\code{PIP\_ANY} 为任一层命中。用弥散更新时固定的锚点状态记账，若有锚点命中则联合事件取 1，否则用弥散条件概率。另以 \code{E\_N\_LARGE\_RB} 保留窗口条件概率之和，该量可超过 1。每个窗口的 \code{p\_none}、\code{top}、\code{top\_alpha} 见 \code{anchors}。\code{trace\_anchor} 给出每轮 $V,\pi_L$、活跃数及层间转移次数。
+
+\topic{方差} 对给定系数，令 $\ell_{b+1}=H_b^\top(g_b+\ell_b)$。则
+\[
+ \beta^\top R\beta=\sum_b g_b^\top g_b+2\sum_b g_b^\top \ell_b
+ = (\beta^S)^\top R\beta^S+2(\beta^S)^\top R\beta^L+(\beta^L)^\top R\beta^L .
+\]
+最后一项同时含锚点之间的交叉项。\code{trace\$vg} 使用当轮抽样和所选截断，\code{vg\_beta} 使用后验平均权重和存储面板全部方向。二者通常不同。分账应使用抽样效应，不能用先验 $V$ 代替。
+
+\topic{诊断} \code{block\_accept} 和 \code{anchors\$accept} 为平均接受概率，包含未移动的提议。较低时应检查链混合和强位点数量。较高也不能证明收敛。\code{noise\$resid} 按拟合方向返回标准化残差平方的均值。
+
+\section{从合成数据到真实面板}
+从仓库根目录运行 \code{R CMD INSTALL --preclean .}，再运行 \code{Rscript tests/anchor.R}。
+测试需要 Rcpp 和 C++ 编译器。真实面板入口为 \code{Rscript docs/anchor\_test.R}，输入路径由脚本顶部的三个环境变量指定。
 \begin{enumerate}
-\item 锚点选取：$p<5\times10^{-8}$、贪婪、间距 1500 [mine]。备选：更宽阈值配合 $\pi_L$；按 LD 而不是 SNP 间距 clumping。
-\item 窗口重叠：允许（一个区域多个锚点 = 多个大效应）[mine]。备选：合并窗口。
-\item $V$：全基因组一个 [PI]。备选：两档（超大效应如 APOE 与一般显著位点分开）。
-\item $\pi_L$：Beta(1,1) 抽样 [mine]。备选：固定。
-\item 弥散比例：官方 startPi 固定 [mine 数值]。备选：按性状（如由锚点解释的方差份额）设定。
-\item 噪声与大效应挂钩：当前大效应区域的错配残差靠八档 $e$ 吸收。备选 [待定]：$e_{\text{region}}=1+\kappa\,n\sum_a E[b_a^2]$，$\kappa$ 全基因组一个。
+\item \textbf{退化与并行。} 对齐公共参数，用 \code{piL\_start=0}、\code{anchor\_z=Inf} 与同分支 \code{sbayesrc\_noisechain} 比较。两个入口原始默认网格及比例不同。
+\item \textbf{独立积分。} 双位点枚举弥散档位和锚点状态，对两个方差积分。三块面板重算逐轮方差、残差与跨块项。五个模块检查冻结、每轮及每五轮更新。
+\item \textbf{真实位点。} FinnGen LDL 的 APOE、HDL 的 CETP 分别核对行覆盖、窗口、lead 与 top。位点缺失单独报告。重复不同初始化，检查概率、方差与接受率。
+\item \textbf{假效应。} 以同一覆盖集合比较强峰附近符号相反、边际信号弱的大系数对，同时检查条件残差。缺行时继续使用整块特征值，投影只是近似。
+\item \textbf{外部验证。} 在独立队列对比预测 $R^2$、校准和耗时。全基因组共享参数需整套面板联合拟合。当前合成检验不提供这些结论。
 \end{enumerate}
-
-\section{已知近似}
-\begin{itemize}
-\item 锚点更新后，相邻 block 通过 $H$ 得到的影响要到下一轮的链扫描才重算；block 内即时更新。
-\item 截断预跑链里的伪训练 / 验证拆分忽略 block 间 LD（与原 SBayesRC 相同）。
-\item 锚点在窗口内并行计算 LBF，在锚点之间顺序更新。
-\end{itemize}
-
-\section{检验清单（给其他任务）}
-本线程只编译通过，未运行任何检验；下列检验由检验方运行。\texttt{docs/anchor\_test.R} 实现了第 1、2 条。
-\begin{enumerate}
-\item \textbf{等价性：} \texttt{anchor\_z = Inf}（无锚点）时与 \texttt{sbayesrc\_noisechain} 同设定结果逐位一致（\texttt{docs/anchor\_test.R} T1）。
-\item \textbf{已知位点：} FinnGen LDL chr19（APOE e4/e2）、FinnGen HDL chr16（CETP）锚点是否选中，$P(\varnothing)$、$V$、$\pi_L$ 是否稳定（T2）。
-\item \textbf{SER 数值校验 [待做]：} 取 APOE 窗口，在同一 block 内用稠密 $R=FF^\top$ 直接计算 lbf，与模块内特征空间计算比较。
-\item \textbf{假效应普查：} 输出中 $|\beta|>0.05$ 且 GWAS $|z|$ 小的成对 SNP 个数，与 SBayesRC、先前版本比较。
-\item \textbf{样本外 R²：} FinnGen / MVP 性状，UKB 5 万 EUR 打分，与 SBayesRC 比较。
-\end{enumerate}
+\topic{仍需实证比较的六项选择}阈值与间距可对照 LD 聚类，重叠窗口可对照合并窗口，共享 $V$ 可对照分层尺度，抽样 $\pi_L$ 可对照固定值，固定弥散比例可对照性状特异比例，独立块噪声可对照与局部大效应强度关联的模型。
 \end{document}
