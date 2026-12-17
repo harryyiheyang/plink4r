@@ -53,7 +53,8 @@ sbayesrc_noisemix <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_fil
   attr(out, "theta") <- th
   attr(out, "sigma2") <- res$sigma2
   attr(out, "sigma_eig") <- res$sigma_eig
-  attr(out, "noise") <- list(components = comp, block_prob = bp, trace_pi = res$trace_pi, trace_free = res$trace_free)
+  attr(out, "noise") <- list(components = comp, block_prob = bp, trace_pi = res$trace_pi, trace_free = res$trace_free,
+                             resid = data.table::rbindlist(lapply(res$resid, data.table::as.data.table)))
   attr(out, "nnz") <- res$nnz
   attr(out, "trace") <- data.table::as.data.table(res$trace)
   attr(out, "record") <- res$record
@@ -73,14 +74,16 @@ sbayesrc_noisemix <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_fil
 #' @param noise_every update the mixture every this many iterations (0: never).
 #' @param e_floor lower bound of e.
 #' @param noise_seed seed of the draws of z (every fit restarts it).
+#' @param resid_blocks block ids whose standardised squared residual n r_t^2 / v_t per kept eigen direction is recorded
+#'   (mean after burn-in of the main fit; attribute noise$resid).
 #' @return a list.
 #' @export
 sbayesrc_noisemix_control <- function(..., fix_e = c(1, 1.3, 1.8, 2.5), fix_tau2 = c(0, 0.02, 0.05, 0.10),
                                       free_e = 2, free_tau2 = 0.05, weights = rep(1, 5), noise_every = 1L,
-                                      e_floor = 1e-3, noise_seed = 11) {
+                                      e_floor = 1e-3, noise_seed = 11, resid_blocks = integer(0)) {
   c(sbayesrc_control(...), list(fix_e = as.numeric(fix_e), fix_tau2 = as.numeric(fix_tau2),
                                 free_e = as.numeric(free_e), free_tau2 = as.numeric(free_tau2),
                                 weights = as.numeric(weights), noise_every = as.integer(noise_every),
-                                e_floor = as.numeric(e_floor),
+                                e_floor = as.numeric(e_floor), resid_blocks = as.integer(resid_blocks),
                                 noise_seed = as.numeric(noise_seed)))
 }

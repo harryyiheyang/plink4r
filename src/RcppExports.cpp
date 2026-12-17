@@ -647,6 +647,31 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sbayesrc_anchor_cpp
+Rcpp::List sbayesrc_anchor_cpp(const std::vector<std::string>& files, const std::vector<std::string>& cross, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::IntegerVector chr, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads);
+RcppExport SEXP _plink4r_sbayesrc_anchor_cpp(SEXP filesSEXP, SEXP crossSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP chrSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP replaySEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type cross(crossSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type chr(chrSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type bin_file(bin_fileSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type bin_start(bin_startSEXP);
+    Rcpp::traits::input_parameter< double >::type n_panel(n_panelSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type replay(replaySEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sbayesrc_anchor_cpp(files, cross, blocks, keep, z, chr, n, af, A, bin_file, bin_start, n_panel, control, replay, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // sbayesrc_multi_cpp
 Rcpp::List sbayesrc_multi_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericMatrix Z, Rcpp::NumericMatrix Nn, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, int threads);
 RcppExport SEXP _plink4r_sbayesrc_multi_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP ZSEXP, SEXP NnSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP threadsSEXP) {
@@ -692,6 +717,53 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sbayesrc_noisechain_cpp
+Rcpp::List sbayesrc_noisechain_cpp(const std::vector<std::string>& files, const std::vector<std::string>& cross, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads);
+RcppExport SEXP _plink4r_sbayesrc_noisechain_cpp(SEXP filesSEXP, SEXP crossSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP replaySEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type cross(crossSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type bin_file(bin_fileSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type bin_start(bin_startSEXP);
+    Rcpp::traits::input_parameter< double >::type n_panel(n_panelSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type replay(replaySEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sbayesrc_noisechain_cpp(files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sbayesrc_noisegrid_cpp
+Rcpp::List sbayesrc_noisegrid_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads);
+RcppExport SEXP _plink4r_sbayesrc_noisegrid_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP replaySEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type bin_file(bin_fileSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type bin_start(bin_startSEXP);
+    Rcpp::traits::input_parameter< double >::type n_panel(n_panelSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type replay(replaySEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sbayesrc_noisegrid_cpp(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // sbayesrc_noisemix_cpp
 Rcpp::List sbayesrc_noisemix_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads);
 RcppExport SEXP _plink4r_sbayesrc_noisemix_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP replaySEXP, SEXP threadsSEXP) {
@@ -712,6 +784,29 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type replay(replaySEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     rcpp_result_gen = Rcpp::wrap(sbayesrc_noisemix_cpp(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sbayesrc_noisescale_cpp
+Rcpp::List sbayesrc_noisescale_cpp(const std::vector<std::string>& files, Rcpp::IntegerVector blocks, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n, Rcpp::NumericVector af, Rcpp::NumericMatrix A, const std::string& bin_file, Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads);
+RcppExport SEXP _plink4r_sbayesrc_noisescale_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP keepSEXP, SEXP zSEXP, SEXP nSEXP, SEXP afSEXP, SEXP ASEXP, SEXP bin_fileSEXP, SEXP bin_startSEXP, SEXP n_panelSEXP, SEXP controlSEXP, SEXP replaySEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type keep(keepSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type n(nSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type af(afSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type A(ASEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type bin_file(bin_fileSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type bin_start(bin_startSEXP);
+    Rcpp::traits::input_parameter< double >::type n_panel(n_panelSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::List> >::type replay(replaySEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sbayesrc_noisescale_cpp(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -931,9 +1026,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 15},
     {"_plink4r_reml_tau_gaussian_cpp", (DL_FUNC) &_plink4r_reml_tau_gaussian_cpp, 11},
     {"_plink4r_sbayesrc_cpp", (DL_FUNC) &_plink4r_sbayesrc_cpp, 13},
+    {"_plink4r_sbayesrc_anchor_cpp", (DL_FUNC) &_plink4r_sbayesrc_anchor_cpp, 15},
     {"_plink4r_sbayesrc_multi_cpp", (DL_FUNC) &_plink4r_sbayesrc_multi_cpp, 12},
     {"_plink4r_sbayesrc_noise_cpp", (DL_FUNC) &_plink4r_sbayesrc_noise_cpp, 13},
+    {"_plink4r_sbayesrc_noisechain_cpp", (DL_FUNC) &_plink4r_sbayesrc_noisechain_cpp, 14},
+    {"_plink4r_sbayesrc_noisegrid_cpp", (DL_FUNC) &_plink4r_sbayesrc_noisegrid_cpp, 13},
     {"_plink4r_sbayesrc_noisemix_cpp", (DL_FUNC) &_plink4r_sbayesrc_noisemix_cpp, 13},
+    {"_plink4r_sbayesrc_noisescale_cpp", (DL_FUNC) &_plink4r_sbayesrc_noisescale_cpp, 13},
     {"_plink4r_sldsc_multi_cpp", (DL_FUNC) &_plink4r_sldsc_multi_cpp, 7},
     {"_plink4r_sldsc_univ_cpp", (DL_FUNC) &_plink4r_sldsc_univ_cpp, 7},
     {"_plink4r_sumstat_impute_cpp", (DL_FUNC) &_plink4r_sumstat_impute_cpp, 7},

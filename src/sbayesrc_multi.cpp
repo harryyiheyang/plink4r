@@ -341,6 +341,9 @@ struct FitOut {
   double sigma_eig = 0;  // n sum_b ||w_b - X_b' beta||^2 / vare_b / sum k at the last draw (about 1 when its noise holds)
   std::vector<double> tr_vare;  // mean vare_b per iteration
   double vare_mean = 0, vare_frac = 0;  // after burn-in: mean vare_b, share of blocks with a drawn vare_b
+  // per block after burn-in: mean vare_b, share of iterations with a drawn vare_b (triggered and kept), share triggered
+  // (sum beta^2 / beta' R_b beta > resam_thresh), mean of that ratio, mean beta' R_b beta, mean sum beta^2
+  std::vector<double> b_vare, b_drawn, b_trig, b_ratio, b_vg, b_ssq;
 };
 
 // One trait of a multi-trait fit: the state and the steps of sbayesrc.cpp's fit() around the shared sweep (pre: the
@@ -364,6 +367,7 @@ struct TraitFit {
   int nb; int64_t M; bool any_sup; int K, L;
   std::vector<bool> nz, slopes; bool use_ssl; std::vector<SSL> ssls; std::vector<double> th;
   double prec; std::vector<double> vare, precb; bool allmix; double scalee, vsum = 0, fsum = 0, s2;
+  std::vector<double> bv, bd, bt, br, bg, bs;  // per-block sums after burn-in (see FitOut)
   bool has_init;
   std::vector<std::vector<float>> rc; std::vector<std::vector<double>> mb;
   std::vector<double> logpi, phi, rb, bsum, psum; int k0;
@@ -485,13 +489,20 @@ struct TraitFit {
         for (double v : mb[b]) ssqb[b] += v * v;
       }
       int ndraw = 0;
+      if (bv.empty()) { bv.assign(nb, 0.0); bd.assign(nb, 0.0); bt.assign(nb, 0.0); br.assign(nb, 0.0); bg.assign(nb, 0.0); bs.assign(nb, 0.0); }
       for (int b = 0; b < nb; ++b) {
         vare[b] = c.ve;
+        bool trig = false, drawn = false;
         if (vgb[b] >= c.ve_eps && ssqb[b] >= c.ve_eps && ssqb[b] / vgb[b] > c.resam_thresh) {
+          trig = true;
           const double v = (n * rrb[b] + c.nue * scalee) / rng.chisq(kact[b] + c.nue);
-          if (v / c.ve > c.ve_keep) { vare[b] = v; ++ndraw; }
+          if (v / c.ve > c.ve_keep) { vare[b] = v; ++ndraw; drawn = true; }
         }
         precb[b] = n / vare[b];
+        if (it > burn) {
+          bv[b] += vare[b]; bd[b] += drawn; bt[b] += trig; bg[b] += vgb[b]; bs[b] += ssqb[b];
+          br[b] += vgb[b] > 0 ? ssqb[b] / vgb[b] : 0.0;
+        }
       }
       double vm = 0;
       for (double v : vare) vm += v;
@@ -594,6 +605,10 @@ struct TraitFit {
     const int npost = niter - burn;
     out.vare_mean = allmix && npost > 0 ? vsum / npost : c.ve;
     out.vare_frac = allmix && npost > 0 ? fsum / npost : 0.0;
+    if (allmix && npost > 0 && !bv.empty()) {
+      auto avg = [&](const std::vector<double>& x) { std::vector<double> y(x.size()); for (std::size_t i = 0; i < x.size(); ++i) y[i] = x[i] / npost; return y; };
+      out.b_vare = avg(bv); out.b_drawn = avg(bd); out.b_trig = avg(bt); out.b_ratio = avg(br); out.b_vg = avg(bg); out.b_ssq = avg(bs);
+    }
   }
   out.beta.resize(M);
   out.pip.resize(M);
@@ -966,6 +981,10 @@ Rcpp::List sbayesrc_multi_cpp(const std::vector<std::string>& files, Rcpp::Integ
           Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
           Rcpp::_["cutoff"] = cutoffs[ich[t]], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
           Rcpp::_["sigma_eig"] = r.sigma_eig, Rcpp::_["vare_mean"] = r.vare_mean, Rcpp::_["vare_frac"] = r.vare_frac,
+          Rcpp::_["vare_block"] = Rcpp::DataFrame::create(Rcpp::_["block"] = blocks, Rcpp::_["vare"] = r.b_vare,
+                                                         Rcpp::_["drawn"] = r.b_drawn, Rcpp::_["triggered"] = r.b_trig,
+                                                         Rcpp::_["ratio"] = r.b_ratio, Rcpp::_["vg"] = r.b_vg,
+                                                         Rcpp::_["ssq"] = r.b_ssq),
           Rcpp::_["nnz"] = nnz, Rcpp::_["main_seconds"] = main_sec[t],
           Rcpp::_["trace"] = Rcpp::DataFrame::create(Rcpp::_["vg"] = r.tr_vg, Rcpp::_["nnz"] = r.tr_nnz,
                                                      Rcpp::_["sigma2"] = r.tr_s2, Rcpp::_["vare"] = r.tr_vare));

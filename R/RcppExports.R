@@ -153,6 +153,10 @@ sbayesrc_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, 
     .Call(`_plink4r_sbayesrc_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
 
+sbayesrc_anchor_cpp <- function(files, cross, blocks, keep, z, chr, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_anchor_cpp`, files, cross, blocks, keep, z, chr, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
 sbayesrc_multi_cpp <- function(files, blocks, keep, Z, Nn, af, A, bin_file, bin_start, n_panel, control, threads) {
     .Call(`_plink4r_sbayesrc_multi_cpp`, files, blocks, keep, Z, Nn, af, A, bin_file, bin_start, n_panel, control, threads)
 }
@@ -161,8 +165,20 @@ sbayesrc_noise_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_s
     .Call(`_plink4r_sbayesrc_noise_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
 
+sbayesrc_noisechain_cpp <- function(files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_noisechain_cpp`, files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
+sbayesrc_noisegrid_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_noisegrid_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
 sbayesrc_noisemix_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
     .Call(`_plink4r_sbayesrc_noisemix_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
+sbayesrc_noisescale_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_noisescale_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
 
 sldsc_multi_cpp <- function(Z, N, L, block, acov, M_ref, control) {

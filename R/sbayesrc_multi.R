@@ -9,7 +9,8 @@
 #' @param sumstats named list of sumstat tables (as `sumstat` of [sbayesrc()]), one per trait.
 #' @inheritParams sbayesrc
 #' @return named list of data.tables, one per trait, as [sbayesrc()] (attributes chain, cutoff, theta, sigma2,
-#'   sigma_eig, vare, nnz, trace); a trait whose cutoff rule fails is a list(error, chain).
+#'   sigma_eig, vare, nnz, trace; vare_block: per LD block after burn-in, the mean vare_b, the share of iterations with a
+#'   drawn vare_b, the share triggered, the mean sum beta^2 / beta' R_b beta, mean beta' R_b beta and sum beta^2); a trait whose cutoff rule fails is a list(error, chain).
 #' @export
 sbayesrc_multi <- function(sumstats, ld_dir, ref = NULL, annot = NULL, bin_file = NULL, control = sbayesrc_control(),
                            threads = 4L) {
@@ -55,6 +56,7 @@ sbayesrc_multi <- function(sumstats, ld_dir, ref = NULL, annot = NULL, bin_file 
     attr(x, "sigma2") <- r$sigma2
     attr(x, "sigma_eig") <- r$sigma_eig
     attr(x, "vare") <- c(mean = r$vare_mean, drawn = r$vare_frac)
+    attr(x, "vare_block") <- data.table::as.data.table(r$vare_block)
     attr(x, "nnz") <- r$nnz
     attr(x, "trace") <- data.table::as.data.table(r$trace)
     out[[t]] <- x[]

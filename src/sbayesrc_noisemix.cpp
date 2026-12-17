@@ -157,6 +157,7 @@ void gibbs_block16(int m, int ld, int k, int K, const int16_t* Q, const float* c
 struct Ctl {
   std::vector<double> gam, pi0;
   std::vector<double> fix_e, fix_t2, free_e, free_t2, weights;  // fixed components, starts of the free ones, pi (fixed)
+  std::vector<int> resid_idx;  // positions (in the fitted blocks) of the blocks whose residual per direction is recorded
   int noise_every;  // mixture updated every noise_every iterations
   double e_floor;   // lower bound of e
   unsigned long long noise_seed;
@@ -353,6 +354,9 @@ struct FitOut {
   double sigma_eig = 0;  // n ||w - X' beta||^2 / sum k at the last draw, on the data as fitted (about 1 when its noise holds)
   std::vector<double> tr_free_e, tr_free_t2, tr_pi;  // per iteration (iteration-major): free components, weights
   std::vector<double> ce_mean, ct_mean, pi_mean, zprob;  // after burn-in: components, weights, P(z_b = k) (nb x C)
+  // recorded blocks (resid_idx): per kept direction the eigenvalue and the mean after burn-in of the standardised squared
+  // residual n r_t^2 / v_t of the block's current component
+  std::vector<std::vector<double>> res_lam, res_std;
 };
 
 FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const std::vector<int>& kact,
@@ -634,6 +638,20 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
         psum[j] += k0 < K ? 1 - phi[(size_t)j * K + k0] : 1.0;
       }
       for (std::size_t i = 0; i < zsum.size(); ++i) zsum[i] += zp[i];
+      if (out.res_std.size() != c.resid_idx.size()) {
+        out.res_std.assign(c.resid_idx.size(), std::vector<double>());
+        out.res_lam.assign(c.resid_idx.size(), std::vector<double>());
+        for (std::size_t g = 0; g < c.resid_idx.size(); ++g) {
+          const int b = c.resid_idx[g];
+          out.res_lam[g].assign(lamv.begin() + doff[b], lamv.begin() + doff[b + 1]);
+          out.res_std[g].assign(doff[b + 1] - doff[b], 0.0);
+        }
+      }
+      for (std::size_t g = 0; g < c.resid_idx.size(); ++g) {
+        const int b = c.resid_idx[g];
+        for (std::size_t i = doff[b]; i < doff[b + 1]; ++i)
+          out.res_std[g][i - doff[b]] += y2[i] / (ce[zb[b]] + ct[zb[b]] / lamv[i]);
+      }
       ++nsum;
     }
   }
@@ -660,6 +678,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     out.ct_mean.push_back(ct[k]);
     out.pi_mean.push_back(pic[k]);
   }
+  for (auto& v : out.res_std) for (double& x : v) x /= std::max(nsum, 1);
   out.zprob.resize(zsum.size());
   for (std::size_t i = 0; i < zsum.size(); ++i) out.zprob[i] = zsum[i] / ns;
   for (auto& x : ssls) { out.st.ssl_l1.push_back(x.l1); out.st.ssl_th.push_back(x.th); }
@@ -799,7 +818,7 @@ Rcpp::List sbayesrc_noisemix_cpp(const std::vector<std::string>& files, Rcpp::In
                         Rcpp::NumericVector bin_start, double n_panel, Rcpp::List control,
                         Rcpp::Nullable<Rcpp::List> replay, int threads) {
   const int T = plink4r::resolve_threads(threads);
-  const Ctl c = read_ctl(control);
+  Ctl c = read_ctl(control);
   const std::vector<double> cutoffs = Rcpp::as<std::vector<double>>(control["cutoffs"]);
   const int chain_iter = Rcpp::as<int>(control["chain_iter"]), chain_burn = Rcpp::as<int>(control["chain_burn"]);
   const int main_iter = Rcpp::as<int>(control["main_iter"]), main_burn = Rcpp::as<int>(control["main_burn"]);
@@ -807,6 +826,8 @@ Rcpp::List sbayesrc_noisemix_cpp(const std::vector<std::string>& files, Rcpp::In
   const std::vector<int> rec1 = Rcpp::as<std::vector<int>>(control["record"]);
   const double train_frac = Rcpp::as<double>(control["train_frac"]), rel_r_min = Rcpp::as<double>(control["rel_r_min"]);
   const int nb = blocks.size();
+  for (int id : Rcpp::as<std::vector<int>>(control["resid_blocks"]))
+    for (int b = 0; b < nb; ++b) if (blocks[b] == id) c.resid_idx.push_back(b);
   if (keep.size() != nb) Rcpp::stop("blocks and keep differ in length");
   std::vector<std::vector<int>> kv(nb);
   std::vector<int64_t> off(nb + 1, 0);
@@ -961,6 +982,13 @@ Rcpp::List sbayesrc_noisemix_cpp(const std::vector<std::string>& files, Rcpp::In
         Rcpp::_["sigma_eig"] = r.sigma_eig, Rcpp::_["comp_e"] = r.ce_mean, Rcpp::_["comp_tau2"] = r.ct_mean,
         Rcpp::_["comp_pi"] = r.pi_mean, Rcpp::_["n_fixed"] = (int)c.fix_e.size(),
         Rcpp::_["block_prob"] = rec_mat(r.zprob, nb, (int)r.ce_mean.size()),
+        Rcpp::_["resid"] = [&]() {
+          Rcpp::List L(c.resid_idx.size());
+          for (std::size_t g = 0; g < c.resid_idx.size(); ++g)
+            L[g] = Rcpp::DataFrame::create(Rcpp::_["block"] = blocks[c.resid_idx[g]], Rcpp::_["lambda"] = r.res_lam[g],
+                                           Rcpp::_["std_resid2"] = r.res_std[g]);
+          return L;
+        }(),
         Rcpp::_["trace_pi"] = rec_mat(r.tr_pi, main_iter, (int)r.ce_mean.size()),
         Rcpp::_["trace_free"] = Rcpp::List::create(
             Rcpp::_["intercept"] = rec_mat(r.tr_free_e, main_iter, (int)c.free_e.size()),
