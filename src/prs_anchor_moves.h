@@ -1,26 +1,25 @@
-// Single-effect proposals and collapsed transfers at fixed total effect.
+// Single-effect regressions and collapsed transfers at fixed total effect.
 #ifndef PLINK4R_PRS_ANCHOR_MOVES_H
 #define PLINK4R_PRS_ANCHOR_MOVES_H
 #include "prs_chain_transition.h"
+#include <map>
 #include <set>
 
 namespace plink4r { namespace chain {
 struct AnchorPrior {
   double z, pi, pa, pb, start, va, vb, initial;
-  int width, sep, rescale;
+  int width, sep;
   explicit AnchorPrior(const Rcpp::List& c) {
     z=get<double>(c,"anchor_z");
     pi=positive(c,"piL_start",true); pa=positive(c,"piL_a"); pb=positive(c,"piL_b");
     start=positive(c,"V_start",true); va=positive(c,"V_a"); vb=positive(c,"V_b");
     initial=positive(c,"anchor_init",true);
-    rescale=count(c,"rescale_moves",true);
     width=count(c,"anchor_window"); sep=count(c,"anchor_sep",true);
     require(z>=0 && pi<1 && initial<=1,"need anchor_z >= 0, 0 <= piL_start < 1 and 0 <= anchor_init <= 1");
   }
 };
 struct Window {
   int lead, lo, hi;
-  bool linked;
 };
 using Windows=std::vector<Window>;
 
@@ -43,11 +42,11 @@ inline Windows select_windows(const Data& d, const AnchorPrior& p, const Ids& ch
     while (lo>0 && j-lo<p.width/2 && chr[lo-1]==chr[j]) --lo;
     while (hi<d.M && hi-lo<p.width && chr[hi]==chr[j]) ++hi;
     while (lo>0 && hi-lo<p.width && chr[lo-1]==chr[j]) --lo;
-    bool linked=false;
-    for (int b=d.block[lo]; b<=d.block[hi-1]; ++b)
-      linked|=d.ch.H[b].ka || (b>0 && d.ch.H[b-1].ka);
-    windows.push_back({j,lo,hi,linked});
+    windows.push_back({j,lo,hi});
   }
+  // Ranking selects the leads. Physical order makes both boundaries
+  // monotone, so no anchor update needs to revisit the entire chain.
+  std::sort(windows.begin(),windows.end(),[](const Window& x,const Window& y){return x.lead<y.lead;});
   return windows;
 }
 
@@ -73,42 +72,88 @@ struct Large {
   }
 };
 
-// At the common residual with this anchor removed, the independence
-// proposal uses the full likelihood on direct sites and the local block elsewhere. The target/proposal ratio is
-// exactly the likelihood ratio in the other blocks, also for a null move.
-struct Candidate {
-  int block=-1;
-  bool exact=true;
-  Shift h{0,{}};
-  explicit Candidate(const Workspace& x, Effect e) {
-    if (e.j<0) return;
-    block=x.data.block[e.j];
-    exact=x.direct[e.j];
-    Vec delta(x.k[block]);
-    x.row_add(block,e.j,delta,e.b);
-    h=x.spread(block,delta);
+// Training and full scans have identical fitted-row numbering. Match
+// unchanged leads first. Remap a displaced signal only to a still-empty
+// new window that actually contains the sampled position.
+inline int align_windows(const Windows& train, const Windows& full, const Large& prev, Large& next) {
+  if (train.empty() || full.empty()) return 0;
+  Ids matched(full.size());
+  std::multimap<int,Effect> pending;
+  size_t j=0;
+  int retained=0;
+  for (size_t i=0; i<train.size(); ++i) {
+    const Effect e=prev.effects[i];
+    while (j<full.size() && full[j].lead<train[i].lead) ++j;
+    if (j<full.size() && full[j].lead==train[i].lead &&
+        (e.j<0 || (e.j>=full[j].lo && e.j<full[j].hi))) {
+      next.effects[j]=e;
+      matched[j]=1;
+      ++retained;
+    } else if (e.j>=0) pending.emplace(e.j,e);
   }
-  double correction(const Workspace& x) const { return exact ? 0. : x.outside(block,h); }
-  void apply(Workspace& x, double sign) const { if (block>=0) x.apply(block,h,sign); }
+  for (size_t i=0; i<full.size(); ++i) if (!matched[i]) {
+    auto it=pending.lower_bound(full[i].lo);
+    if (it!=pending.end() && it->first<full[i].hi) {
+      next.effects[i]=it->second;
+      pending.erase(it);
+      ++retained;
+    }
+  }
+  if (retained) { next.pi=prev.pi; next.V=prev.V; }
+  return retained;
+}
+
+// At the start, left and right are current after the diffuse scan.
+// A previous window changed only blocks at or before the new right
+// boundary. Its incoming suffix is therefore still valid. Rebuild the
+// interior only and advance the finalised prefix up to the new left edge.
+struct WindowScan {
+  Workspace& x;
+  Vec buf;
+  int prefix=0, last=0;
+  explicit WindowScan(Workspace& state) : x(state) {}
+  void advance(int to) {
+    while (prefix<to) x.from_left(++prefix,buf);
+  }
+  void prepare(const Window& w) {
+    const int lo=x.data.block[w.lo], hi=x.data.block[w.hi-1];
+    require(lo>=prefix && hi>=last,"windows must be in panel order");
+    advance(lo);
+    last=hi;
+    for (int b=hi-1; b>=lo; --b) x.from_right(b,buf);
+    for (int b=lo; b<=hi; ++b) {
+      if (b>lo) x.from_left(b,buf);
+      x.residual(b);
+    }
+  }
+  void finish() {
+    advance(x.data.nb-1);
+    x.refresh_right();
+  }
 };
 
 struct AnchorSummary {
-  Vec sum, hits, any, multiplicity, none, accept, tr_v, tr_pi;
-  Ids active, switches;
+  Vec sum, hits, any, multiplicity, none, tr_v, tr_pi;
+  Ids active, switches, coverage;
   Mat alpha;
-  AnchorSummary(const Windows& a, int m) : sum(m), hits(m), any(m), multiplicity(m), none(a.size()), accept(a.size()),
-                                           alpha(a.size()) {
+  AnchorSummary(const Windows& a, int m) : sum(m), hits(m), any(m), multiplicity(m), none(a.size()),
+                                           coverage(m), alpha(a.size()) {
     for (size_t i=0; i<a.size(); ++i) {
       alpha[i].resize(a[i].hi-a[i].lo);
+      for (int j=a[i].lo; j<a[i].hi; ++j) ++coverage[j];
     }
   }
 };
 
-inline void update_anchor(Workspace& x, const Window& window, int i, Large& l, Engine& rng,
-                          Vec& total_rb, AnchorSummary& stats, bool save) {
+inline void update_anchor(WindowScan& scan, const Window& window, int i, Large& l, Engine& rng,
+                          Vec& total_rb, AnchorSummary& stats, Ids& occupied, bool save) {
+  Workspace& x=scan.x;
   Effect& old=l.effects[i];
-  Candidate before(x,old);
-  before.apply(x,-1.);
+  if (old.j>=0) {
+    x.change(old.j,-old.b);
+    --occupied[old.j];
+  }
+  scan.prepare(window);
   const int lo=window.lo, m=window.hi-lo;
   Vec p(m+1), mu(m), var(m);
   p[0]=std::log1p(-l.pi);
@@ -118,33 +163,32 @@ inline void update_anchor(Workspace& x, const Window& window, int i, Large& l, E
 #endif
   for (int k=0; k<m; ++k) {
     const int j=lo+k, b=x.data.block[j];
-    auto ud=x.direct[j] ? x.moments(x.column(b,j)) : std::make_pair(x.score(b,j,x.r[b]),x.diag[j]);
-    NormalUpdate law(ud.first,ud.second,l.V);
+    NormalUpdate law(x.score(b,j,x.r[b]),x.diag[j],l.V);
     mu[k]=law.mean; var[k]=law.var; p[k+1]=base+law.log_bf;
   }
   normalise_log_mass(p.data(),m+1);
-  int k=categorical(p.data(),m+1,uniform(rng))-1;
-  Effect proposed;
-  if (k>=0) proposed={lo+k,mu[k]+std::sqrt(var[k])*std::normal_distribution<double>()(rng)};
-  Candidate after(x,proposed);
-  const double a=std::exp(std::min(0.,after.correction(x)-before.correction(x)));
-  if (save) stats.accept[i]+=a;
-  auto add=[&](Effect e, double weight) {
-    if (e.j<0) { if (save) stats.none[i]+=weight; return; }
-    total_rb[e.j]+=weight*e.b;
-    if (save) {
-      stats.alpha[i][e.j-lo]+=weight;
-      stats.sum[e.j]+=weight*e.b;
-    }
-  };
-  if (window.linked) {
-    add(old,1-a); add(proposed,a);
-  } else {
-    add(Effect{},p[0]);
-    for (int h=0; h<m; ++h) add({lo+h,mu[h]},p[h+1]);
+  if (save) stats.none[i]+=p[0];
+  for (int k=0; k<m; ++k) {
+    const int j=lo+k;
+    const double a=p[k+1];
+    total_rb[j]+=a*mu[k];
+    if (!save) continue;
+    stats.alpha[i][k]+=a;
+    stats.sum[j]+=a*mu[k];
+    // Average conditional event probabilities across covering windows.
+    // With a sole window this gives precisely its SER alpha.
+    double hit=occupied[j] ? 1. : a;
+    stats.hits[j]+=hit/stats.coverage[j];
+    stats.multiplicity[j]+=(occupied[j]+a)/stats.coverage[j];
+    stats.any[j]+=(x.state.cls[j] ? 1. : hit)/stats.coverage[j];
   }
-  if (a==1 || uniform(rng)<a) { after.apply(x,1.); old=proposed; }
-  else before.apply(x,1.);
+  const int k=categorical(p.data(),m+1,uniform(rng))-1;
+  old=Effect{};
+  if (k>=0) {
+    old={lo+k,mu[k]+std::sqrt(var[k])*std::normal_distribution<double>()(rng)};
+    x.change(old.j,old.b);
+    ++occupied[old.j];
+  }
 }
 
 // Log predictive density up to the common -log(pi)/2. Variance is
@@ -161,6 +205,9 @@ inline double predictive(double value, double multiplier, double df, double scal
 // Do not use the old hyperparameters again until all three have been redrawn.
 inline int transfer(Workspace& x, const Windows& windows, const AnchorPrior& p,
                     Large& l, Squares& small, Squares& large, Engine& rng) {
+  // Collapsing over sigma2 requires a fixed prior. The original rolling
+  // update does not define one, so it keeps the original Gibbs/SER scan.
+  if (!(x.c.scale>0)) return 0;
   int changed=0;
   Vec mass(x.c.K);
   auto& d=x.state;
@@ -190,69 +237,6 @@ inline int transfer(Workspace& x, const Windows& windows, const AnchorPrior& p,
     }
   }
   return changed;
-}
-
-// A second collapsed Gibbs move in non-centred coordinates, at a lead
-// selected independently of the chain. For a fixed lead total t, write the
-// remaining diffuse amplitudes as sqrt(B_k)*u. After integrating sigma2,
-// the conditional prior of u is identical for every allocation k (including
-// k=0, the anchor). Its Jacobian is essential for this cancellation.
-inline int rescale_lead(Workspace& x, const Windows& windows, const AnchorPrior& p,
-                        Large& l, Squares& small, Squares& large, Engine& rng, size_t i) {
-  Effect& e=l.effects[i];
-  const int j=windows[i].lead, old=x.state.cls[j];
-  const bool held=e.j==j;
-  if (held ? old!=0 : (e.j>=0 || old==0)) return 0;
-  const double t=held ? e.b : x.state.beta[j];
-  if (held) large.add(t,1,-1);
-
-  // Direction in observation space from scaling all non-pivot diffuse effects.
-  // Reconstruct from the sampled coefficients. Subtracting anchors from
-  // the running g here would repeatedly amplify its roundoff by B ratios.
-  Mat other(x.data.nb);
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic) num_threads(x.c.threads)
-#endif
-  for (int m=0; m<x.data.nb; ++m) {
-    other[m].resize(x.k[m]);
-    for (int q=x.data.off[m]; q<x.data.off[m+1]; ++q)
-      if (q!=j && x.state.cls[q]) x.row_add(m,q,other[m],x.state.beta[q]);
-  }
-  Mat h=other;
-  x.add_cross(other,h);
-  double u=0, d=0;
-  for (int m=0; m<x.data.nb; ++m) for (int v=0; v<x.k[m]; ++v) {
-    const double a=h[m][v]*x.inv[m][v];
-    u+=a*x.r[m][v]; d+=a*h[m][v];
-  }
-  const auto& c=x.c;
-  const double s=c.nu*c.scale;
-  auto B=[&](int k) { return k ? s+t*t/c.gam[k] : s; };
-  Vec mass(c.K);
-  mass[0]=std::log(p.pa+large.count)-std::log(p.pb+(windows.size()-1-large.count))
-          -std::log(windows[i].hi-windows[i].lo)+c.logpi[0]
-          +predictive(t,1,2*p.va+large.count,2*p.vb+std::max(0.,(double)large.sum));
-  for (int k=1; k<c.K; ++k) mass[k]=c.logpi[k]+predictive(t,c.gam[k],c.nu,s);
-  for (int k=0; k<c.K; ++k) {
-    double delta=std::sqrt(B(k)/B(old))-1.;
-    mass[k]+=delta*(u-delta*d/2);
-  }
-  normalise_log_mass(mass.data(),c.K);
-  const int k=categorical(mass.data(),c.K,uniform(rng));
-  if (k!=old) {
-    const double factor=std::sqrt(B(k)/B(old));
-    for (int m=0; m<x.data.nb; ++m) for (int v=0; v<x.k[m]; ++v) {
-      x.g[m][v]+=(factor-1)*other[m][v];
-      x.r[m][v]-=(factor-1)*h[m][v];
-    }
-    for (double& a:x.state.beta) a*=factor;
-    x.state.cls[j]=k;
-    x.state.beta[j]=k ? t : 0.;
-    e=k ? Effect{} : Effect{j,t};
-    small=diffuse_squares(x.state,c);
-  }
-  if (!k) large.add(t,1);
-  return held!=(k==0);
 }
 
 inline void redraw_large(Large& l, const AnchorPrior& p, const Squares& ss, Engine& rng) {

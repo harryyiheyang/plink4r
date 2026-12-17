@@ -26,14 +26,14 @@ common <- list(cutoffs = c(0.9, 0.95, 0.99, 0.995), main_iter = 40L, main_burn =
                tau2_grid = c(0, 0.03, 0.06, 0.09), tau2_weights = c(45, 45, 7.5, 2.5))
 pi0 <- c(0.99, 0.005, 0.003, 0.001, 0.001)
 common$pi0 <- pi0
-cat("T1  FinnGen HDL chr22. Check the matched no-anchor limit.\n")
+cat("T1  FinnGen HDL chr22. Interface smoke test only. Independent reference in tests/anchor.R.\n")
 x <- inputs("FinnGen_HDL", 22L)
 a <- sbayesrc_anchor(x$ss, ld, ref = x$ref, control = c(common, list(piL_start = 0)), threads = threads)
 b <- sbayesrc_noisechain(x$ss, ld, ref = x$ref, control = common, threads = threads)
 stopifnot(!nrow(attr(a, "anchors")), identical(a$BETA_STD, b$BETA_STD), identical(a$PIP, b$PIP))
 for (key in c("trace", "noise", "record", "cutoff", "vg_beta"))
   stopifnot(identical(attr(a, key), attr(b, key)))
-cat("T1 passed.\n")
+cat("T1 shared-kernel interface check passed.\n")
 rm(a, b)
 targets <- list(list("FinnGen_LDL", 19L, c(e4 = 45411941L, e2 = 45412079L)),
                 list("FinnGen_HDL", 16L, c(CETP_proxy = 56988044L, rs3764261 = 56993324L)))
@@ -44,7 +44,7 @@ for (cs in targets) {
     f <- sbayesrc_anchor(x$ss, ld, ref = x$ref, control = c(common, list(anchor_init = init)), threads = threads)
     an <- attr(f, "anchors")
     cat("Initial fraction", init, "  fitted SNPs", nrow(f), "  panel rows", nrow(x$ref),
-        "  windows", nrow(an), "  training windows", attr(f, "train_anchors"), "\n")
+        "  windows", nrow(an), "  training windows", attr(f, "train_anchors"), "  retained", attr(f, "retained_anchors"), "\n")
     if (!nrow(an)) stop("No anchors on ", cs[[1]], " chr", cs[[2]])
     print(tail(attr(f, "trace_anchor")))
     for (name in names(cs[[3]])) {
@@ -59,7 +59,7 @@ for (cs in targets) {
         cat(name, "  windows covering target", nrow(windows), "  is lead", j %in% an$anchor,
             "  is top", j %in% an$top, "\n")
         print(f[j, .(CHR, BP37, A1, A2, BETA_STD, BETA_STD_LARGE, PIP, PIP_LARGE, PIP_ANY)])
-        print(windows[, .(BP37, top_BP37, p_none, top_alpha, accept)])
+        print(windows[, .(BP37, top_BP37, p_none, top_alpha)])
       }
     }
     if (!any(f$BP37 %in% cs[[3]])) stop("None of the target positions are present. Check build and coverage.")

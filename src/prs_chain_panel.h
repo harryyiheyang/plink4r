@@ -27,16 +27,19 @@ struct Rng {
   virtual double normal() = 0;
   virtual unsigned long long block_seed() = 0;  // in [1, 2^62)
   virtual double chisq(double df) = 0;
+  virtual void restart_fit() = 0;  // a new fit starts its own stream (sbrc_mc.fit: default_rng(seed) per call)
 };
 
 struct RngStd : Rng {
   std::mt19937_64 pseudo, fit;
-  RngStd(unsigned long long pseudo_seed, unsigned long long fit_seed_) : pseudo(pseudo_seed), fit(fit_seed_) {}
+  unsigned long long fit_seed;
+  RngStd(unsigned long long pseudo_seed, unsigned long long fit_seed_) : pseudo(pseudo_seed), fit(fit_seed_), fit_seed(fit_seed_) {}
   double normal() override { return std::normal_distribution<double>()(pseudo); }
   unsigned long long block_seed() override {
     return std::uniform_int_distribution<unsigned long long>(1ull, (1ull << 62) - 1)(fit);
   }
   double chisq(double df) override { return std::chi_squared_distribution<double>(df)(fit); }
+  void restart_fit() override { fit.seed(fit_seed); }
 };
 
 struct RngReplay : Rng {
@@ -55,6 +58,7 @@ struct RngReplay : Rng {
     if (ic >= chi.size()) throw std::runtime_error("replay: chi-square draws exhausted");
     return chi[ic++];
   }
+  void restart_fit() override {}
 };
 
 // cross-block factor H of blocks a, a + 1 (panel H_<a>_<a+1>.bin, int16 column-major ka x kb, h = q * scale[col])
@@ -112,6 +116,9 @@ struct Chain {
   std::vector<Cross> H;
   std::vector<std::vector<int>> runs;
 };
+
+// Correlate the pseudo split once on the stored panel, outside MCMC.
+void correlate_split(Mat& z, const Chain& ch, int threads);
 
 // beta' R beta of the completed LD on the stored panel: sum_t g_t' g_t + 2 g_t' l_t, g_t = F_t' beta_t
 inline double prs_var_chain(const std::vector<Block16>& P, const std::vector<int64_t>& off, const std::vector<double>& beta,
@@ -259,7 +266,7 @@ struct Grid {
 struct Settings {
   Grid grid;
   Vec gam, logpi, theta, cuts;
-  int K, threads, exact, every, thin, main_n, main_burn, warm_n, warm_burn;
+  int K, threads, every, thin, main_n, main_burn, warm_n, warm_burn;
   double eps, het, nu, scale, start, vg_floor, train, relative, pseudo_e, pseudo_tau;
   bool class_prob;
   uint64_t noise_seed;
@@ -282,7 +289,6 @@ struct Settings {
     }
     require(!cuts.empty(), "empty cutoffs");
     for (double x : cuts) require(x>0 && x<=1, "cutoffs must be in (0,1]");
-    exact=count(c,"linked_exact",true);
     every=count(c,"noise_every",true); thin=count(c,"main_thin");
     main_n=count(c,"main_iter"); main_burn=count(c,"main_burn",true);
     require(positive(c,"warm_burn_fraction",true)<1,"warm_burn_fraction must be below 1");
@@ -291,7 +297,7 @@ struct Settings {
     require(main_n>main_burn && warm_n>warm_burn, "need 0 <= burn < iter for both fits");
     train=positive(c,"train_frac"); relative=positive(c,"rel_r_min",true);
     eps=positive(c,"lam_eps",true); het=positive(c,"het_floor"); vg_floor=positive(c,"vg_floor");
-    nu=positive(c,"nu"); scale=positive(c,"sigma2_scale"); start=positive(c,"sigma2_start",true);
+    nu=positive(c,"nu"); scale=Rf_isNull(c["sigma2_scale"]) ? 0. : positive(c,"sigma2_scale"); start=positive(c,"sigma2_start",true);
     pseudo_e=positive(c,"pseudo_e"); pseudo_tau=positive(c,"pseudo_tau2",true);
     class_prob=get<bool>(c,"class_prob"); noise_seed=seed_value(c,"noise_seed");
     record=get<Ids>(c,"record");
@@ -309,7 +315,6 @@ struct Data {
   double N, n_train;
   int M, nb;
   std::unique_ptr<Rng> rng;
-  mutable std::mt19937_64 noise_rng;
 
   void read_panel(const std::vector<std::string>& files, const std::vector<std::string>& links,
                   const Rcpp::List& keep) {
@@ -360,13 +365,22 @@ struct Data {
     const double factor=std::sqrt(1/n_train-1/N);
     W=wfull(P,off,bh,c.eps,c.threads);
     W_train=W; train_bh.resize(M); train_z.resize(M); valid_bh.resize(M);
-    // Add independent noise in the observed eigen coordinates of the declared
-    // diagonal likelihood. The pseudo split is exact only at the assumed D.
+    // The marginal innovation on each block is standard normal. Across
+    // blocks it follows the same Markov completion as the sampling noise.
+    Mat innovation(nb);
+    for (int b=0; b<nb; ++b) {
+      innovation[b].resize(P[b].ld);
+      for (double& u:innovation[b]) u=rng->normal();
+    }
+    correlate_split(innovation,ch,c.threads);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) num_threads(c.threads)
+#endif
     for (int b=0; b<nb; ++b) {
       const auto& B=P[b];
       Vec delta(B.ld), projected(B.ld);
       for (int t=0; t<B.ld; ++t) {
-        double x=rng->normal();
+        double x=innovation[b][t];
         if (!(B.lambda[t]>c.eps)) continue;
         x*=factor*std::sqrt(c.pseudo_e+c.pseudo_tau/B.lambda[t]);
         W_train[b][t]+=x; delta[t]=B.c[t]*x; projected[t]=B.c[t]*W[b][t];
@@ -386,7 +400,6 @@ struct Data {
        Rcpp::IntegerVector ids, Rcpp::List keep, Rcpp::NumericVector z, Rcpp::NumericVector n,
        Rcpp::NumericVector freq, Rcpp::List control, Rcpp::Nullable<Rcpp::List> replay, int threads)
       : c(control,threads), id(ids.begin(),ids.end()), af(freq.begin(),freq.end()), nb(ids.size()) {
-    noise_rng.seed(c.noise_seed);
     read_panel(files,links,keep);
     for (int& j:c.record) { require(j>0 && j<=M,"record index outside fitted rows"); --j; }
     for (int x:get<Ids>(control,"resid_blocks")) {

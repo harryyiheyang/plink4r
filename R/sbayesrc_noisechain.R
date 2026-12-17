@@ -9,8 +9,9 @@
 #'
 #' @inheritParams sbayesrc
 #' @param control [sbayesrc_noisechain_control()].
-#' @details Block-local proposals include a Metropolis correction for all other linked blocks.
-#'   `block_accept` reports the mean diffuse acceptance probability. `record$beta` and `record$rb`
+#' @details The unit-noise model uses sampling covariance C/n, where C is the completed LD in
+#'   block coordinates. Unequal noise uses the original block-local working weights.
+#'   `trace$edge_ops` counts cross-factor products per sweep. `record$beta` and `record$rb`
 #'   are totals. Their diffuse counterparts have suffix `_diffuse`. `PIP` and `nnz` are diffuse.
 #' @return as [sbayesrc()]; attribute `noise`: list(components = data.table(component, intercept (e), tau2, pi),
 #'   block_prob (blocks x components: mean posterior probability after burn-in), block_e = data.table(block, e, tau2:
@@ -49,7 +50,6 @@ sbayesrc_noisechain <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_f
   attr(out, "noise") <- list(components = comp, block_prob = bp,
                              block_e = data.table::data.table(block = d$blocks, e = res$block_e, tau2 = res$block_tau2),
                              resid = data.table::rbindlist(lapply(res$resid, data.table::as.data.table)))
-  attr(out, "block_accept") <- res$accept
   attr(out, "nnz") <- res$nnz
   attr(out, "vg_beta") <- res$vg_beta  # beta' R beta of the posterior-mean beta (the PRS variance), not the mean vg
   if (length(res$class_prob)) { cp <- res$class_prob; colnames(cp) <- paste0("gam", ctl$gam); attr(out, "class_prob") <- cp }
@@ -71,23 +71,22 @@ sbayesrc_noisechain <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_f
 #' @param tau2_grid block tau2 values; `tau2_weights` their prior weights (normalised).
 #' @param class_prob record the posterior probability of every class of the beta prior per SNP (mean after burn-in;
 #'   attribute `class_prob`, SNPs x classes).
-#' @param sigma2_scale Fixed scaled-inverse-chi-square prior scale for diffuse variance. `nu` is its degrees of freedom.
+#' @param sigma2_scale NULL keeps the original previous-draw scale. A positive number
+#'   explicitly specifies a fixed scaled-inverse-chi-square prior scale with `nu` degrees of freedom.
 #' @param sigma2_start Initial diffuse variance. Zero estimates it from the projected summaries.
 #' @param pseudo_e,pseudo_tau2 Assumed eigen noise for the pseudo split.
-#' @param linked_exact Number of leading SNPs per linked block to update using the full
-#'   conditional directly. Other linked SNPs use Metropolis-corrected block proposals.
 #' @param noise_every update the noise every this many iterations (0: never).
 #' @param e_floor lower bound of e.
-#' @param noise_seed seed of the block noise stream across fits.
+#' @param noise_seed seed of the block noise stream, restarted at every fit.
 #' @param resid_blocks block ids whose standardised squared residual per kept eigen direction is recorded.
 #' @return a list.
 #' @export
 sbayesrc_noisechain_control <- function(..., e_grid = c(1, 1.2, 1.6, 2, 4, 8, 16, 32), weights = c(rep(15, 6), 9, 1),
                                        tau2_grid = c(0, 0.0375, 0.07), tau2_weights = c(45, 45, 10), class_prob = FALSE,
                                        noise_every = 1L, e_floor = 1e-3, noise_seed = 11, resid_blocks = integer(0),
-                                    sigma2_scale = 1e-5, sigma2_start = 0, pseudo_e = 1, pseudo_tau2 = 0, linked_exact = 1L) {
+                                    sigma2_scale = NULL, sigma2_start = 0, pseudo_e = 1, pseudo_tau2 = 0) {
   c(.prs_chain_control(...),
-    list(linked_exact = linked_exact, sigma2_scale = as.numeric(sigma2_scale), sigma2_start = as.numeric(sigma2_start),
+    list(sigma2_scale = sigma2_scale, sigma2_start = as.numeric(sigma2_start),
          pseudo_e = as.numeric(pseudo_e), pseudo_tau2 = as.numeric(pseudo_tau2),
          e_grid = as.numeric(e_grid), weights = as.numeric(weights),
          tau2_grid = as.numeric(tau2_grid), tau2_weights = as.numeric(tau2_weights),

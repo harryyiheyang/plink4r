@@ -20,36 +20,25 @@ Result fit_anchor(Workspace& x, const Windows& windows, const AnchorPrior& prior
   auto& a=out.anchors;
   Vec total(x.data.M), mean(x.data.M);
   Ids occupied(x.data.M);
-  size_t pivot=0;
   for (int it=1; it<=n; ++it) {
     Rcpp::checkUserInterrupt();
     const bool keep=it>burn && (!main || (it-burn-1)%c.thin==0);
     x.diffuse();
-    // All event probabilities use the same point in the sweep. Anchors
-    // are held throughout the diffuse update, so the same conditional
-    // diffuse PIP can be reused in the union without independence assumptions.
-    if (main && keep) {
-      std::fill(occupied.begin(),occupied.end(),0);
-      for (auto e:l.effects) if (e.j>=0) ++occupied[e.j];
-      for (int j=0; j<x.data.M; ++j) {
-        a.hits[j]+=occupied[j]!=0;
-        a.multiplicity[j]+=occupied[j];
-        a.any[j]+=occupied[j] ? 1. : x.pip[j];
-      }
-    }
     mean=x.rb;
     Squares small=diffuse_squares(x.state,c), large;
     if (!windows.empty()) {
       Engine rng(x.data.rng->block_seed());
+      // The transfer at the preceding sweep may have changed occupancy.
+      // Clear the counts at the end of each scan before transferring.
+      for (auto e:l.effects) if (e.j>=0) ++occupied[e.j];
+      WindowScan scan(x);
       for (size_t i=0; i<windows.size(); ++i) {
-        update_anchor(x,windows[i],i,l,rng,mean,a,main && keep);
+        update_anchor(scan,windows[i],i,l,rng,mean,a,occupied,main && keep);
         if (l.effects[i].j>=0) large.add(l.effects[i].b,1);
       }
-      int changes=transfer(x,windows,prior,l,small,large,rng);
-      for (int m=0; m<prior.rescale; ++m) {
-        changes+=rescale_lead(x,windows,prior,l,small,large,rng,pivot);
-        pivot=(pivot+1)%windows.size();
-      }
+      scan.finish();
+      for (auto e:l.effects) if (e.j>=0) --occupied[e.j];
+      const int changes=transfer(x,windows,prior,l,small,large,rng);
       redraw_large(l,prior,large,rng);
       if (main) {
         a.tr_v.push_back(l.V); a.tr_pi.push_back(l.pi);
@@ -74,7 +63,7 @@ void add_anchors(Rcpp::List& ans, const Windows& w, Result& result) {
   int n=result.fit.saved;
   Vec count(a.hits.size()), none=a.none, max_p, prob=a.hits;
   Ids pos, lo, hi, top;
-  divide(none,n); divide(a.accept,n); divide(a.sum,n); divide(prob,n); divide(a.any,n);
+  divide(none,n); divide(a.sum,n); divide(prob,n); divide(a.any,n);
   for (size_t i=0; i<w.size(); ++i) {
     Vec& p=a.alpha[i];
     divide(p,n);
@@ -85,10 +74,21 @@ void add_anchors(Rcpp::List& ans, const Windows& w, Result& result) {
     for (int k=w[i].lo; k<w[i].hi; ++k) count[k]+=p[k-w[i].lo];
   }
   divide(a.multiplicity,n);
-  ans["BETA_LARGE"]=a.sum; ans["PIP_LARGE"]=prob; ans["PIP_ANY"]=a.any;
+  // The diffuse and SER RB estimates condition at different times.
+  // Keep the raw union estimate, and enforce the probability bounds
+  // for the displayed union only. Never clip coefficients or class RBs.
+  Vec joint=a.any;
+  for (size_t j=0; j<prob.size(); ++j) {
+    const double s=result.fit.pip[j];
+    if (!a.coverage[j]) a.any[j]=s;
+    prob[j]=std::min(1.,prob[j]);
+    joint[j]=std::clamp(a.any[j],std::max(prob[j],s),std::min(1.,prob[j]+s));
+  }
+  ans["PIP_ANY_RB"]=a.any;
+  ans["BETA_LARGE"]=a.sum; ans["PIP_LARGE"]=prob; ans["PIP_ANY"]=joint;
   ans["E_N_LARGE"]=a.multiplicity; ans["E_N_LARGE_RB"]=count;
   ans["anchors"]=DataFrame::create(_["anchor"]=pos,_["lo"]=lo,_["hi"]=hi,_["p_none"]=none,
-    _["top"]=top,_["top_alpha"]=max_p,_["accept"]=a.accept);
+    _["top"]=top,_["top_alpha"]=max_p);
   ans["trace_anchor"]=DataFrame::create(_["V"]=a.tr_v,_["piL"]=a.tr_pi,
     _["n_active"]=a.active,_["transfers"]=a.switches);
 }
@@ -119,16 +119,16 @@ Rcpp::List sbayesrc_anchor_cpp(const std::vector<std::string>& files, const std:
     previous.push_back(std::move(l));
   }
   int chosen=selection.choose(d.c);
-  // Different windows cannot inherit positions, amplitudes or their scale.
+  // Only window-local state depends on the candidate set.
   Windows windows=select_windows(d,prior,chromosome,Vec(z.begin(),z.end()));
-  bool same=train.size()==windows.size();
-  for (size_t i=0; same && i<windows.size(); ++i) same=train[i].lead==windows[i].lead;
-  Workspace x(d,d.W,d.N,d.c.cuts[chosen],same ? &warm[chosen] : nullptr);
-  Large l=same ? previous[chosen] : Large(windows,prior,d.bh);
+  Workspace x(d,d.W,d.N,d.c.cuts[chosen],&warm[chosen]);
+  Large l(windows,prior,d.bh);
+  int retained=align_windows(train,windows,previous[chosen],l);
   warm.clear(); previous.clear();
   auto result=fit_anchor(x,windows,prior,l,true);
   Rcpp::List ans=output(d,result.fit,selection,chosen);
   add_anchors(ans,windows,result);
+  ans["retained_anchors"]=retained;
   ans["train_anchors"]=static_cast<int>(train.size());
   return ans;
 }

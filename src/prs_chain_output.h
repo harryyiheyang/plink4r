@@ -6,14 +6,18 @@ namespace plink4r { namespace chain {
 inline void divide(Vec& x, int n) { for (double& v:x) v/=n; }
 
 struct Summary {
-  Vec beta, pip, classes, prob, e, tau, acceptance;
+  Vec beta, pip, classes, prob, e, tau, edge_ops;
   Vec vg, nnz, s2, bb, rec_beta, rec_rb, rec_pip, rec_s, rec_srb, theta;
   Mat resid;
+  Vec initial;
+  double initial_s2;
   int saved=0;
   double sigma_eig=0;
   explicit Summary(const Workspace& x)
     : beta(x.data.M), pip(x.data.M), classes(x.phi.size()), prob(x.noise_p.size()),
-      e(x.data.nb), tau(x.data.nb), acceptance(x.data.nb), resid(x.c.resid.size()) {
+      e(x.data.nb), tau(x.data.nb), resid(x.c.resid.size()) {
+    initial_s2=x.state.s2;
+    for (int j:x.c.record) initial.push_back(x.state.beta[j]);
     for (size_t i=0; i<resid.size(); ++i) resid[i].resize(x.k[x.c.resid[i]]);
   }
   void collect(const Workspace& x, const Vec& sampled, const Vec& mean, const Squares& ss,
@@ -24,11 +28,12 @@ struct Summary {
       for (int b=0; b<x.data.nb; ++b) {
         rank+=x.k[b];
         for (int t=0; t<x.k[b]; ++t) {
-          // w - r is the full current C g, including every accepted shift.
+          // w - r is the full current C g, after the final reverse pass.
           v+=x.g[b][t]*(x.w[b][t]-x.r[b][t]);
           sq+=x.inv[b][t]*x.r[b][t]*x.r[b][t];
         }
       }
+      edge_ops.push_back(std::accumulate(x.edge_ops.begin(),x.edge_ops.end(),0.));
       sigma_eig=sq/rank;
       for (int j=0; j<x.data.M; ++j) cross+=sampled[j]*x.data.bh[j];
       vg.push_back(v); nnz.push_back(ss.count); s2.push_back(x.state.s2); bb.push_back(cross);
@@ -47,7 +52,7 @@ struct Summary {
     for (size_t i=0; i<prob.size(); ++i) prob[i]+=x.noise_p[i];
     for (int b=0; b<x.data.nb; ++b) {
       int z=x.state.noise[b];
-      e[b]+=c.grid.e[z]; tau[b]+=c.grid.tau[z]; acceptance[b]+=x.accept[b];
+      e[b]+=c.grid.e[z]; tau[b]+=c.grid.tau[z];
     }
     for (size_t i=0; i<resid.size(); ++i) {
       const int b=c.resid[i];
@@ -56,7 +61,7 @@ struct Summary {
   }
   void finish() {
     require(saved>0,"no saved iterations");
-    for (Vec* p:{&beta,&pip,&classes,&prob,&e,&tau,&acceptance}) divide(*p,saved);
+    for (Vec* p:{&beta,&pip,&classes,&prob,&e,&tau}) divide(*p,saved);
     for (auto& row:resid) divide(row,saved);
   }
 };
@@ -112,13 +117,14 @@ inline Rcpp::List output(const Data& d, const Summary& a, const Selection& sel, 
     _["theta"]=rec_mat(c.theta,c.K-1,1), _["sigma2"]=a.s2.back(), _["sigma_eig"]=a.sigma_eig,
     _["comp_e"]=c.grid.e, _["comp_tau2"]=c.grid.tau, _["comp_pi"]=c.grid.p,
     _["block_e"]=a.e, _["block_tau2"]=a.tau, _["block_prob"]=rec_mat(a.prob,d.nb,c.grid.p.size()),
-    _["resid"]=res, _["accept"]=a.acceptance, _["nnz"]=mean_count/a.saved,
+    _["resid"]=res, _["nnz"]=mean_count/a.saved,
     _["vg_beta"]=prs_var_chain(d.P,d.off,a.beta,d.ch,c.threads),
     _["class_prob"]=a.classes.empty() ? NumericMatrix(0,0) : rec_mat(a.classes,d.M,c.K));
   ans["chain"]=DataFrame::create(_["cut"]=c.cuts,_["k_total"]=sel.dims,_["r"]=sel.r,
                                 _["r_sbrc_norm"]=sel.norm,_["rel_r"]=sel.relative,_["seconds"]=sel.sec);
-  ans["trace"]=DataFrame::create(_["vg"]=a.vg,_["nnz"]=a.nnz,_["sigma2"]=a.s2,_["beta_bhat"]=a.bb);
-  ans["record"]=List::create(_["beta"]=rec_mat(a.rec_beta,c.main_n,m),_["rb"]=rec_mat(a.rec_rb,c.main_n,m),
+  ans["trace"]=DataFrame::create(_["vg"]=a.vg,_["nnz"]=a.nnz,_["sigma2"]=a.s2,_["beta_bhat"]=a.bb,_["edge_ops"]=a.edge_ops);
+  ans["record"]=List::create(_["initial_diffuse"]=a.initial,_["initial_sigma2"]=a.initial_s2,
+    _["beta"]=rec_mat(a.rec_beta,c.main_n,m),_["rb"]=rec_mat(a.rec_rb,c.main_n,m),
     _["pip"]=rec_mat(a.rec_pip,c.main_n,m), _["beta_diffuse"]=rec_mat(a.rec_s,c.main_n,m),
     _["rb_diffuse"]=rec_mat(a.rec_srb,c.main_n,m),_["theta"]=rec_mat(a.theta,c.main_n,c.K-1));
   return ans;
