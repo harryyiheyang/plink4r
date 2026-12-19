@@ -1,5 +1,6 @@
 // SBayesRC with SuSiE-defined outliers removed as fixed effects (top layer; a copy of sbayesrc_noiseadapt.cpp, edited).
-// [PI 07:27] One fit on the full data at `cutoff` (no pseudo training / validation, no cutoff chain).
+// [PI 07:27] One fit on the full data at `cutoff` (no pseudo training / validation, no cutoff chain). [PI 07:31] The
+// prior shares of the beta classes are estimated as in sbayesrc from pi0; only the e weights get the one-step adjustment.
 // [PI 2026-12-19 04:45, 05:01] Before the chain: SuSiE (IBSS, susie_L single effects per window, prior variance of
 // each by Brent / golden section on log V) on windows of susie_width SNPs around the top |z| SNPs (non-overlapping,
 // inside the SNP's block), in the whitened coordinates w = Lambda^-1/2 U' bhat with noise susie_e / n per direction
@@ -544,7 +545,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   std::vector<SSL> ssls;
   if (use_ssl) for (int l = 0; l < L; ++l) ssls.emplace_back(c);
   std::vector<double> th((size_t)L * q, 0.0);
-  std::vector<double> pi_now = c.pi0, th0 = theta_from_pi(pi_now);
+  const std::vector<double> th0 = theta_from_pi(c.pi0);
   for (int l = 0; l < L; ++l) th[(size_t)l * q] = th0[l];
   const double prec = n;
   double vg0 = 0, pg = 0;
@@ -606,7 +607,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
     }
   };
   std::vector<double> logpi((size_t)M * K), phi((size_t)M * K, 0.0), rb(M, 0.0), bsum(M, 0.0), psum(M, 0.0);
-  if (q > 1) throw std::runtime_error("sbayesrc_outlier: the prior shares are held at pi0, no annotations");
+  if (q > 1) throw std::runtime_error("sbayesrc_outlier: no annotations");
   std::vector<double> csum(c.class_prob ? (size_t)M * K : 0, 0.0);
   const int k0 = (int)(std::find(c.gam.begin(), c.gam.end(), 0.0) - c.gam.begin());  // zero class (K: none)
   std::vector<double> Sg((size_t)L * M, 0.0), Fs((size_t)L * M, 0.0), gA((size_t)L * q), GA((size_t)L * q * q);
@@ -624,7 +625,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   std::vector<double> cnts((size_t)nb * K), ssbs(nb);
   // one-step adjustment window (main fit): iterations (a0, burn]
   const int a0 = (int)std::floor(c.adapt_from * burn);
-  std::vector<double> msum(K, 0.0), esum(NE, 0.0), kmass(K, 0.0);
+  std::vector<double> esum(NE, 0.0), kmass(K, 0.0);
   int nwin = 0;
   std::vector<unsigned long long> seeds(nb);
   for (int it = 1; it <= niter; ++it) {
@@ -725,9 +726,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       }
       if (sk && it > c.slope_start) sk->update(std::vector<double>(tk + 1, tk + q));
     }
-    // the prior shares of the beta classes are held at pi0 (no update): every sweep draws each SNP's class from prior x
-    // likelihood, as for the noise levels
-    for (int l = 0; l < L; ++l) th[(size_t)l * q] = th0[l];
+    // [PI 07:31] the prior shares of the beta classes are estimated as in sbayesrc (the update above), from pi0
     // noise step: residual of this draw on the unscaled data, r_t = (rc / cc) / s_t, then (e, tau2) | r and the new
     // scaling (cc, c2, rc = cc s r, d)
     if (c.noise_every > 0 && it % c.noise_every == 0) {
@@ -778,27 +777,16 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       }
     }
     if (adapt && it > a0 && it <= burn) {
-      for (int64_t j = 0; j < M; ++j)
-        for (int k = 0; k < K; ++k) msum[k] += phi[(size_t)j * K + k];
       for (int b = 0; b < nb; ++b)
         for (int k = 0; k < NC; ++k) esum[k / NT] += zp[(size_t)b * NC + k];
       ++nwin;
     }
-    if (adapt && it == burn && nwin > 0) {  // the one step: shares of the non-zero classes and e weights, then held
-      double mz = 0;
-      for (int k = 0; k < K; ++k) if (nz[k]) mz += msum[k];
-      double p0 = 0;
-      for (int k = 0; k < K; ++k) if (!nz[k]) p0 += c.pi0[k];
-      for (int k = 0; k < K; ++k) pi_now[k] = nz[k] ? (1 - p0) * msum[k] / std::max(mz, 1e-300) : c.pi0[k];
-      for (int k = 0; k < K; ++k) if (nz[k]) pi_now[k] = std::max(pi_now[k], 1e-12 * (1 - p0));
-      th0 = theta_from_pi(pi_now);
-      for (int l = 0; l < L; ++l) th[(size_t)l * q] = th0[l];
+    if (adapt && it == burn && nwin > 0) {  // the one step on the e weights, then held
       double se = 0, st = 0;
       for (double v : esum) se += v;
       for (double v : c.tau2_weights) st += v;
       for (int ke = 0; ke < NE; ++ke)
         for (int kt = 0; kt < NT; ++kt) pic[ke * NT + kt] = std::max(esum[ke] / se, 1e-12) * c.tau2_weights[kt] / st;
-      out.pi_adapt = pi_now;
       out.ew_adapt.assign(NE, 0.0);
       for (int ke = 0; ke < NE; ++ke) out.ew_adapt[ke] = esum[ke] / se;
     }
@@ -862,6 +850,13 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
   out.beta.resize(M);
   out.pip.resize(M);
   for (int64_t j = 0; j < M; ++j) { out.beta[j] = bsum[j] / std::max(nsum, 1); out.pip[j] = psum[j] / std::max(nsum, 1); }
+  {  // prior shares at the end of the fit (intercept-only theta)
+    std::vector<double> one(q, 0.0), lp(K);
+    one[0] = 1.0;
+    logit_logpi(1, K, q, one.data(), th.data(), c.eta_clip, lp.data(), 1);
+    out.pi_adapt.resize(K);
+    for (int k = 0; k < K; ++k) out.pi_adapt[k] = std::exp(lp[k]);
+  }
   out.class_mass.resize(K);
   for (int k = 0; k < K; ++k) out.class_mass[k] = kmass[k] / std::max(nsum, 1);
   out.class_prob.resize(csum.size());
@@ -1415,7 +1410,7 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
     }
     FitOut r = fit(P, off, kcut(P, cutoff), ch, W, N, F, q, main_iter, main_burn, &init0, sup, c, *rng, T,
                    main_thin, rec, &bh, true);
-    if (r.pi_adapt.empty()) Rcpp::stop("main_burn too short for the one-step adjustment (need main_burn > adapt_from * main_burn)");
+    if (r.ew_adapt.empty()) Rcpp::stop("main_burn too short for the one-step adjustment of the e weights");
     const double main_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     Rcpp::NumericVector beta(M), bstd(M);
     for (int64_t j = 0; j < M; ++j) {
