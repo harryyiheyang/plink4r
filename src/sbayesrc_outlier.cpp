@@ -1,4 +1,5 @@
 // SBayesRC with SuSiE-defined outliers removed as fixed effects (top layer; a copy of sbayesrc_noiseadapt.cpp, edited).
+// [PI 07:27] One fit on the full data at `cutoff` (no pseudo training / validation, no cutoff chain).
 // [PI 2026-12-19 04:45, 05:01] Before the chain: SuSiE (IBSS, susie_L single effects per window, prior variance of
 // each by Brent / golden section on log V) on windows of susie_width SNPs around the top |z| SNPs (non-overlapping,
 // inside the SNP's block), in the whitened coordinates w = Lambda^-1/2 U' bhat with noise susie_e / n per direction
@@ -6,8 +7,7 @@
 // (smallest |r| between CS SNPs) is >= purity_min. Per block, the CS composites X w_l, w_l = alpha_l * sign(mu_l) on
 // the CS SNPs, are regressed jointly on w (OLS in the whitened coordinates); a CS is an outlier when its Pratt index
 // gamma_l * w_l' bhat > pratt_min (CS with a negative Pratt index in this joint fit are dropped once and the rest refitted) and |gamma_l| <= gamma_ratio_max * |w_l' bhat / w_l' R w_l|; at most outlier_max
-// over the genome (largest Pratt first). The outliers' joint OLS fit G gamma is taken off w (and off the pseudo
-// data); its weights W gamma are added to the chain's beta in the output and are not part of
+// over the genome (largest Pratt first). The outliers' joint OLS fit G gamma is taken off w; its weights W gamma are added to the chain's beta in the output and are not part of
 // sigma2 (h2_start is reduced by gamma' G' G gamma). The other pure CS start the chain at sum_l alpha_l mu_l on their
 // SNPs. Original header of sbayesrc_noiseadapt.cpp:
 // SBayesRC with block-level noise, Markov-completed LD and a one-step adjustment of the prior weights (top layer; a copy
