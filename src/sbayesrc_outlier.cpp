@@ -1,6 +1,6 @@
 // SBayesRC with SuSiE-defined outliers removed as fixed effects (top layer; a copy of sbayesrc_noiseadapt.cpp, edited).
-// [PI 07:27] One fit on the full data at `cutoff` (no pseudo training / validation, no cutoff chain). [PI 07:31] The
-// prior shares of the beta classes are estimated as in sbayesrc from pi0; only the e weights get the one-step adjustment.
+// [PI 07:31, 08:02] The prior shares of the beta classes are estimated as in sbayesrc from pi0, with the SBayesRC cutoff
+// chain kept; only the e weights get the one-step adjustment.
 // [PI 2026-12-19 04:45, 05:01] Before the chain: SuSiE (IBSS, susie_L single effects per window, prior variance of
 // each by Brent / golden section on log V) on windows of susie_width SNPs around the top |z| SNPs (non-overlapping,
 // inside the SNP's block), in the whitened coordinates w = Lambda^-1/2 U' bhat with noise susie_e / n per direction
@@ -8,7 +8,8 @@
 // (smallest |r| between CS SNPs) is >= purity_min. Per block, the CS composites X w_l, w_l = alpha_l * sign(mu_l) on
 // the CS SNPs, are regressed jointly on w (OLS in the whitened coordinates); a CS is an outlier when its Pratt index
 // gamma_l * w_l' bhat > pratt_min (CS with a negative Pratt index in this joint fit are dropped once and the rest refitted) and |gamma_l| <= gamma_ratio_max * |w_l' bhat / w_l' R w_l|; at most outlier_max
-// over the genome (largest Pratt first). The outliers' joint OLS fit G gamma is taken off w; its weights W gamma are added to the chain's beta in the output and are not part of
+// over the genome (largest Pratt first). The outliers' joint OLS fit G gamma is taken off w (and off the pseudo
+// training / validation data); its weights W gamma are added to the chain's beta in the output and are not part of
 // sigma2 (h2_start is reduced by gamma' G' G gamma). The other pure CS start the chain at sum_l alpha_l mu_l on their
 // SNPs. Original header of sbayesrc_noiseadapt.cpp:
 // SBayesRC with block-level noise, Markov-completed LD and a one-step adjustment of the prior weights (top layer; a copy
@@ -1290,10 +1291,12 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
                         Rcpp::Nullable<Rcpp::List> replay, int threads) {
   const int T = plink4r::resolve_threads(threads);
   Ctl c = read_ctl(control);
-  const double cutoff = Rcpp::as<double>(control["cutoff"]);  // eigen truncation of the fit (no cutoff chain)
+  const std::vector<double> cutoffs = Rcpp::as<std::vector<double>>(control["cutoffs"]);
+  const int chain_iter = Rcpp::as<int>(control["chain_iter"]), chain_burn = Rcpp::as<int>(control["chain_burn"]);
   const int main_iter = Rcpp::as<int>(control["main_iter"]), main_burn = Rcpp::as<int>(control["main_burn"]);
   const int main_thin = Rcpp::as<int>(control["main_thin"]);
   const std::vector<int> rec1 = Rcpp::as<std::vector<int>>(control["record"]);
+  const double train_frac = Rcpp::as<double>(control["train_frac"]), rel_r_min = Rcpp::as<double>(control["rel_r_min"]);
   const int nb = blocks.size();
   for (int id : Rcpp::as<std::vector<int>>(control["resid_blocks"]))
     for (int b = 0; b < nb; ++b) if (blocks[b] == id) c.resid_idx.push_back(b);
@@ -1383,13 +1386,34 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
         n_bins += mx;
       }
     }
-    // [PI 07:27] no cutoff chain: every fit had chosen the top cutoff, so the main fit runs at `cutoff` on the full data
-    std::vector<std::vector<double>> W = wfull(P, off, bh, c.lam_eps, T);
-    // SuSiE outliers on the full data, taken off w
+    // pseudo summaries (SBayesRC pseudoSuma): bt = X z per block, z ~ N(0, I_k) on the stored panel
+    const double n_t = std::nearbyint(train_frac * N), n_v = N - n_t;
+    std::vector<double> bt(M);
+    for (int b = 0; b < nb; ++b) {
+      const Block16& B = P[b];
+      std::vector<float> v(B.ld);
+      for (int t = 0; t < B.ld; ++t) v[t] = B.c[t] * (float)rng->normal();
+      for (int j = 0; j < B.nk; ++j) {
+        const int16_t* qj = B.Q.data() + (size_t)j * B.ld;
+        float s = 0.f;
+        for (int t = 0; t < B.ld; ++t) s += (float)qj[t] * v[t];
+        bt[off[b] + j] = s;
+      }
+    }
+    std::vector<double> bh_t(M), bh_v(M);
+    const double sc = std::sqrt(1 / n_t - 1 / N);
+    for (int64_t j = 0; j < M; ++j) { bh_t[j] = bh[j] + sc * bt[j]; bh_v[j] = (bh[j] * N - bh_t[j] * n_t) / n_v; }
+    std::vector<std::vector<double>> W_t = wfull(P, off, bh_t, c.lam_eps, T), W = wfull(P, off, bh, c.lam_eps, T);
+    // SuSiE outliers on the full data: taken off w (full and pseudo training) and off the pseudo validation bhat
     const SusieOut so = susie_outliers(P, off, W, bh, z, N, c, T);
     take_off(P, off, so.fixed, c.lam_eps, W);
+    take_off(P, off, so.fixed, c.lam_eps, W_t);
+    {
+      const std::vector<double> rf = r_times(P, off, so.fixed);
+      for (int64_t j = 0; j < M; ++j) bh_v[j] -= rf[j];
+    }
     if (c.h2_start > 0) c.h2_start = std::max(c.h2_start - so.h2_out, 1e-6);
-    // the chain starts at the other pure CS (sum alpha mu) and sigma2 from h2_start
+    // the chain starts at the other pure CS (sum alpha mu)
     FitState init0;
     {
       init0.beta_last = so.init;
@@ -1401,14 +1425,56 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
       if (!(c.h2_start > 0)) Rcpp::stop("sbayesrc_outlier needs h2_start > 0 (the start of sigma2)");
       init0.s2 = c.h2_start / M / pg;
     }
-    // main fit on the full data
+    // warm-start chain over the cutoffs on the pseudo training data
+    std::vector<double> ch_cut, ch_r, ch_r2, ch_sec;
+    std::vector<int> ch_k;
+    std::vector<FitState> states;
+    states.reserve(cutoffs.size());
+    const FitState* init = &init0;
+    for (double cut : cutoffs) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const std::vector<int> ks = kcut(P, cut);
+      FitOut r = fit(P, off, ks, ch, W_t, n_t, F, q, chain_iter, chain_burn, init, sup, c, *rng, T, 1,
+                     std::vector<int64_t>(), nullptr);
+      double bv = 0, bb = 0;
+      for (int64_t j = 0; j < M; ++j) { bv += r.beta[j] * bh_v[j]; bb += r.beta[j] * r.beta[j]; }
+      states.push_back(r.st);
+      init = &states.back();
+      int ktot = 0;
+      for (int k : ks) ktot += k;
+      ch_cut.push_back(cut); ch_k.push_back(ktot); ch_r.push_back(bv / std::sqrt(prs_var_chain(P, off, r.beta, ch, T)));
+      ch_r2.push_back(bv / std::sqrt(bb));
+      ch_sec.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+      Rcpp::checkUserInterrupt();
+    }
+    // SBayesRC rule: base = the largest cutoff; take the best rel_r = |r / r_base| over r > 0 when it exceeds rel_r_min,
+    // or when the base r is negative
+    const int nc = (int)cutoffs.size();
+    const int ib = (int)(std::max_element(cutoffs.begin(), cutoffs.end()) - cutoffs.begin());
+    const double r0 = ch_r[ib];
+    std::vector<double> rel(nc);
+    int best = -1;
+    for (int i = 0; i < nc; ++i) {
+      rel[i] = std::fabs(ch_r[i] / r0);
+      if (ch_r[i] > 0 && (best < 0 || rel[i] > rel[best])) best = i;
+    }
+    int ich = ib;
+    if (best >= 0 && (rel[best] > rel_r_min || (best != ib && r0 < 0))) ich = best;
+    Rcpp::DataFrame chain = Rcpp::DataFrame::create(Rcpp::_["cut"] = ch_cut, Rcpp::_["k_total"] = ch_k,
+                                                    Rcpp::_["r"] = ch_r, Rcpp::_["r_sbrc_norm"] = ch_r2,
+                                                    Rcpp::_["rel_r"] = rel, Rcpp::_["seconds"] = ch_sec);
+    const double cmin = *std::min_element(cutoffs.begin(), cutoffs.end());
+    if (best < 0) Rcpp::stop("all chain correlations are negative");
+    if (cutoffs[ich] == cmin && nc > 1)
+      Rcpp::stop("chosen cutoff = smallest step %g (SBayesRC rule): widen the cutoff grid", cmin);
+    // main fit on the full data at the chosen cutoff, warm from that level
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<int64_t> rec;
     for (int i : rec1) {
       if (i < 1 || i > M) Rcpp::stop("record: index outside the fitted SNPs");
       rec.push_back(i - 1);
     }
-    FitOut r = fit(P, off, kcut(P, cutoff), ch, W, N, F, q, main_iter, main_burn, &init0, sup, c, *rng, T,
+    FitOut r = fit(P, off, kcut(P, cutoffs[ich]), ch, W, N, F, q, main_iter, main_burn, &states[ich], sup, c, *rng, T,
                    main_thin, rec, &bh, true);
     if (r.ew_adapt.empty()) Rcpp::stop("main_burn too short for the one-step adjustment of the e weights");
     const double main_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -1424,8 +1490,8 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
     Rcpp::NumericMatrix theta(c.gam.size() - 1, q);
     for (int l = 0; l < theta.nrow(); ++l) for (int a = 0; a < q; ++a) theta(l, a) = r.st.theta[(size_t)l * q + a];
     return Rcpp::List::create(
-        Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip,
-        Rcpp::_["cutoff"] = cutoff, Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
+        Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
+        Rcpp::_["cutoff"] = cutoffs[ich], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
         Rcpp::_["sigma_eig"] = r.sigma_eig, Rcpp::_["comp_e"] = r.ce_mean, Rcpp::_["comp_tau2"] = r.ct_mean,
         Rcpp::_["comp_pi"] = r.pi_mean, Rcpp::_["block_e"] = r.eb_mean, Rcpp::_["block_tau2"] = r.tb_mean, Rcpp::_["vg_beta"] = prs_var_chain(P, off, std::vector<double>(bstd.begin(), bstd.end()), ch, T),  // the output beta: chain + outliers
         Rcpp::_["class_prob"] = r.class_prob.empty() ? Rcpp::NumericMatrix(0, 0) : rec_mat(r.class_prob, (int)M, (int)c.gam.size()),
