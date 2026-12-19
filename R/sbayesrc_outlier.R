@@ -63,7 +63,6 @@ sbayesrc_outlier <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file
   dimnames(th) <- list(paste0("level", seq_len(nrow(th))), c("intercept", colnames(A)))
   bp <- res$block_prob
   dimnames(bp) <- list(d$blocks, paste0("k", seq_len(nc) - 1L))
-  attr(out, "chain") <- data.table::as.data.table(res$chain)
   attr(out, "cutoff") <- res$cutoff
   attr(out, "theta") <- th
   attr(out, "sigma2") <- res$sigma2
@@ -100,6 +99,8 @@ sbayesrc_outlier <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file
 #'   window, window SNPs, noise scale (gcorreml intercept), |z| of the top SNPs, IBSS sweeps and tolerance, range of V.
 #' @param cs_cover,purity_min credible-set coverage and the smallest purity kept.
 #' @param pratt_min,gamma_ratio_max,outlier_max outlier rule (Pratt index, joint / marginal coefficient bound, count).
+#' @param cutoff eigen truncation of the single fit on the full data ([PI 07:27] no cutoff chain, no pseudo
+#'   training / validation; every earlier fit had chosen 0.995).
 #' @param h2_start heritability giving the start of sigma2, h2_start / (M sum_k pi0_k gam_k); <= 0: start from the data.
 #' @param adapt_from the one-step adjustment averages over iterations (adapt_from * main_burn, main_burn] of the main fit.
 #' @param noise_every update the noise every this many iterations (0: never).
@@ -114,7 +115,7 @@ sbayesrc_outlier_control <- function(..., e_grid = c(1, 1.2, 1.6, 2, 4, 8, 16, 3
                                        h2_start = 0, adapt_from = 0.5, susie_L = 5L, susie_width = 3000L, susie_e = 1,
                                        susie_z = 5.45, susie_maxit = 100L, susie_tol = 1e-4, susie_V_lo = 1e-8, susie_V_hi = 1,
                                        cs_cover = 0.95, purity_min = 0.5, pratt_min = 0.005, gamma_ratio_max = 2,
-                                       outlier_max = 10L) {
+                                       outlier_max = 10L, cutoff = 0.995) {
   c(sbayesrc_control(...), list(e_grid = as.numeric(e_grid), weights = as.numeric(weights),
                                 tau2_grid = as.numeric(tau2_grid), tau2_weights = as.numeric(tau2_weights),
                                 class_prob = isTRUE(class_prob),
@@ -125,5 +126,6 @@ sbayesrc_outlier_control <- function(..., e_grid = c(1, 1.2, 1.6, 2, 4, 8, 16, 3
                                 susie_z = as.numeric(susie_z), susie_maxit = as.integer(susie_maxit), susie_tol = as.numeric(susie_tol),
                                 susie_V_lo = as.numeric(susie_V_lo), susie_V_hi = as.numeric(susie_V_hi), cs_cover = as.numeric(cs_cover),
                                 purity_min = as.numeric(purity_min), pratt_min = as.numeric(pratt_min),
-                                gamma_ratio_max = as.numeric(gamma_ratio_max), outlier_max = as.integer(outlier_max)))
+                                gamma_ratio_max = as.numeric(gamma_ratio_max), outlier_max = as.integer(outlier_max),
+                                cutoff = as.numeric(cutoff)))
 }
