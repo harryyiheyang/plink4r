@@ -286,7 +286,7 @@ struct Ctl {
   int susie_L = 5, susie_width = 3000, susie_maxit = 100, outlier_max = 10;
   double susie_e = 1, susie_z = 5.45, susie_tol = 1e-4, susie_vlo = 1e-8, susie_vhi = 1, cs_cover = 0.95, purity_min = 0.5,
          pratt_min = 0.005, gamma_ratio_max = 2;
-  double h2_start = 0;   // heritability giving the start of sigma2 (<= 0: start from the data as sbayesrc_noisechain)
+  double h2_start = 0, vg_start_mult = 1;  // sigma2 starts at vg_start_mult * (h2_start - h2 of the outliers) / (M sum pi gam)   // heritability giving the start of sigma2 (<= 0: start from the data as sbayesrc_noisechain)
   double adapt_from = 0.5;  // the adjustment averages the posterior weights over iterations (adapt_from * burn, burn]
   bool class_prob = false;     // record the posterior probability of every beta class per SNP (M x K)
   std::vector<int> resid_idx;  // positions (in the fitted blocks) of the blocks whose residual per direction is recorded
@@ -967,6 +967,8 @@ Ctl read_ctl(const Rcpp::List& x) {
   c.noise_seed = (unsigned long long)Rcpp::as<double>(x["noise_seed"]);
   c.class_prob = Rcpp::as<bool>(x["class_prob"]);
   c.h2_start = Rcpp::as<double>(x["h2_start"]);
+  c.vg_start_mult = Rcpp::as<double>(x["vg_start_mult"]);
+  if (!(c.vg_start_mult > 0)) Rcpp::stop("vg_start_mult must be > 0");
   c.susie_L = Rcpp::as<int>(x["susie_L"]); c.susie_width = Rcpp::as<int>(x["susie_width"]);
   c.susie_maxit = Rcpp::as<int>(x["susie_maxit"]); c.outlier_max = Rcpp::as<int>(x["outlier_max"]);
   c.susie_e = Rcpp::as<double>(x["susie_e"]); c.susie_z = Rcpp::as<double>(x["susie_z"]);
@@ -1413,7 +1415,7 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
       const std::vector<double> rf = r_times(P, off, so.fixed);
       for (int64_t j = 0; j < M; ++j) bh_v[j] -= rf[j];
     }
-    if (c.h2_start > 0) c.h2_start = std::max(c.h2_start - so.h2_out, 1e-6);
+    if (c.h2_start > 0) c.h2_start = c.vg_start_mult * std::max(c.h2_start - so.h2_out, 1e-6);  // [PI 17:14] start at Vg x 1.5
     // the chain starts at the other pure CS (sum alpha mu)
     FitState init0;
     {
