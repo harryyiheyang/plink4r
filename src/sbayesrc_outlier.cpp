@@ -1,7 +1,7 @@
 // SBayesRC with SuSiE-defined outliers removed as fixed effects (top layer; a copy of sbayesrc_noiseadapt.cpp, edited).
-// [PI 07:31, 08:02, 14:58] The prior shares of all classes are estimated as in sbayesrc from pi0 and sigma2 follows them,
-// sigma2 = h2_start / (M sum pi gam) (prior genetic variance fixed at h2_start, the gcorreml h2 net of the outliers),
-// with the SBayesRC cutoff chain kept; only the e weights get the one-step adjustment.
+// [PI 07:31, 08:02, 14:58] The prior shares of all classes are estimated as in sbayesrc from pi0; sigma2 is fixed at its
+// start h2_start / (M sum pi0 gam) (h2_start: the gcorreml h2 net of the outliers); the SBayesRC cutoff chain is kept;
+// only the e weights get the one-step adjustment.
 // [PI 2026-12-19 04:45, 05:01] Before the chain: SuSiE (IBSS, susie_L single effects per window, prior variance of
 // each by Brent / golden section on log V) on windows of susie_width SNPs around the top |z| SNPs (non-overlapping,
 // inside the SNP's block), in the whitened coordinates w = Lambda^-1/2 U' bhat with noise susie_e / n per direction
@@ -683,8 +683,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       ssb += ssbs[b];
     }
     // sigma^2 and SAEM M-step for theta
-    // [PI 14:58] sigma2 is not drawn: it follows the prior shares so that the prior genetic variance M sigma2 sum pi gam
-    // stays at h2_start (set after the share update below)
+    // [PI 14:58] sigma2 is not drawn: it stays at its start, h2_start / (M sum_k pi0_k gam_k)
     const double a = (it <= burn || first) ? 1.0 : 1.0 / (it - burn + 1);
     first = false;
     const bool slopes_on = it > c.slope_start || has_init;
@@ -729,16 +728,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       }
       if (sk && it > c.slope_start) sk->update(std::vector<double>(tk + 1, tk + q));
     }
-    // [PI 07:31, 14:58] the prior shares of all classes are estimated as in sbayesrc (the update above), from pi0;
-    // sigma2 = h2_start / (M sum_k pi_k gam_k)
-    {
-      std::vector<double> one(q, 0.0), lp(K);
-      one[0] = 1.0;
-      logit_logpi(1, K, q, one.data(), th.data(), c.eta_clip, lp.data(), 1);
-      double pg = 0;
-      for (int k = 0; k < K; ++k) pg += std::exp(lp[k]) * c.gam[k];
-      s2 = c.h2_start / M / pg;
-    }
+    // [PI 07:31, 14:58] the prior shares of all classes are estimated as in sbayesrc (the update above), from pi0
     // noise step: residual of this draw on the unscaled data, r_t = (rc / cc) / s_t, then (e, tau2) | r and the new
     // scaling (cc, c2, rc = cc s r, d)
     if (c.noise_every > 0 && it % c.noise_every == 0) {
