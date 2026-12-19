@@ -185,6 +185,10 @@ sbayesrc_noisescale_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, 
     .Call(`_plink4r_sbayesrc_noisescale_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
 
+sbayesrc_outlier_cpp <- function(files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_outlier_cpp`, files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
 sldsc_multi_cpp <- function(Z, N, L, block, acov, M_ref, control) {
     .Call(`_plink4r_sldsc_multi_cpp`, Z, N, L, block, acov, M_ref, control)
 }
