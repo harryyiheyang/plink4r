@@ -5,7 +5,7 @@
 // (z scaled by 1 / sqrt(susie_e), the gcorreml intercept). Credible sets (cs_cover of alpha) kept when their purity
 // (smallest |r| between CS SNPs) is >= purity_min. Per block, the CS composites X w_l, w_l = alpha_l * sign(mu_l) on
 // the CS SNPs, are regressed jointly on w (OLS in the whitened coordinates); a CS is an outlier when its Pratt index
-// gamma_l * w_l' bhat > pratt_min and |gamma_l| <= gamma_ratio_max * |w_l' bhat / w_l' R w_l|; at most outlier_max
+// gamma_l * w_l' bhat > pratt_min (CS with a negative Pratt index in this joint fit are dropped once and the rest refitted) and |gamma_l| <= gamma_ratio_max * |w_l' bhat / w_l' R w_l|; at most outlier_max
 // over the genome (largest Pratt first). The outliers' joint OLS fit G gamma is taken off w (and off the pseudo
 // training / validation data); its weights W gamma are added to the chain's beta in the output and are not part of
 // sigma2 (h2_start is reduced by gamma' G' G gamma). The other pure CS start the chain at sum_l alpha_l mu_l on their
@@ -1021,7 +1021,7 @@ Ctl read_ctl(const Rcpp::List& x) {
 struct CsRow {  // one SuSiE effect of a window
   int block, lo, hi, l;   // block index, window SNP rows [lo, hi) (global kept-row index), effect
   double V, purity, wb, wrw, gamma = 0, pratt = 0;
-  bool pure = false, outlier = false;
+  bool pure = false, outlier = false, dropped = false;  // dropped: negative Pratt in the first joint fit
   std::vector<int> cs;              // global rows of the CS SNPs
   std::vector<double> alpha, mu;    // on the CS SNPs
 };
@@ -1166,8 +1166,8 @@ SusieOut susie_outliers(const std::vector<Block16>& P, const std::vector<int64_t
     for (int i = 0; i < (int)R.size(); ++i) if (R[i].pure) ip.push_back(i);
     const int np = (int)ip.size();
     if (!np) continue;
-    Eigen::MatrixXd G(kt, np);
-    G.setZero();
+    Eigen::MatrixXd G0(kt, np);
+    G0.setZero();
     for (int a = 0; a < np; ++a) {
       CsRow& row = R[ip[a]];
       std::vector<double> f;
@@ -1175,22 +1175,31 @@ SusieOut susie_outliers(const std::vector<Block16>& P, const std::vector<int64_t
       for (std::size_t k = 0; k < row.cs.size(); ++k) {
         const double wt = row.alpha[k] * (row.mu[k] >= 0 ? 1.0 : -1.0);
         Frow(row.cs[k], f);
-        for (int i = 0; i < kt; ++i) G(i, a) += wt * f[i];
+        for (int i = 0; i < kt; ++i) G0(i, a) += wt * f[i];
         wb += wt * bh[row.cs[k]];
       }
-      row.wb = wb; row.wrw = G.col(a).squaredNorm();
+      row.wb = wb; row.wrw = G0.col(a).squaredNorm();
     }
     Eigen::VectorXd y(kt);
     for (int i = 0; i < kt; ++i) y[i] = W[b][tt[i]];
-    const Eigen::VectorXd g = (G.transpose() * G).ldlt().solve(G.transpose() * y);
-    for (int a = 0; a < np; ++a) { CsRow& row = R[ip[a]]; row.gamma = g[a]; row.pratt = g[a] * row.wb; }
+    const Eigen::VectorXd g0 = (G0.transpose() * G0).ldlt().solve(G0.transpose() * y);
+    for (int a = 0; a < np; ++a) { CsRow& row = R[ip[a]]; row.gamma = g0[a]; row.pratt = g0[a] * row.wb; }
+    // [PI 05:40] collinearity: the CS with a negative Pratt index are dropped once and the rest refitted
+    std::vector<int> keep;
+    for (int a = 0; a < np; ++a) { if (R[ip[a]].pratt < 0) R[ip[a]].dropped = true; else keep.push_back(a); }
+    if ((int)keep.size() < np && !keep.empty()) {
+      Eigen::MatrixXd G1(kt, (int)keep.size());
+      for (std::size_t a = 0; a < keep.size(); ++a) G1.col(a) = G0.col(keep[a]);
+      const Eigen::VectorXd g1 = (G1.transpose() * G1).ldlt().solve(G1.transpose() * y);
+      for (std::size_t a = 0; a < keep.size(); ++a) { CsRow& row = R[ip[keep[a]]]; row.gamma = g1[a]; row.pratt = g1[a] * row.wb; }
+    }
   }
   // outliers: largest Pratt first, at most outlier_max
   std::vector<std::pair<int, int>> pr;
   for (int b = 0; b < nb; ++b)
     for (int i = 0; i < (int)rowsb[b].size(); ++i) {
       const CsRow& row = rowsb[b][i];
-      if (row.pure && row.pratt > c.pratt_min && std::fabs(row.gamma) <= c.gamma_ratio_max * std::fabs(row.wb / std::max(row.wrw, 1e-300)))
+      if (row.pure && !row.dropped && row.pratt > c.pratt_min && std::fabs(row.gamma) <= c.gamma_ratio_max * std::fabs(row.wb / std::max(row.wrw, 1e-300)))
         pr.push_back({b, i});
     }
   std::sort(pr.begin(), pr.end(), [&](const std::pair<int, int>& x, const std::pair<int, int>& y) { return rowsb[x.first][x.second].pratt > rowsb[y.first][y.second].pratt; });
@@ -1500,18 +1509,18 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
         }(),
         Rcpp::_["trace_pi"] = rec_mat(r.tr_pi, main_iter, (int)r.ce_mean.size()),
         Rcpp::_["outliers"] = [&]() {
-          std::vector<int> blk, lo, hi, l, nc, top, isout;
+          std::vector<int> blk, lo, hi, l, nc, top, isout, drop;
           std::vector<double> V, pur, wb, wrw, gam, prt, atop, mtop;
           for (const auto& row : so.rows) {
             blk.push_back(blocks[row.block]); lo.push_back(row.lo + 1); hi.push_back(row.hi); l.push_back(row.l + 1);
             nc.push_back((int)row.cs.size()); top.push_back(row.cs[0] + 1); atop.push_back(row.alpha[0]); mtop.push_back(row.mu[0]);
             V.push_back(row.V); pur.push_back(row.purity); wb.push_back(row.wb); wrw.push_back(row.wrw); gam.push_back(row.gamma);
-            prt.push_back(row.pratt); isout.push_back(row.outlier ? 1 : 0);
+            prt.push_back(row.pratt); isout.push_back(row.outlier ? 1 : 0); drop.push_back(row.dropped ? 1 : 0);
           }
           return Rcpp::DataFrame::create(Rcpp::_["block"] = blk, Rcpp::_["lo"] = lo, Rcpp::_["hi"] = hi, Rcpp::_["effect"] = l,
                                          Rcpp::_["V"] = V, Rcpp::_["cs_size"] = nc, Rcpp::_["purity"] = pur, Rcpp::_["top"] = top,
                                          Rcpp::_["alpha_top"] = atop, Rcpp::_["mu_top"] = mtop, Rcpp::_["w_bhat"] = wb,
-                                         Rcpp::_["w_R_w"] = wrw, Rcpp::_["gamma"] = gam, Rcpp::_["pratt"] = prt, Rcpp::_["outlier"] = isout);
+                                         Rcpp::_["w_R_w"] = wrw, Rcpp::_["gamma"] = gam, Rcpp::_["pratt"] = prt, Rcpp::_["dropped"] = drop, Rcpp::_["outlier"] = isout);
         }(),
         Rcpp::_["fixed"] = so.fixed, Rcpp::_["h2_outliers"] = so.h2_out,
         Rcpp::_["nnz"] = nnz, Rcpp::_["pi_adapt"] = r.pi_adapt, Rcpp::_["e_weights_adapt"] = r.ew_adapt,
