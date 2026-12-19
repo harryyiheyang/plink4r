@@ -1488,7 +1488,7 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
         Rcpp::_["BETA"] = beta, Rcpp::_["BETA_STD"] = bstd, Rcpp::_["PIP"] = r.pip, Rcpp::_["chain"] = chain,
         Rcpp::_["cutoff"] = cutoffs[ich], Rcpp::_["theta"] = theta, Rcpp::_["sigma2"] = r.st.s2,
         Rcpp::_["sigma_eig"] = r.sigma_eig, Rcpp::_["comp_e"] = r.ce_mean, Rcpp::_["comp_tau2"] = r.ct_mean,
-        Rcpp::_["comp_pi"] = r.pi_mean, Rcpp::_["block_e"] = r.eb_mean, Rcpp::_["block_tau2"] = r.tb_mean, Rcpp::_["vg_beta"] = prs_var_chain(P, off, r.beta, ch, T),
+        Rcpp::_["comp_pi"] = r.pi_mean, Rcpp::_["block_e"] = r.eb_mean, Rcpp::_["block_tau2"] = r.tb_mean, Rcpp::_["vg_beta"] = prs_var_chain(P, off, std::vector<double>(bstd.begin(), bstd.end()), ch, T),  // the output beta: chain + outliers
         Rcpp::_["class_prob"] = r.class_prob.empty() ? Rcpp::NumericMatrix(0, 0) : rec_mat(r.class_prob, (int)M, (int)c.gam.size()),
         Rcpp::_["block_prob"] = rec_mat(r.zprob, nb, (int)r.ce_mean.size()),
         Rcpp::_["resid"] = [&]() {
