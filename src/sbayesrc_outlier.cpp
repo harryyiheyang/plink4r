@@ -1,7 +1,6 @@
 // SBayesRC with SuSiE-defined outliers removed as fixed effects (top layer; a copy of sbayesrc_noiseadapt.cpp, edited).
-// [PI 07:31, 08:02, 14:58] The prior shares of all classes are estimated as in sbayesrc from pi0; sigma2 is fixed at its
-// start h2_start / (M sum pi0 gam) (h2_start: the gcorreml h2 net of the outliers); the SBayesRC cutoff chain is kept;
-// only the e weights get the one-step adjustment.
+// [PI 17:13, 17:16] The prior shares are held at pi0; sigma2 starts at h2_start / (M sum pi0 gam) (h2_start: the gcorreml
+// h2 net of the outliers) and is drawn; the SBayesRC cutoff chain is kept; only the e weights get the one-step adjustment.
 // [PI 2026-12-19 04:45, 05:01] Before the chain: SuSiE (IBSS, susie_L single effects per window, prior variance of
 // each by Brent / golden section on log V) on windows of susie_width SNPs around the top |z| SNPs (non-overlapping,
 // inside the SNP's block), in the whitened coordinates w = Lambda^-1/2 U' bhat with noise susie_e / n per direction
@@ -683,7 +682,7 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       ssb += ssbs[b];
     }
     // sigma^2 and SAEM M-step for theta
-    // [PI 14:58] sigma2 is not drawn: it stays at its start, h2_start / (M sum_k pi0_k gam_k)
+    s2 = (ssb + c.nu * s2) / rng.chisq(nnz + c.nu);  // [PI 17:14] sigma2 drawn, started from h2_start
     const double a = (it <= burn || first) ? 1.0 : 1.0 / (it - burn + 1);
     first = false;
     const bool slopes_on = it > c.slope_start || has_init;
@@ -728,7 +727,8 @@ FitOut fit(const std::vector<Block16>& P, const std::vector<int64_t>& off, const
       }
       if (sk && it > c.slope_start) sk->update(std::vector<double>(tk + 1, tk + q));
     }
-    // [PI 07:31, 14:58] the prior shares of all classes are estimated as in sbayesrc (the update above), from pi0
+    // [PI 17:13, 17:16] the prior shares are held at pi0 (the prior is not updated; each SNP's class posterior is)
+    for (int l = 0; l < L; ++l) th[(size_t)l * q] = th0[l];
     // noise step: residual of this draw on the unscaled data, r_t = (rc / cc) / s_t, then (e, tau2) | r and the new
     // scaling (cc, c2, rc = cc s r, d)
     if (c.noise_every > 0 && it % c.noise_every == 0) {
