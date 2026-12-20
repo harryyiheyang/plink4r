@@ -117,12 +117,16 @@ sbayesrc_noisedelta <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_f
 #' @export
 sbayesrc_noisedelta_control <- function(..., noise_e = 1, noise_tau2 = 0,
                                        delta_grid = c(0, 0.07 * (1.2 / 0.07)^((0:8) / 8)), delta_weights = c(0.3, rep(0.7 / 9, 9)),
-                                       class_prob = FALSE,
+                                       class_prob = FALSE, e_grid = NULL, weights = NULL, tau2_grid = NULL, tau2_weights = NULL,
                                        noise_every = 1L, e_floor = 1e-3, noise_seed = 11, resid_blocks = integer(0),
                                        h2_start = 0, adapt_from = 0.5, susie_L = 5L, susie_width = 3000L, susie_e = 1,
                                        susie_z = 5.45, susie_maxit = 100L, susie_tol = 1e-4, susie_V_lo = 1e-8, susie_V_hi = 1,
                                        cs_cover = 0.95, purity_min = 0.5, pratt_min = 0.005, gamma_ratio_max = 2,
                                        outlier_max = 10L, vg_start_mult = 1) {
+  # a list made by this function passed again (sbayesrc_noisedelta calls it on its control): its internal names win
+  if (!is.null(e_grid)) noise_e <- e_grid
+  if (!is.null(tau2_grid)) delta_grid <- tau2_grid
+  if (!is.null(tau2_weights)) delta_weights <- tau2_weights
   c(sbayesrc_control(...), list(e_grid = as.numeric(noise_e), weights = 1, noise_tau2 = as.numeric(noise_tau2),
                                 tau2_grid = as.numeric(delta_grid), tau2_weights = as.numeric(delta_weights),
                                 class_prob = isTRUE(class_prob),
