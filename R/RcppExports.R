@@ -173,6 +173,10 @@ sbayesrc_noisechain_cpp <- function(files, cross, blocks, keep, z, n, af, A, bin
     .Call(`_plink4r_sbayesrc_noisechain_cpp`, files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
 
+sbayesrc_noisedelta_cpp <- function(files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
+    .Call(`_plink4r_sbayesrc_noisedelta_cpp`, files, cross, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
+}
+
 sbayesrc_noisegrid_cpp <- function(files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads) {
     .Call(`_plink4r_sbayesrc_noisegrid_cpp`, files, blocks, keep, z, n, af, A, bin_file, bin_start, n_panel, control, replay, threads)
 }
