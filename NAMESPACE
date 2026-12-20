@@ -6,7 +6,7 @@ export(geno_file, geno_subset, geno_harmonise, geno_missing, geno_merge, geno_gr
 export(geno_haplotype)
 export(geno_score, geno_score_para, geno_open, geno_read, geno_crossprod, geno_multiply, geno_wcrossprod, geno_wcrossprod_bin, geno_cor)
 export(plink4r_resources)
-export(viprs, viprs_control, viprs_annot, viprs_annot_control, partprs, partprs_control, mixpart, mixpart_control, sbayesrc, sbayesrc_control, sbayesrc_multi, viprs_noise, viprs_noise_control, sbayesrc_noise, sbayesrc_noise_control, sbayesrc_noisemix, sbayesrc_noisemix_control, sbayesrc_noisescale, sbayesrc_noisescale_control, sbayesrc_noisegrid, sbayesrc_noisegrid_control, sbayesrc_noisechain, sbayesrc_noisechain_control, sbayesrc_noiseadapt, sbayesrc_noiseadapt_control, sbayesrc_outlier, sbayesrc_outlier_control, sbayesrc_anchor, sbayesrc_anchor_control)
+export(viprs, viprs_control, viprs_annot, viprs_annot_control, partprs, partprs_control, mixpart, mixpart_control, sbayesrc, sbayesrc_control, sbayesrc_multi, viprs_noise, viprs_noise_control, sbayesrc_noise, sbayesrc_noise_control, sbayesrc_noisemix, sbayesrc_noisemix_control, sbayesrc_noisescale, sbayesrc_noisescale_control, sbayesrc_noisegrid, sbayesrc_noisegrid_control, sbayesrc_noisechain, sbayesrc_noisechain_control, sbayesrc_noiseadapt, sbayesrc_noiseadapt_control, sbayesrc_outlier, sbayesrc_outlier_control, sbayesrc_noisedelta, sbayesrc_noisedelta_control, sbayesrc_anchor, sbayesrc_anchor_control)
 export(gwas, gxe, xqtl)
 export(reml_tau, reml_tau_para)
 export(ld_bins, sldsc_univ, sldsc_multi)
