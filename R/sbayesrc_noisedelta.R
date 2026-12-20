@@ -98,7 +98,9 @@ sbayesrc_noisedelta <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_f
 #'
 #' [sbayesrc_control()] (`ve` is not used; `gam` and `pi0` set the classes of the beta prior) plus the noise model.
 #' @param ... arguments of [sbayesrc_control()].
-#' @param noise_e,noise_tau2 the global e and tau2 of the noise.
+#' @param noise_e,e_weights the e levels of the noise and their prior weights (one level: a global e; several: e_b drawn
+#'   per block with delta_b, [PI 12-20 07:02] 8 x 4).
+#' @param noise_tau2 the global tau2 of the noise.
 #' @param delta_grid,delta_weights the grid of delta_b and its prior weights (normalised).
 #' @param class_prob record the posterior probability of every class of the beta prior per SNP (mean after burn-in;
 #'   attribute `class_prob`, SNPs x classes).
@@ -115,7 +117,7 @@ sbayesrc_noisedelta <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_f
 #' @param resid_blocks block ids whose standardised squared residual per kept eigen direction is recorded.
 #' @return a list.
 #' @export
-sbayesrc_noisedelta_control <- function(..., noise_e = 1, noise_tau2 = 0,
+sbayesrc_noisedelta_control <- function(..., noise_e = 1, e_weights = rep(1, length(noise_e)), noise_tau2 = 0,
                                        delta_grid = c(0, 0.07 * (1.2 / 0.07)^((0:8) / 8)), delta_weights = c(0.3, rep(0.7 / 9, 9)),
                                        class_prob = FALSE, e_grid = NULL, weights = NULL, tau2_grid = NULL, tau2_weights = NULL,
                                        noise_every = 1L, e_floor = 1e-3, noise_seed = 11, resid_blocks = integer(0),
@@ -125,9 +127,10 @@ sbayesrc_noisedelta_control <- function(..., noise_e = 1, noise_tau2 = 0,
                                        outlier_max = 10L, vg_start_mult = 1) {
   # a list made by this function passed again (sbayesrc_noisedelta calls it on its control): its internal names win
   if (!is.null(e_grid)) noise_e <- e_grid
+  if (!is.null(weights)) e_weights <- weights
   if (!is.null(tau2_grid)) delta_grid <- tau2_grid
   if (!is.null(tau2_weights)) delta_weights <- tau2_weights
-  c(sbayesrc_control(...), list(e_grid = as.numeric(noise_e), weights = 1, noise_tau2 = as.numeric(noise_tau2),
+  c(sbayesrc_control(...), list(e_grid = as.numeric(noise_e), weights = as.numeric(e_weights), noise_tau2 = as.numeric(noise_tau2),
                                 tau2_grid = as.numeric(delta_grid), tau2_weights = as.numeric(delta_weights),
                                 class_prob = isTRUE(class_prob),
                                 noise_every = as.integer(noise_every), e_floor = as.numeric(e_floor),
