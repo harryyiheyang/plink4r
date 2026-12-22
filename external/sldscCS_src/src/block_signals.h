@@ -5,7 +5,7 @@
 // The LD shape of one block from up to max_signals SNPs.
 //   selection: the largest |Z|, then repeatedly the largest conditional |Z|
 //     (z_j - sqrt(N_j) R_jS b) / sqrt(1 - R_jS R_SS^-1 R_Sj),  b = R_SS^-1 (z_S / sqrt(N_S)),
-//     while it passes p_signal and keeps conditional variance above min_cond_var;
+//     while its square, relative to expected (Z^2 from noise and polygenic background), passes p_signal and keeps conditional variance above min_cond_var;
 //   shape: r = R_.S b / sqrt(b' R_SS b), so that d = r^2 carries slope u = b' R_SS b,
 //     the joint h2 of the signals, cross terms included. One SNP gives r = R_.s.
 namespace scs {
@@ -16,7 +16,8 @@ struct Signals {
 };
 // column(k) returns the signed LD of every panel SNP with panel SNP k.
 template<class Column>
-Signals block_signals(const std::vector<double>& z,const std::vector<double>& N,const std::vector<int>& pos,
+Signals block_signals(const std::vector<double>& z,const std::vector<double>& N,
+                      const std::vector<double>& expected,const std::vector<int>& pos,
                       int first,Column column,const Control& ctl) {
   const int n=z.size();
   const double cut=R::qchisq(ctl.p_signal,1,0,0);
@@ -38,7 +39,7 @@ Signals block_signals(const std::vector<double>& z,const std::vector<double>& N,
       V rj=R.row(pos[j]).transpose();
       const double v=1-rj.dot(inv*rj);
       if(v<ctl.min_cond_var) continue;
-      const double e=z[j]-std::sqrt(N[j])*fit[pos[j]],t=e*e/v;
+      const double e=z[j]-std::sqrt(N[j])*fit[pos[j]],t=e*e/(v*expected[j]);
       if(t>best) { best=t; pick=j; }
     }
     if(pick<0) break;

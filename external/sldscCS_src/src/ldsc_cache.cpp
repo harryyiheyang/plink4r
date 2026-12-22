@@ -100,7 +100,9 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
         // signed LD shape of the block's signals; column s of R is U (lambda .* U[s,:])
         std::vector<double> zb(rows.zsign.begin()+from,rows.zsign.begin()+end),Nb(rows.N.begin()+from,rows.N.begin()+end);
         std::vector<int> pos(nr); for(int j=from;j<end;j++) pos[j-from]=pidx[rows.ref[j]];
-        const auto sg=block_signals(zb,Nb,pos,best-from,[&](int t)->M {
+        // expected Z^2 without a signal: noise 1 plus the polygenic background at the pilot h2
+        std::vector<double> ez(nr); for(int j=from;j<end;j++) ez[j-from]=1+rows.N[j]*std::max(0.0,h)*l[0].get(rows.ref[j])/ref.m;
+        const auto sg=block_signals(zb,Nb,ez,pos,best-from,[&](int t)->M {
           Eigen::VectorXf a=ld.lambda.cwiseProduct(ld.U.row(t).transpose());
           return (ld.U*a).cast<double>();
         },ctl);
