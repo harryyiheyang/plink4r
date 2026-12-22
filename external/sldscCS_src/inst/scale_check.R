@@ -1,0 +1,29 @@
+library(sldscCS)
+library(data.table)
+setDTthreads(2)
+set.seed(1208)
+n=6487544L
+B=1292L
+p=10L
+block=rep(1:B,length.out=n);block=sort(block)
+ld=data.table(Block=block)
+ld[,Index:=seq_len(.N)-1L,by=Block]
+ld[,L2:=runif(.N,1,12)]
+N=4e5
+b=runif(B)
+tauc=c(.24,.08,.03,rep(0,7))/n
+mu=1.02+N*.15/n*ld$L2
+for(k in 1:p){
+  pr=runif(B,.015,.25)
+  a=as.integer(runif(n)<pr[block])
+  x=a+(ld$L2-1)*(.8*pr[block]+.2*runif(n))
+  set(ld,j=paste0('A_c',k),value=a)
+  set(ld,j=paste0('L2_c',k),value=x)
+  prop=as.numeric(rowsum(a,block))/tabulate(block)
+  mu=mu+tauc[k]*N*(x+2*(prop[block]-mean(a)))
+}
+g=data.table(Block=ld$Block,Index=ld$Index,N=N,Z=rnorm(n)*sqrt(mu))
+rm(mu,a,x,prop,pr,block)
+gc()
+print(system.time(f <- ldsc_strat_cs(g,ld)))
+print(f[5:12]);print(f$qc);print(f$Parameter_summary);print(gc())

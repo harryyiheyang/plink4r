@@ -1,0 +1,7 @@
+useDynLib(sldscCS, .registration = TRUE)
+importFrom(Rcpp, evalCpp)
+import(data.table)
+export(ldsc_strat_cs)
+export(ldsc_cs_control)
+export(ldsc_cs_prepare)
+export(ldsc_cs_refit)

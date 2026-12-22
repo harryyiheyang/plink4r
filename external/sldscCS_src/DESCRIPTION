@@ -1,0 +1,16 @@
+Package: sldscCS
+Type: Package
+Title: Shared Annotation Effects in Stratified LD Score Regression
+Version: 0.2.1
+Author: OpenAI
+Maintainer: Local build <local@example.invalid>
+Description: Fits a shared annotation effect in the LD score and block
+    intercept terms. Provides variational continuous shrinkage with
+    profiled restricted likelihood, one-pass LD profiles and block-level diagnostics.
+License: file LICENSE
+Encoding: UTF-8
+Imports: Rcpp, data.table
+LinkingTo: Rcpp, RcppEigen
+NeedsCompilation: yes
+Suggests: arrow
+Packaged: 2026-12-22 01:04:14 UTC; agent
