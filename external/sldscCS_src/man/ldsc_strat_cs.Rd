@@ -53,6 +53,8 @@ returns tau and its SE in the original per-SNP units.
 Standard errors: the coefficient functionals use an LD-block CR0 sandwich; the direct part of the block
 slopes and its covariance with the coefficients use the Gaussian second-moment identity with the signed
 LD profile, from statistics computed once in \code{ldsc_cs_prepare}. See inst/SE_NOTE.md.
+The SE of the local heritability (Block_deviation, Local_SE) is not well calibrated: in simulations with
+3 or 8 loci it was about six times too small. Treat it as indicative only.
 }
 \value{A list with Parameter_summary, H2_summary (Total, Background, Baseline, annotations, Block_deviation),
 Annotation_summary, Block_summary (Lead_index, Lead_absZ, Local_h2, Local_SE, Fraction), lambda, Vg, sigma2,

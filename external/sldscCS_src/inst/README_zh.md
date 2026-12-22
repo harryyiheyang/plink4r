@@ -1,9 +1,9 @@
-# sldscCS 0.2.2
+# sldscCS 0.2.2.1
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen。读取 Parquet 时需要 arrow。该独立包不修改 plink4r。
 
 ```r
-install.packages("sldscCS_0.2.2.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.2.1.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 一次读 LD
 fit   <- ldsc_cs_refit(cache, sparsity=3)                                   # < 1 秒，可反复
@@ -46,6 +46,7 @@ refit、jackknife、EM、REML 读 LD 的次数为零。
 - 块偏离 u_b 的直接部分与其同 β̂ 的协方差：高斯二阶矩恒等式 Cov(Z_i²,Z_j²) = 2Σ_ij² + 4μ_iμ_jΣ_ij，Σ = aR + √N R D R √N（参考 LD、残差尺度 a、随机多基因背景 D = diag(v_j)），μ = r√(N u_b)（signed LD）。非中心统计量 O(m_bK_b) 在 prepare 一次算出。
 - 不再使用 Σû_b²（0.2.1 查明的 4 倍膨胀来源）。
 - `se_decomposition` 给出 var_background、var_local、cov_background_local 和 cr0/非中心/中心分量；`H2_summary` 的 SE 为各泛函的完整 SE；`Block_summary$Local_SE` 为各块直接部分的 SE。
+- **局部 SE 不准，仅供参考**：`H2_summary` 的 Block_deviation SE 与 `Block_summary$Local_SE` 在本地 3 个和 8 个位点的模拟里低估约 6 倍（SE_NOTE.md 第 6 节）。
 - 推导、近似与本地模拟校准见 inst/SE_NOTE.md。
 
 ## 控制参数（ldsc_cs_control）

@@ -155,7 +155,8 @@ struct Variance {
     Parts out; out.cr0=i1.dot(i2);
     if(!x.with_ld) return out;
     V th1(k+1),th2(k+1),tu1=V::Zero(k+1),tu2=V::Zero(k+1);
-    for(int b=0;b<B;b++)if(x.sc[b]>0 && f.frac[b]>0) {
+    // Only blocks with a direct u weight contribute; skipping the rest is exact.
+    for(int b=0;b<B;b++)if(x.sc[b]>0 && f.frac[b]>0 && (f1.w[b]!=0 || f2.w[b]!=0)) {
       double fs=f.frac[b]*x.sc[b];
       th1<<ic1,-fs*U.row(b).dot(ic1); th2<<ic2,-fs*U.row(b).dot(ic2);
       tu1[k]=f1.w[b]*fs*x.sc[b]; tu2[k]=f2.w[b]*fs*x.sc[b];
