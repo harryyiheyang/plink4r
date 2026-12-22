@@ -16,30 +16,39 @@
 #' @param ld_floor smallest r^2 with the lead SNP for a SNP to enter the central
 #'   SE statistic CT_b (the non-central statistic uses every SNP).
 #' @param threads OpenMP threads for the LD pass of ldsc_cs_prepare; 0 = all available.
+#' @param n_start,p_start blocks that may start unshrunk: the n_start largest lead
+#'   |Z| that are also significant at p_start beyond the fitted background.
+#' @param open_start prior precision of an unshrunk start relative to kappa^2.
+#' @param max_pass,tol_pass passes that re-estimate the block residual scales and
+#'   starts, and the tolerance on their log change; max_pass = 1 is the plain fit.
+#' @param quad_grid quadrature points of the CS posterior mean of a residual scale.
 #' @export
 ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
                             tol = 1e-5, tol_local = 1e-5,
                             opt_tol = 1e-7, rank_tol = 1e-12, relax = 1,
                             log_grid = 25L, log_range = 28, weight_intercept = 1,
-                            chunk = 4096L, ld_floor = 0.01, threads = 0L) {
+                            chunk = 4096L, ld_floor = 0.01, threads = 0L,
+                            n_start = 13L, p_start = 5e-8, open_start = 1e-3,
+                            max_pass = 30L, tol_pass = 1e-3, quad_grid = 400L) {
   ans <- as.list(environment())
-  for (nm in setdiff(names(ans),c("ld_floor","threads"))) {
+  for (nm in setdiff(names(ans),c("ld_floor","threads","n_start"))) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x <= 0)
       stop(nm, " must be a positive finite scalar", call. = FALSE)
   }
-  for (nm in c("ld_floor","threads")) {
+  for (nm in c("ld_floor","threads","n_start")) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x < 0)
       stop(nm, " must be a nonnegative finite scalar", call. = FALSE)
   }
-  for (nm in c("min_iter","max_iter","log_grid","chunk","threads")) {
+  for (nm in c("min_iter","max_iter","log_grid","chunk","threads","n_start","max_pass","quad_grid")) {
     x <- ans[[nm]]
     if (x > .Machine$integer.max || x != floor(x)) stop(nm, " must be an integer", call. = FALSE)
     ans[[nm]] <- as.integer(x)
   }
   if (min_iter>max_iter) stop("min_iter must not exceed max_iter", call. = FALSE)
-  if (log_grid<5 || relax>1 || opt_tol>=0.1 || rank_tol>=1 || log_range>=300 || ld_floor>=1)
+  if (log_grid<5 || relax>1 || opt_tol>=0.1 || rank_tol>=1 || log_range>=300 || ld_floor>=1 ||
+      p_start>=1 || open_start>=1 || quad_grid<50)
     stop("Invalid optimization controls", call. = FALSE)
   ans
 }
@@ -175,14 +184,14 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir = NULL, z_max = Inf, h2_init =
   raw$timing$cpp_total <- proc.time()[["elapsed"]]-t1
   settings <- list(z_max=z_max,h2_init=h2_init,n_reweight=n_reweight,control=control,
                    thresh=if (with_ld) thresh else NULL, M=nrow(ld))
-  structure(list(version=3L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
+  structure(list(version=4L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
                  timing=raw$timing),class="sldsc_cs_cache")
 }
 
 #' Refit from a cache: no GWAS, LD score or eigen file is read
 #' @export
 ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
-  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,3L) ||
+  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,4L) ||
       !is.list(cache$stats) || length(cache$ids)!=cache$stats$B || length(cache$annotations)!=cache$stats$p)
     stop("Supply an intact cache from ldsc_cs_prepare() of this version.",call.=FALSE)
   if (!is.numeric(sparsity) || length(sparsity)!=1L || !is.finite(sparsity) ||
@@ -231,6 +240,8 @@ ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
     blocks$Local_h2 <- fit$u
     blocks$Local_SE <- ifelse(active,fit$u_se,NA_real_)
     blocks$Fraction <- ifelse(active,fit$fraction,NA_real_)
+    blocks$Residual_scale <- ifelse(active,fit$residual_scale,NA_real_)
+    blocks$Open_start <- fit$start>0
     htab <- rbind(htab,data.frame(Category="Block_deviation",Estimate=fit$local_h2,SE=fit$local_se))
   }
   jk <- fit$jackknife
@@ -253,7 +264,7 @@ ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
   list(Parameter_summary=params, H2_summary=htab, Annotation_summary=annotations,
        Block_summary=blocks, lambda=fit$lambda, Vg=fit$Vg, sigma2=fit$sigma2,
        total_h2=fit$h2, background_h2=fit$background_h2, local_h2=fit$local_h2,
-       status=fit$status, converged=identical(fit$status,"converged"), iter=fit$iter,
+       status=fit$status, converged=identical(fit$status,"converged"), iter=fit$iter, passes=fit$passes,
        local_change=fit$change, history=as.data.frame(fit$history), qc=qc,
        n_truncated=fit$n_truncated, kappa=fit$kappa, pilot_h2=fit$pilot_h2,
        SE_method=paste("Background: LD-block CR0 sandwich.",

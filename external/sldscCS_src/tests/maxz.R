@@ -27,10 +27,10 @@ make_panel<-function(dir){
 }
 path<-tempfile(); pan<-make_panel(path); DD<-pan$DD
 cache<-ldsc_cs_prepare(g,ld,path,n_reweight=0)
-fit<-ldsc_cs_refit(cache,sparsity=1)
+fit<-ldsc_cs_refit(cache,sparsity=1,control=list(max_pass=1L))   # one residual variance; the full model is checked below
 stopifnot(fit$converged, fit$timing$refit<1)
 check_near<-function(x,y,tol=1e-6){ er<-max(abs(x-y)); stopifnot(length(x)==length(y),is.finite(er),er<tol) }
-shuffled<-ldsc_strat_cs(g[sample(n),],ld[sample(n),],n_reweight=0,ld_dir=path,sparsity=1)
+shuffled<-ldsc_strat_cs(g[sample(n),],ld[sample(n),],n_reweight=0,ld_dir=path,sparsity=1,control=list(max_pass=1L))
 check_near(fit$Parameter_summary$Estimate,shuffled$Parameter_summary$Estimate)
 check_near(fit$Block_summary$Local_h2,shuffled$Block_summary$Local_h2)
 two<-ldsc_cs_prepare(g,ld,path,n_reweight=0,control=list(threads=2L))
@@ -73,7 +73,7 @@ check_near(unpack(cache$stats$nc[b,],k1)/max(abs(NCd)),NCd/max(abs(NCd)),1e-6)
 cc<-W*r^2/Nn; keep<-r^2>=0.01
 check_near(cache$stats$ct[b]/sum(outer(cc[keep],cc[keep])*R[keep,keep]^2),1,1e-6)
 # Deletion refit equals a fit on the reduced GWAS with the sparsity odds held.
-outside<-suppressWarnings(ldsc_strat_cs(g[d$b!=2,],ld,n_reweight=0,ld_dir=path,sparsity=(B-1)/B))
+outside<-suppressWarnings(ldsc_strat_cs(g[d$b!=2,],ld,n_reweight=0,ld_dir=path,sparsity=(B-1)/B,control=list(max_pass=1L)))
 gg<-g[-1,];gg$Z[2:3]<-c(-80,80)
 ca<-ldsc_cs_prepare(gg,ld,path,n_reweight=0,z_max=3)
 stopifnot(ca$stats$lead[1]==2L,ca$stats$absZ[1]==80,ca$stats$truncated==2)
@@ -84,7 +84,7 @@ reject(ldsc_cs_prepare(g,transform(ld,Index=Index+1),path))
 reject(ldsc_cs_prepare(g,ld,path,thresh=2))
 file<-tempfile();saveRDS(cache,file)
 unlink(path,recursive=TRUE)
-jk<-ldsc_cs_refit(readRDS(file),sparsity=1,jackknife=TRUE)
+jk<-ldsc_cs_refit(readRDS(file),sparsity=1,jackknife=TRUE,control=list(max_pass=1L))
 stopifnot(jk$converged,jk$jackknife$status[2]=="converged",outside$converged)
 check_near(jk$jackknife$estimates[2,1:(p+2)],outside$Parameter_summary$Estimate)
 check_near(jk$jackknife$estimates[2,"h2"],outside$total_h2)
@@ -93,7 +93,7 @@ unlink(file)
 # Stopping rule: at least min_iter sweeps, then outer and inner changes both below tolerance.
 path2<-tempfile(); invisible(make_panel(path2))
 ctl<-ldsc_cs_control(); stopifnot(ctl$min_iter==30L,ctl$tol==1e-5,ctl$tol_local==1e-5)
-fs<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1); hs<-fs$history
+fs<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1,control=list(max_pass=1L)); hs<-fs$history
 ok<-seq_len(nrow(hs))>=30L & hs$outer_change<1e-5 & hs$local_change<1e-5
 stopifnot(fs$converged,which(ok)[1]==fs$iter)
 stopifnot(ldsc_strat_cs(g,ld,ld_dir=path2,control=list(tol=1,tol_local=1))$iter==30L)
@@ -102,7 +102,7 @@ reject(ldsc_strat_cs(g,ld,ld_dir=path2,control=list(max_iter=10L)))
 ref<-Sys.getenv("SLDSCCS_REF021")
 if (nzchar(ref) && file.exists(ref)) {
   r0<-readRDS(ref)   # 0.2.1, gamma_fixed = 0, tol = 1e-9
-  f9<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1,control=list(tol=1e-9,tol_local=1e-9))
+  f9<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1,control=list(tol=1e-9,tol_local=1e-9,max_pass=1L))
   check_near(r0$coef,f9$Parameter_summary$Estimate,1e-9)
   check_near(r0$u,f9$Block_summary$Local_h2,1e-9)
   check_near(r0$h2,f9$total_h2,1e-9)
@@ -110,5 +110,20 @@ if (nzchar(ref) && file.exists(ref)) {
   check_near(r0$enrich,f9$Annotation_summary$Enrichment,1e-7)
   cat("0.2.1 (gamma = 0) equivalence passed.\n")
 }
+# Block residual scales and starts: one block with a large misfit, one clear locus.
+g3<-g; ix<-which(d$b==5); g3$Z[ix]<-c(60,-3,55,2,58,-1,40); jx<-which(d$b==9); g3$Z[jx]<-sqrt(g3$Z[jx]^2+2500*DD[jx,9])
+D3<-matrix(0,n,B); for(b in 1:B){ i3<-which(d$b==b); D3[i3,b]<-pan$RR[[b]][,which.max(abs(g3$Z[i3]))]^2 }
+c3<-ldsc_cs_prepare(g3,ld,path2,n_reweight=0); f3<-ldsc_cs_refit(c3,sparsity=1,control=list(tol_pass=1e-6)); bs<-f3$Block_summary
+print(data.frame(scale=round(bs$Residual_scale,3),start=bs$Open_start,fraction=round(bs$Fraction,4))); cat("passes",f3$passes,f3$status,"\n")
+stopifnot(f3$converged,which.max(bs$Residual_scale)==5,all(bs$Residual_scale>=1),sum(bs$Open_start)<=13)
+w3<-d$wt/bs$Residual_scale[d$b]; y3<-g3$Z^2/g3$N; X3<-cbind(1/g3$N,d$L[,1]/Mref,d$L[,-1]/Mref,D3); s3<-colSums(D3^2*w3)
+P3<-c(0,0,f3$lambda*f3$Annotation_summary$Variance*f3$Annotation_summary$E_inv_psi,s3*(1/bs$Fraction-1))
+H3<-crossprod(X3,X3*w3)+diag(P3); q3<-1/sqrt(diag(H3)); b3<-drop((chol2inv(chol(H3*outer(q3,q3)))*outer(q3,q3))%*%crossprod(X3,w3*y3))
+check_near(b3[1:(p+2)]*c(1,rep(1/Mref,p+1)),f3$Parameter_summary$Estimate); check_near(tail(b3,B)/max(abs(b3)),bs$Local_h2/max(abs(b3)))
+# Residual scales against a direct integral of the CS posterior mean at the fitted residuals.
+rb<-as.numeric(tapply(d$wt*(y3-drop(X3%*%b3))^2,d$b,mean)); x3<-log(rb)-median(log(rb)); mad3<-mad(x3); k3<-f3$kappa^2
+fr3<-sapply(x3/mad3,function(z){ h<-function(l,num){ v<-1+k3*exp(l); exp(l-1.5*log1p(exp(l))-.5*log(v)-.5*z^2/v)*(if(num) k3*exp(l)/v else 1) }
+  integrate(h,-15,40,num=TRUE,subdivisions=5000,rel.tol=1e-8)$value/integrate(h,-15,40,num=FALSE,subdivisions=5000,rel.tol=1e-8)$value })
+check_near(log(bs$Residual_scale),pmax(0,x3)*fr3,5e-3)
 unlink(path2,recursive=TRUE)
 cat("Local-path dense, SE-statistic, cache, deletion and thread checks passed.\n")

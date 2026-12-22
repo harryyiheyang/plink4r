@@ -37,16 +37,17 @@ inline M invpd(const M& a, double tol, double* logdet=nullptr) {
 
 // Every tunable number lives in ldsc_cs_control() on the R side and here.
 struct Control {
-  double tol, tol_local, opt, rank, logrange, a, b, weight_a, relax, ld_floor;
-  int maxit, minit, nl, chunk, threads;
+  double tol, tol_local, opt, rank, logrange, a, b, weight_a, relax, ld_floor, p_start, open_start, tol_pass;
+  int maxit, minit, nl, chunk, threads, n_start, max_pass, quad;
   explicit Control(const Rcpp::List& s) :
     tol(s["tol"]),tol_local(s["tol_local"]),opt(s["opt_tol"]),rank(s["rank_tol"]),logrange(s["log_range"]),
     a(s["a_cs"]),b(s["b_cs"]),weight_a(s["weight_intercept"]),relax(s["relax"]),
-    ld_floor(s["ld_floor"]),maxit(s["max_iter"]),minit(s["min_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),
-    threads(s["threads"]) {
+    ld_floor(s["ld_floor"]),p_start(s["p_start"]),open_start(s["open_start"]),tol_pass(s["tol_pass"]),maxit(s["max_iter"]),minit(s["min_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),
+    threads(s["threads"]),n_start(s["n_start"]),max_pass(s["max_pass"]),quad(s["quad_grid"]) {
     ensure(tol>0 && tol_local>0 && opt>0 && opt<0.1 && rank>0 && rank<1 && logrange>0 && logrange<300 &&
            a>0 && b>0 && weight_a>0 && relax>0 && relax<=1 && ld_floor>=0 && ld_floor<1 &&
-           minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0,"Invalid control value.");
+           minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0 &&
+           p_start>0 && p_start<1 && open_start>0 && open_start<1 && tol_pass>0 && n_start>=0 && max_pass>0 && quad>=50,"Invalid control value.");
   }
   // Convergence between sweeps, after at least minit of them:
   //   outer  max(|dlog sigma2|, |dlog Vg|) < tol,

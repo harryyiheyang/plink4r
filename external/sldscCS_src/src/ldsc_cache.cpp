@@ -52,6 +52,7 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
   const double h=weights[n_reweight];
   double t_pilot=clock.lap();
 
+  V lead_n=V::Constant(nb,NA_REAL); M lead_ld=M::Constant(nb,p+1,NA_REAL);
   M gram=M::Zero(nb,psz),nc=M::Zero(nb,ncsz),load=M::Zero(nb,p);
   std::vector<M> pg(p+1,M::Zero(nb,ncsz));
   V count=V::Zero(nb),logw=V::Zero(nb),ct=V::Zero(nb),ctmass=V::Constant(nb,NA_REAL),
@@ -102,7 +103,8 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
         for(int j=from;j<end;j++) { double v=r[pidx[rows.ref[j]]]; d[j-from]=v*v; }
         ensure(std::all_of(d.begin(),d.end(),[](double v){return std::isfinite(v);}) && *std::max_element(d.begin(),d.end())>0,
                "Non-finite or empty LD profile.");
-        lead[b]=s; absz[b]=rows.zraw[best];
+        lead[b]=s; absz[b]=rows.zraw[best]; lead_n[b]=rows.N[best];
+        for(int c=0;c<=p;c++) lead_ld(b,c)=l[c].get(rows.ref[best])/ref.m;
         for(int c=0;c<p;c++) load(b,c)=ann[c].get(rows.ref[best]);
         // Non-central SE statistic: columns W x_j and W d_j, each times r_j / sqrt(N_j),
         // placed at the panel position of the row, then G = Lambda^{1/2} U' V.
@@ -165,7 +167,7 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
   out["m"]=m; out["p"]=p;out["B"]=nb;out["ata"]=ref.ata;out["refn"]=ref.refn;
   out["mean"]=ref.mean;out["var"]=ref.var;out["total"]=ref.total;out["binary"]=ref.binary;
   out["gram"]=gram;out["n"]=count;out["logw"]=logw.sum();out["truncated"]=rows.truncated;out["pilot_h2"]=weights;
-  out["with_ld"]=with_ld;out["lead"]=lead;out["absZ"]=absz;out["load"]=load;out["nc"]=nc;out["ct"]=ct;out["ct_mass"]=ctmass;
+  out["with_ld"]=with_ld;out["lead"]=lead;out["absZ"]=absz;out["load"]=load;out["lead_n"]=lead_n;out["lead_ld"]=lead_ld;out["nc"]=nc;out["ct"]=ct;out["ct_mass"]=ctmass;
   Rcpp::List pgl(p+1); for(int c=0;c<=p;c++) pgl[c]=pg[c];
   out["pg"]=pgl;
   out["timing"]=timing;

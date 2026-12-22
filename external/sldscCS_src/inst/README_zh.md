@@ -1,9 +1,9 @@
-# sldscCS 0.2.4
+# sldscCS 0.2.5
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen。读取 Parquet 时需要 arrow。该独立包不修改 plink4r。
 
 ```r
-install.packages("sldscCS_0.2.4.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.5.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 一次读 LD
 fit   <- ldsc_cs_refit(cache, sparsity=3)                                   # < 1 秒，可反复
@@ -23,6 +23,9 @@ fit$timing      # prepare 各阶段与 refit 的耗时
 - τ：每个注释一个 gamma-gamma 连续收缩（CS）局部尺度，共用一个 Vg。
 - u_b：每个 LD block 一个独立 CS 随机斜率，d_b = r_b∘r_b，r_b = U_b Λ_b U_b[s_b,:]ᵀ，s_b 为块内原始 |Z| 最大的 SNP。先验尺度 σ²κ²ψ_b/(d_bᵀW_bd_b)，κ = sparsity/(B − sparsity)。
 - REML 只优化一个方差比 λ̃（log 尺度），残差方差解析 profile。
+- 残差：Var(ε_j) = σ² φ_b / W_j，φ_b ≥ 1。对 x_b = log(块平均加权残差平方) − 中位数，设 x_b ~ N(δ_b, s²)、s = MAD、δ_b 用同一 sparsity 的 CS 先验，log φ_b 取 δ_b 的后验均值（只取正偏离）。普通块 φ_b ≈ 1，GPT 这类块自己承担残差，不再抬高全局 σ²。
+- 起点：lead |Z| 最大的 n_start = 13 个块中，Z² / (截距 + N·L'τ) 仍达 p_start = 5e-8 的从"不收缩"开始，其余从强收缩开始。
+- 拟合分多轮（max_pass 30）：每轮用上一轮的拟合更新 φ_b 和起点再拟合，φ_b 的 log 变化 < tol_pass（1e-3）且起点不变时停。max_pass = 1 即 0.2.4 的单一残差方差模型。只在给了 ld_dir 时启用。
 - 收敛：至少 min_iter = 30 次迭代，且外层 max(|Δlog Vg|, |Δlog σ²|) < tol（1e-5）、内层所有局部 CS 尺度的最大 |Δlog| < tol_local（1e-5）同时满足；上限 max_iter = 2000。内层看 log 变化，因为尚未打开的 block 局部 h² 接近 0，外层看不到它。λ̃ 碰到搜索上界时 status = "zero_variance"（注释方差为 0），块斜率照常拟合。history 的 local_change、outer_change 为两层的变化量。
 
 0.2.1 中的 γ、Q、gamma_fixed、角度搜索及其输出已全部删除。0.2.1 固定 γ=0 的结果与 0.2.2 数值相同（tests/maxz.R 对照到 1e-9）。
@@ -51,7 +54,7 @@ refit、jackknife、EM、REML 读 LD 的次数为零。
 
 ## 控制参数（ldsc_cs_control）
 
-a_cs, b_cs, min_iter, max_iter, tol, tol_local, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部）。改 weight_intercept 或 ld_floor 需重建缓存。
+a_cs, b_cs, min_iter, max_iter, tol, tol_local, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部）, n_start, p_start, open_start, max_pass, tol_pass, quad_grid。改 weight_intercept 或 ld_floor 需重建缓存。
 
 ## 文件
 

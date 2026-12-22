@@ -21,7 +21,9 @@ ldsc_cs_control(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
                 tol = 1e-5, tol_local = 1e-5,
                 opt_tol = 1e-7, rank_tol = 1e-12, relax = 1,
                 log_grid = 25L, log_range = 28, weight_intercept = 1,
-                chunk = 4096L, ld_floor = 0.01, threads = 0L)
+                chunk = 4096L, ld_floor = 0.01, threads = 0L,
+                n_start = 13L, p_start = 5e-8, open_start = 1e-3,
+                max_pass = 30L, tol_pass = 1e-3, quad_grid = 400L)
 }
 \arguments{
   \item{gwas}{Table with finite Z, positive N, Block, Index. Invalid Z and N are removed.}
@@ -43,6 +45,11 @@ ldsc_cs_control(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
   \item{rank_tol, relax, chunk}{Numerical safeguards, damping of the local updates, streaming chunk.}
   \item{weight_intercept}{Intercept inside the S-LDSC weights.}
   \item{ld_floor}{Smallest r^2 with the lead SNP for a SNP to enter the central SE statistic.}
+  \item{n_start, p_start, open_start}{Blocks that may start unshrunk: the \code{n_start} largest lead |Z| that are also
+    significant at \code{p_start} beyond the fitted intercept and background, and the relative prior precision of that start.}
+  \item{max_pass, tol_pass}{Passes that re-estimate the block residual scales and starts, and the tolerance on their log change.
+    \code{max_pass = 1} is the plain fit with one residual variance.}
+  \item{quad_grid}{Quadrature points of the CS posterior mean of a block residual scale.}
   \item{threads}{OpenMP threads for the LD pass; 0 uses all available.}
 }
 \details{
