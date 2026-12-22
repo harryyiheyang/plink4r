@@ -68,12 +68,12 @@ struct Panel {
 
 // Regression rows, copied out of R objects so that OpenMP threads never touch R.
 struct Rows {
-  std::vector<double> z,zraw,N; // |Z| capped for the response, raw |Z| for lead selection, and N
+  std::vector<double> z,zraw,zsign,N; // |Z| capped for the response, raw |Z| for lead selection, and N
   std::vector<int> ref;        // 0-based reference row of each regression row
   std::vector<int> start;      // B+1 offsets: rows of block b are [start[b], start[b+1])
   int n=0,truncated=0;
   Rows(const Rcpp::NumericVector& zz,const Rcpp::NumericVector& NN,const Rcpp::IntegerVector& index,
-       const std::vector<int>& rb,int B,double zmax) : z(zz.size()),zraw(zz.size()),N(zz.size()),ref(zz.size()),start(B+1,0),n(zz.size()) {
+       const std::vector<int>& rb,int B,double zmax) : z(zz.size()),zraw(zz.size()),zsign(zz.size()),N(zz.size()),ref(zz.size()),start(B+1,0),n(zz.size()) {
     int last=-1;
     for(int j=0;j<n;j++) {
       ensure(index[j]>=1 && index[j]<=int(rb.size()) && std::isfinite(zz[j]) && std::isfinite(NN[j]) && NN[j]>0,"Invalid regression row.");
@@ -82,7 +82,7 @@ struct Rows {
       ensure(b>=last,"GWAS rows need to be grouped in increasing block order.");
       if(b>last) { for(int t=last+1;t<=b;t++) start[t]=j; last=b; }
       double a=std::abs(zz[j]);
-      zraw[j]=a;
+      zraw[j]=a; zsign[j]=zz[j];
       if(a>zmax) { a=zmax; truncated++; }
       z[j]=a; N[j]=NN[j];
     }

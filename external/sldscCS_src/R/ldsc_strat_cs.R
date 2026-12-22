@@ -16,6 +16,9 @@
 #' @param ld_floor smallest r^2 with the lead SNP for a SNP to enter the central
 #'   SE statistic CT_b (the non-central statistic uses every SNP).
 #' @param threads OpenMP threads for the LD pass of ldsc_cs_prepare; 0 = all available.
+#' @param max_signals,p_signal,min_cond_var SNPs that build the LD shape of a block:
+#'   the largest |Z|, then up to max_signals in total by conditional |Z| at p_signal,
+#'   skipping SNPs whose variance given the chosen ones is below min_cond_var.
 #' @param n_start,p_start blocks that may start unshrunk: the n_start largest lead
 #'   |Z| that are also significant at p_start beyond the fitted background.
 #' @param open_start prior precision of an unshrunk start relative to kappa^2.
@@ -29,7 +32,8 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
                             log_grid = 25L, log_range = 28, weight_intercept = 1,
                             chunk = 4096L, ld_floor = 0.01, threads = 0L,
                             n_start = 13L, p_start = 5e-8, open_start = 1e-3,
-                            max_pass = 30L, tol_pass = 1e-3, quad_grid = 400L) {
+                            max_pass = 30L, tol_pass = 1e-3, quad_grid = 400L,
+                            max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1) {
   ans <- as.list(environment())
   for (nm in setdiff(names(ans),c("ld_floor","threads","n_start"))) {
     x <- ans[[nm]]
@@ -41,14 +45,15 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x < 0)
       stop(nm, " must be a nonnegative finite scalar", call. = FALSE)
   }
-  for (nm in c("min_iter","max_iter","log_grid","chunk","threads","n_start","max_pass","quad_grid")) {
+  for (nm in c("min_iter","max_iter","log_grid","chunk","threads","n_start","max_pass","quad_grid","max_signals")) {
     x <- ans[[nm]]
     if (x > .Machine$integer.max || x != floor(x)) stop(nm, " must be an integer", call. = FALSE)
     ans[[nm]] <- as.integer(x)
   }
   if (min_iter>max_iter) stop("min_iter must not exceed max_iter", call. = FALSE)
   if (log_grid<5 || relax>1 || opt_tol>=0.1 || rank_tol>=1 || log_range>=300 || ld_floor>=1 ||
-      p_start>=1 || open_start>=1 || quad_grid<50)
+      p_start>=1 || open_start>=1 || quad_grid<50 ||
+      p_signal>=1 || min_cond_var>=1)
     stop("Invalid optimization controls", call. = FALSE)
   ans
 }
@@ -184,14 +189,14 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir = NULL, z_max = Inf, h2_init =
   raw$timing$cpp_total <- proc.time()[["elapsed"]]-t1
   settings <- list(z_max=z_max,h2_init=h2_init,n_reweight=n_reweight,control=control,
                    thresh=if (with_ld) thresh else NULL, M=nrow(ld))
-  structure(list(version=4L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
+  structure(list(version=5L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
                  timing=raw$timing),class="sldsc_cs_cache")
 }
 
 #' Refit from a cache: no GWAS, LD score or eigen file is read
 #' @export
 ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
-  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,4L) ||
+  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,5L) ||
       !is.list(cache$stats) || length(cache$ids)!=cache$stats$B || length(cache$annotations)!=cache$stats$p)
     stop("Supply an intact cache from ldsc_cs_prepare() of this version.",call.=FALSE)
   if (!is.numeric(sparsity) || length(sparsity)!=1L || !is.finite(sparsity) ||
@@ -203,8 +208,9 @@ ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
     settings$control[names(control)] <- control
   }
   ctl <- .scs_check(settings$control,jackknife)
-  if (ctl$weight_intercept!=cache$settings$control$weight_intercept || ctl$ld_floor!=cache$settings$control$ld_floor)
-    stop("Changing weight_intercept or ld_floor requires a new cache.",call.=FALSE)
+  fixed <- c("weight_intercept","ld_floor","max_signals","p_signal","min_cond_var")
+  if (!identical(unlist(ctl[fixed]),unlist(cache$settings$control[fixed])))
+    stop("Changing ",paste(fixed,collapse=", ")," requires a new cache.",call.=FALSE)
   settings$control <- ctl
   settings$sparsity <- sparsity
   t0 <- proc.time()[["elapsed"]]
@@ -237,6 +243,7 @@ ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
   if (local) {
     blocks$Lead_index <- as.integer(raw$lead)
     blocks$Lead_absZ <- raw$absZ
+    blocks$N_signals <- as.integer(raw$n_signals)
     blocks$Local_h2 <- fit$u
     blocks$Local_SE <- ifelse(active,fit$u_se,NA_real_)
     blocks$Fraction <- ifelse(active,fit$fraction,NA_real_)

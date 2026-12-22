@@ -113,7 +113,7 @@ if (nzchar(ref) && file.exists(ref)) {
 # Block residual scales and starts: one block with a large misfit, one clear locus.
 g3<-g; ix<-which(d$b==5); g3$Z[ix]<-c(60,-3,55,2,58,-1,40); jx<-which(d$b==9); g3$Z[jx]<-sqrt(g3$Z[jx]^2+2500*DD[jx,9])
 D3<-matrix(0,n,B); for(b in 1:B){ i3<-which(d$b==b); D3[i3,b]<-pan$RR[[b]][,which.max(abs(g3$Z[i3]))]^2 }
-c3<-ldsc_cs_prepare(g3,ld,path2,n_reweight=0); f3<-ldsc_cs_refit(c3,sparsity=1,control=list(tol_pass=1e-6)); bs<-f3$Block_summary
+c3<-ldsc_cs_prepare(g3,ld,path2,n_reweight=0,control=list(max_signals=1L)); f3<-ldsc_cs_refit(c3,sparsity=1,control=list(tol_pass=1e-6)); bs<-f3$Block_summary
 print(data.frame(scale=round(bs$Residual_scale,3),start=bs$Open_start,fraction=round(bs$Fraction,4))); cat("passes",f3$passes,f3$status,"\n")
 stopifnot(f3$converged,which.max(bs$Residual_scale)==5,all(bs$Residual_scale>=1),sum(bs$Open_start)<=13)
 w3<-d$wt/bs$Residual_scale[d$b]; y3<-g3$Z^2/g3$N; X3<-cbind(1/g3$N,d$L[,1]/Mref,d$L[,-1]/Mref,D3); s3<-colSums(D3^2*w3)
@@ -125,5 +125,18 @@ rb<-as.numeric(tapply(d$wt*(y3-drop(X3%*%b3))^2,d$b,mean)); x3<-log(rb)-median(l
 fr3<-sapply(x3/mad3,function(z){ h<-function(l,num){ v<-1+k3*exp(l); exp(l-1.5*log1p(exp(l))-.5*log(v)-.5*z^2/v)*(if(num) k3*exp(l)/v else 1) }
   integrate(h,-15,40,num=TRUE,subdivisions=5000,rel.tol=1e-8)$value/integrate(h,-15,40,num=FALSE,subdivisions=5000,rel.tol=1e-8)$value })
 check_near(log(bs$Residual_scale),pmax(0,x3)*fr3,5e-3)
+# Several signals in a block: selection by conditional |Z| and the joint LD shape, against dense formulas.
+g4<-g; g4$N<-g$N*rep(c(1,1.2,.9,1,1.1,1,.8),B); b<-4L; ix<-which(d$b==b); R4<-pan$RR[[b]]
+g4$Z[ix]<-sqrt(g4$N[ix])*drop(R4[,c(2,6)]%*%(c(30,-22)/sqrt(mean(g4$N[ix]))))+rep(c(.3,-.4),length.out=m)
+dense<-function(z,N,R,x,p0=5e-8){ S<-which.max(abs(z)); repeat{ A<-R[S,S,drop=FALSE]; b0<-solve(A,z[S]/sqrt(N[S])); f<-drop(R[,S,drop=FALSE]%*%b0)
+  v<-1-rowSums((R[,S,drop=FALSE]%*%solve(A))*R[,S,drop=FALSE]); t2<-ifelse(v<.1,0,(z-sqrt(N)*f)^2/pmax(v,.1)); h<-sum(b0*drop(A%*%b0))
+  if(length(S)>=x || max(t2)<=qchisq(p0,1,lower.tail=FALSE)) return(list(S=S,r=f/sqrt(h),share=b0*drop(A%*%b0)/h)); S<-c(S,which.max(t2)) } }
+for(x in 1:3){ c4<-ldsc_cs_prepare(g4,ld,path2,n_reweight=0,control=list(max_signals=x)); q4<-dense(g4$Z[ix],g4$N[ix],R4,x)
+  stopifnot(c4$stats$n_signals[b]==length(q4$S),identical(as.numeric(na.omit(c4$stats$signal_index[b,])),q4$S-1))
+  check_near(na.omit(c4$stats$signal_share[b,]),q4$share,1e-5); check_near(c4$stats$load[b,],colSums(q4$share*d$A[ix[q4$S],,drop=FALSE]),1e-5)
+  w4<-with(list(l=pmax(1,d$L[ix,1]),N=g4$N[ix]),1/(l*(1/N+c4$stats$pilot_h2*d$L[ix,1]/Mref)^2)); k4<-p+3; G4<-unpack(c4$stats$gram[b,],p+4)
+  check_near(G4[k4,k4]/sum(w4*q4$r^4),1,1e-5); check_near(G4[k4,p+4]/sum(w4*q4$r^2*g4$Z[ix]^2/g4$N[ix]),1,1e-5) }
+stopifnot(length(dense(g4$Z[ix],g4$N[ix],R4,3)$S)>=2)
+reject(ldsc_cs_refit(c4,control=list(max_signals=1L)))
 unlink(path2,recursive=TRUE)
 cat("Local-path dense, SE-statistic, cache, deletion and thread checks passed.\n")

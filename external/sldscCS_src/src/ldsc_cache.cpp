@@ -1,4 +1,4 @@
-#include "ldsc_moments.h"
+#include "block_signals.h"
 #include <chrono>
 
 // One pass over the data produces everything the fit and its standard errors
@@ -52,6 +52,7 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
   const double h=weights[n_reweight];
   double t_pilot=clock.lap();
 
+  V nsig=V::Zero(nb); M sig_index=M::Constant(nb,ctl.max_signals,NA_REAL),sig_share=sig_index;
   V lead_n=V::Constant(nb,NA_REAL); M lead_ld=M::Constant(nb,p+1,NA_REAL);
   M gram=M::Zero(nb,psz),nc=M::Zero(nb,ncsz),load=M::Zero(nb,p);
   std::vector<M> pg(p+1,M::Zero(nb,ncsz));
@@ -96,16 +97,25 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
         t_read+=tk.lap();
         if(ld.m!=int(ref.refn[b])) throw std::runtime_error("Reference block size disagrees with "+paths[b]);
         const int mb=ld.m,K=ld.k;
-        // signed LD profile with the lead SNP, r = U (lambda .* U[s,:])
-        Eigen::VectorXf a=ld.lambda.cwiseProduct(ld.U.row(s).transpose());
-        V r=(ld.U*a).cast<double>();
+        // signed LD shape of the block's signals; column s of R is U (lambda .* U[s,:])
+        std::vector<double> zb(rows.zsign.begin()+from,rows.zsign.begin()+end),Nb(rows.N.begin()+from,rows.N.begin()+end);
+        std::vector<int> pos(nr); for(int j=from;j<end;j++) pos[j-from]=pidx[rows.ref[j]];
+        const auto sg=block_signals(zb,Nb,pos,best-from,[&](int t)->M {
+          Eigen::VectorXf a=ld.lambda.cwiseProduct(ld.U.row(t).transpose());
+          return (ld.U*a).cast<double>();
+        },ctl);
+        const V& r=sg.r;
         d.resize(nr);
         for(int j=from;j<end;j++) { double v=r[pidx[rows.ref[j]]]; d[j-from]=v*v; }
         ensure(std::all_of(d.begin(),d.end(),[](double v){return std::isfinite(v);}) && *std::max_element(d.begin(),d.end())>0,
                "Non-finite or empty LD profile.");
         lead[b]=s; absz[b]=rows.zraw[best]; lead_n[b]=rows.N[best];
         for(int c=0;c<=p;c++) lead_ld(b,c)=l[c].get(rows.ref[best])/ref.m;
-        for(int c=0;c<p;c++) load(b,c)=ann[c].get(rows.ref[best]);
+        nsig[b]=sg.at.size();
+        for(size_t t=0;t<sg.at.size();t++) {
+          sig_index(b,t)=pos[sg.at[t]]; sig_share(b,t)=sg.share[t];
+          for(int c=0;c<p;c++) load(b,c)+=sg.share[t]*ann[c].get(rows.ref[from+sg.at[t]]);
+        }
         // Non-central SE statistic: columns W x_j and W d_j, each times r_j / sqrt(N_j),
         // placed at the panel position of the row, then G = Lambda^{1/2} U' V.
         M Vm=M::Zero(mb,ncw);
@@ -167,7 +177,7 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
   out["m"]=m; out["p"]=p;out["B"]=nb;out["ata"]=ref.ata;out["refn"]=ref.refn;
   out["mean"]=ref.mean;out["var"]=ref.var;out["total"]=ref.total;out["binary"]=ref.binary;
   out["gram"]=gram;out["n"]=count;out["logw"]=logw.sum();out["truncated"]=rows.truncated;out["pilot_h2"]=weights;
-  out["with_ld"]=with_ld;out["lead"]=lead;out["absZ"]=absz;out["load"]=load;out["lead_n"]=lead_n;out["lead_ld"]=lead_ld;out["nc"]=nc;out["ct"]=ct;out["ct_mass"]=ctmass;
+  out["with_ld"]=with_ld;out["lead"]=lead;out["absZ"]=absz;out["load"]=load;out["lead_n"]=lead_n;out["n_signals"]=nsig;out["signal_index"]=sig_index;out["signal_share"]=sig_share;out["lead_ld"]=lead_ld;out["nc"]=nc;out["ct"]=ct;out["ct_mass"]=ctmass;
   Rcpp::List pgl(p+1); for(int c=0;c<=p;c++) pgl[c]=pg[c];
   out["pg"]=pgl;
   out["timing"]=timing;
