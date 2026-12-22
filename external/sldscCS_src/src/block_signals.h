@@ -20,7 +20,7 @@ struct Signals {
 // column(k) returns the signed LD of every panel SNP with panel SNP k.
 template<class Column>
 Signals block_signals(const std::vector<double>& z,const std::vector<double>& N,
-                      const std::vector<double>& expected,const std::vector<int>& pos,
+                      const V& expected,const std::vector<int>& pos,
                       int first,Column column,const Control& ctl) {
   const int n=z.size();
   const double cut=R::qchisq(ctl.p_signal,1,0,0);

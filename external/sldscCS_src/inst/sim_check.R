@@ -39,12 +39,12 @@ run<-function(Lc){
     Z<-numeric(n)
     for(k in 1:B){ idx<-((k-1)*m+1):(k*m); Z[idx]<-sqrt(N)*RR[[k]]%*%beta[idx]+sqrt(a_true)*FF[[k]]%*%rnorm(m) }
     g<-data.frame(Block=10L*b,Index=u,Z=Z,N=N)
-    f<-ldsc_cs_refit(ldsc_cs_prepare(g,ld,dir,control=list(threads=threads)),sparsity=3)
+    f<-ldsc_cs_refit(ldsc_cs_prepare(g,ld,dir,control=list(threads=threads)))
     truth_bg<-if(fixed_bg) sum(beta0^2) else sum(vj); truth_loc<-if(Lc>0) h2_loci else 0
     out[[r]]<-data.frame(tot=f$total_h2,bg=f$background_h2,loc=f$local_h2,
       se_tot=f$H2_summary$SE[1],se_bg=f$H2_summary$SE[2],se_loc=if(Lc>=0) f$H2_summary$SE[nrow(f$H2_summary)] else NA,
       cov=f$se_decomposition$cov_background_local,nc=f$se_decomposition$total_noncentral,ct=f$se_decomposition$total_central,cr0=f$se_decomposition$total_cr0,
-      conv=f$converged,iter=f$iter,truth_tot=truth_bg+truth_loc,truth_bg=truth_bg,truth_loc=truth_loc,
+      conv=f$converged,iter=f$iter,open=f$n_open,truth_tot=truth_bg+truth_loc,truth_bg=truth_bg,truth_loc=truth_loc,
       enr1=f$Annotation_summary$Enrichment[1],enr3=f$Annotation_summary$Enrichment[3])
   }
   do.call(rbind,out)
@@ -53,7 +53,7 @@ summ<-function(x,est,se,truth){ z<-(x[[est]]-x[[truth]])/x[[se]]
   sprintf("%-5s mean %.4f bias %+.4f sd %.4f rmse(SE) %.4f cover %.2f", est, mean(x[[est]]), mean(x[[est]]-x[[truth]]), sd(x[[est]]), sqrt(mean(x[[se]]^2)), mean(abs(z)<1.96)) }
 for(Lc in loci_set){
   x<-run(Lc)
-  cat(sprintf("\n== %d loci, %d reps, converged %d/%d, iter median %.0f ==\n",Lc,reps,sum(x$conv),reps,median(x$iter)))
+  cat(sprintf("\n== %d loci, %d reps, converged %d/%d, iter median %.0f, open blocks %.1f ==\n",Lc,reps,sum(x$conv),reps,median(x$iter),mean(x$open)))
   cat(summ(x,"tot","se_tot","truth_tot"),"\n"); cat(summ(x,"bg","se_bg","truth_bg"),"\n"); cat(summ(x,"loc","se_loc","truth_loc"),"\n")
   cat(sprintf("empirical cov(bg,loc) %.3g  mean estimated cov %.3g ; mean components cr0 %.3g nc %.3g ct %.3g\n",
       cov(x$bg,x$loc),mean(x$cov),mean(x$cr0),mean(x$nc),mean(x$ct)))

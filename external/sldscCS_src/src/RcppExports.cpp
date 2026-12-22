@@ -12,8 +12,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // ldsc_prepare_cpp
-Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, Rcpp::IntegerVector panel_index, Rcpp::CharacterVector files, double thresh, double z_max, double h2_init, int n_reweight, Rcpp::List control);
-RcppExport SEXP _sldscCS_ldsc_prepare_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP panel_indexSEXP, SEXP filesSEXP, SEXP threshSEXP, SEXP z_maxSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
+Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, Rcpp::IntegerVector panel_index, Rcpp::CharacterVector files, double thresh, double h2_init, int n_reweight, Rcpp::List control);
+RcppExport SEXP _sldscCS_ldsc_prepare_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP panel_indexSEXP, SEXP filesSEXP, SEXP threshSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -26,32 +26,29 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type panel_index(panel_indexSEXP);
     Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type files(filesSEXP);
     Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
-    Rcpp::traits::input_parameter< double >::type z_max(z_maxSEXP);
     Rcpp::traits::input_parameter< double >::type h2_init(h2_initSEXP);
     Rcpp::traits::input_parameter< int >::type n_reweight(n_reweightSEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
-    rcpp_result_gen = Rcpp::wrap(ldsc_prepare_cpp(z, N, L, A, rb_in, index, panel_index, files, thresh, z_max, h2_init, n_reweight, control));
+    rcpp_result_gen = Rcpp::wrap(ldsc_prepare_cpp(z, N, L, A, rb_in, index, panel_index, files, thresh, h2_init, n_reweight, control));
     return rcpp_result_gen;
 END_RCPP
 }
 // ldsc_refit_cpp
-Rcpp::List ldsc_refit_cpp(Rcpp::List stats, double sparsity, Rcpp::List control, bool do_jackknife);
-RcppExport SEXP _sldscCS_ldsc_refit_cpp(SEXP statsSEXP, SEXP sparsitySEXP, SEXP controlSEXP, SEXP do_jackknifeSEXP) {
+Rcpp::List ldsc_refit_cpp(Rcpp::List stats, Rcpp::List control);
+RcppExport SEXP _sldscCS_ldsc_refit_cpp(SEXP statsSEXP, SEXP controlSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::List >::type stats(statsSEXP);
-    Rcpp::traits::input_parameter< double >::type sparsity(sparsitySEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
-    Rcpp::traits::input_parameter< bool >::type do_jackknife(do_jackknifeSEXP);
-    rcpp_result_gen = Rcpp::wrap(ldsc_refit_cpp(stats, sparsity, control, do_jackknife));
+    rcpp_result_gen = Rcpp::wrap(ldsc_refit_cpp(stats, control));
     return rcpp_result_gen;
 END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_sldscCS_ldsc_prepare_cpp", (DL_FUNC) &_sldscCS_ldsc_prepare_cpp, 13},
-    {"_sldscCS_ldsc_refit_cpp", (DL_FUNC) &_sldscCS_ldsc_refit_cpp, 4},
+    {"_sldscCS_ldsc_prepare_cpp", (DL_FUNC) &_sldscCS_ldsc_prepare_cpp, 12},
+    {"_sldscCS_ldsc_refit_cpp", (DL_FUNC) &_sldscCS_ldsc_refit_cpp, 2},
     {NULL, NULL, 0}
 };
 

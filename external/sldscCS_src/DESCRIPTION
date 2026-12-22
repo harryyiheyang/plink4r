@@ -1,16 +1,18 @@
 Package: sldscCS
 Type: Package
-Title: Shared Annotation Effects in Stratified LD Score Regression
-Version: 0.2.7
+Title: Stratified LD Score Regression as a Linear Mixed Model
+Version: 0.2.8
 Author: OpenAI
 Maintainer: Local build <local@example.invalid>
-Description: Fits a shared annotation effect in the LD score and block
-    intercept terms. Provides variational continuous shrinkage with
-    profiled restricted likelihood, one-pass LD profiles and block-level diagnostics.
+Description: Partitions heritability by annotation from GWAS summary statistics.
+    An initial stratified LD score regression gives weights and the expected
+    polygenic background; a mixed model then adds one slope to every LD block
+    with a genome-wide significant signal and estimates annotation effects by
+    restricted likelihood with a continuous-shrinkage prior.
 License: file LICENSE
 Encoding: UTF-8
 Imports: Rcpp, data.table
 LinkingTo: Rcpp, RcppEigen
 NeedsCompilation: yes
 Suggests: arrow
-Packaged: 2026-12-22 01:04:14 UTC; agent
+RoxygenNote: 7.3.1

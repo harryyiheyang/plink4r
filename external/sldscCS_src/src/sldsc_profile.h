@@ -9,11 +9,10 @@
 
 // Numerical core shared by preparation and fitting.
 //
-// Model (0.2.2), one row per regression SNP j in LD block b, y_j = Z_j^2 / N_j:
-//   y_j = a / N_j + tau0~ L2_j / M + (X_j / M)' tau~ + d_bj u_b + eps_j
-// a and tau0~ are unpenalised fixed effects, tau~ = M tau carries one gamma-gamma
-// continuous-shrinkage (CS) scale per annotation, u_b is one CS random slope per
-// block on the squared signed LD profile d_b of the block's max-|Z| SNP.
+// Model, one row per regression SNP j in LD block b, y_j = Z_j^2 / N_j:
+//   y_j = a / N_j + tau0~ L2_j / M + (X_j / M)' tau~ + d_bj u_b + eps_j,  Var(eps_j) = sigma2 phi_b / W_j.
+// a, tau0~ and the slopes u_b of the open blocks are unpenalised; tau~ = M tau carries
+// one gamma-gamma continuous-shrinkage (CS) scale per annotation. A closed block has u_b = 0.
 // REML profiles the residual scale and optimises the single ratio
 // lambda~ = sigma2 / Vg~ on the log scale.
 
@@ -37,25 +36,22 @@ inline M invpd(const M& a, double tol, double* logdet=nullptr) {
 
 // Every tunable number lives in ldsc_cs_control() on the R side and here.
 struct Control {
-  double tol, tol_local, opt, rank, logrange, a, b, weight_a, relax, ld_floor, p_start, open_start, tol_pass, p_signal, min_cond_var, init_lambda, init_cap;
-  int maxit, minit, nl, chunk, threads, n_start, max_pass, quad, max_signals;
+  double tol, tol_local, opt, rank, logrange, a, b, ld_floor, p_signal, min_cond_var, max_open, phi_sparsity, phi_step, init_lambda, init_cap;
+  int maxit, minit, nl, chunk, threads, quad, max_signals;
   explicit Control(const Rcpp::List& s) :
     tol(s["tol"]),tol_local(s["tol_local"]),opt(s["opt_tol"]),rank(s["rank_tol"]),logrange(s["log_range"]),
-    a(s["a_cs"]),b(s["b_cs"]),weight_a(s["weight_intercept"]),relax(s["relax"]),
-    ld_floor(s["ld_floor"]),p_start(s["p_start"]),open_start(s["open_start"]),tol_pass(s["tol_pass"]),p_signal(s["p_signal"]),min_cond_var(s["min_cond_var"]),
-    init_lambda(s["init_lambda"]),init_cap(s["init_cap"]),maxit(s["max_iter"]),minit(s["min_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),
-    threads(s["threads"]),n_start(s["n_start"]),max_pass(s["max_pass"]),quad(s["quad_grid"]),max_signals(s["max_signals"]) {
+    a(s["a_cs"]),b(s["b_cs"]),ld_floor(s["ld_floor"]),p_signal(s["p_signal"]),min_cond_var(s["min_cond_var"]),
+    max_open(s["max_open"]),phi_sparsity(s["phi_sparsity"]),phi_step(s["phi_step"]),init_lambda(s["init_lambda"]),init_cap(s["init_cap"]),
+    maxit(s["max_iter"]),minit(s["min_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),threads(s["threads"]),
+    quad(s["quad_grid"]),max_signals(s["max_signals"]) {
     ensure(tol>0 && tol_local>0 && opt>0 && opt<0.1 && rank>0 && rank<1 && logrange>0 && logrange<300 &&
-           a>0 && b>0 && weight_a>0 && relax>0 && relax<=1 && ld_floor>=0 && ld_floor<1 &&
-           minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0 &&
-           p_start>0 && p_start<1 && open_start>0 && open_start<1 && tol_pass>0 && n_start>=0 && max_pass>0 && quad>=50 &&
-           p_signal>0 && p_signal<1 && min_cond_var>0 && min_cond_var<1 && max_signals>0 && init_lambda>=0 && init_cap>0,"Invalid control value.");
+           a>0 && b>0 && ld_floor>=0 && ld_floor<1 && minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0 &&
+           quad>=50 && p_signal>0 && p_signal<1 && min_cond_var>0 && min_cond_var<1 && max_signals>0 &&
+           max_open>=0 && max_open<=1 && phi_sparsity>0 && phi_step>0 && phi_step<=1 && init_lambda>=0 && init_cap>0,"Invalid control value.");
   }
   // Convergence between sweeps, after at least minit of them:
   //   outer  max(|dlog sigma2|, |dlog Vg|) < tol,
-  //   inner  max |dlog| over every local CS scale < tol_local.
-  // The inner change is on the log scale because a block that is still opening
-  // has a local h2 near zero and is invisible to the outer rule.
+  //   inner  max |dlog| over the annotation CS scales and the block residual scales phi_b < tol_local.
   static double outer_change(double s0,double s1,double v0,double v1) {
     return std::max(std::abs(std::log(s1/s0)),std::abs(std::log(v1/v0)));
   }
@@ -100,7 +96,7 @@ struct Reduced {
   double sx,rss,ldF;
   M a;
   V h;
-  Reduced(const M& gram, const V& var, int n,const Control& ctl) : p(var.size()),df(n-2) {
+  Reduced(const M& gram, const V& var, int df_,const Control& ctl) : p(var.size()),df(df_) {
     const int m=p+1;
     M fi=invpd(gram.topLeftCorner(2,2),ctl.rank,&ldF);
     M res=sym(gram.bottomRightCorner(m,m)-gram.bottomLeftCorner(m,2)*fi*gram.topRightCorner(2,m));
@@ -169,8 +165,12 @@ inline void gig(double p,double chi,double omega,double& mean,double& prec) {
   ensure(mean>0 && prec>0 && std::isfinite(mean) && std::isfinite(prec),"Nonfinite GIG moment.");
 }
 inline double maxlogdiff(const V& a,const V& b) { return (a.array().log()-b.array().log()).abs().maxCoeff(); }
-inline V blend(const V& prev,const V& next,double t) {
-  return ((1-t)*prev.array().log()+t*next.array().log()).exp().matrix();
+inline double median(std::vector<double> x) {
+  const size_t h=x.size()/2;
+  std::nth_element(x.begin(),x.begin()+h,x.end());
+  double hi=x[h];
+  if(x.size()%2) return hi;
+  return 0.5*(hi+*std::max_element(x.begin(),x.begin()+h));
 }
 } // namespace scs
 #endif

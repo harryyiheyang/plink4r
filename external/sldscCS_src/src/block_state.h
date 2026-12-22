@@ -2,47 +2,46 @@
 #define SLDSC_BLOCK_STATE_H
 #include "ldsc_moments.h"
 
-// Two block-level quantities updated between fits:
-//   scale  phi_b >= 1, the residual variance of block b relative to sigma2;
-//   start  blocks whose local slope starts unshrunk.
-namespace scs {
-inline double median(std::vector<double> x) {
-  const size_t h=x.size()/2;
-  std::nth_element(x.begin(),x.begin()+h,x.end());
-  double hi=x[h];
-  if(x.size()%2) return hi;
-  return 0.5*(hi+*std::max_element(x.begin(),x.begin()+h));
-}
-
-// Continuous-shrinkage estimate of log phi_b. rbar_b is the mean weighted
+// Continuous-shrinkage estimate of log phi_b >= 0. rbar_b is the mean weighted
 // squared residual of block b, x_b = log rbar_b - median, s = MAD(x), and
-//   x_b ~ N(delta_b, s^2),  delta_b ~ N(0, s^2 kappa2 psi_b),  psi_b gamma-gamma(a,b).
-// delta_b is its posterior mean by quadrature over log psi_b. Only positive
-// deviations matter: a block is never given more weight than the others.
-inline V residual_scale(const V& rbar,const V& count,double kappa2,const Control& ctl) {
-  const int B=rbar.size();
-  std::vector<double> lx; for(int b=0;b<B;b++) if(count[b]>0 && rbar[b]>0) lx.push_back(std::log(rbar[b]));
-  V phi=V::Ones(B);
-  if(lx.size()<3) return phi;
-  const double mid=median(lx);
-  std::vector<double> ad; for(double v:lx) ad.push_back(std::abs(v-mid));
-  const double s=1.4826022185056018*median(ad);
-  if(!(s>0)) return phi;
-  const int nq=ctl.quad;
-  const double lo=-10,hi=15-std::log(kappa2),step=(hi-lo)/(nq-1);
-  for(int b=0;b<B;b++) if(count[b]>0 && rbar[b]>0) {
-    const double x=std::log(rbar[b])-mid,z=x/s;
-    if(x<=0) continue;
-    V lw(nq),fr(nq);
-    for(int q=0;q<nq;q++) {
-      const double lp=lo+step*q,psi=std::exp(lp),v=1+kappa2*psi;
-      fr[q]=kappa2*psi/v;
-      lw[q]=ctl.a*lp-(ctl.a+ctl.b)*std::log1p(psi)-0.5*std::log(v)-0.5*z*z/v;
+//   x_b ~ N(delta_b, s^2),  delta_b ~ N(0, s^2 kappa2 psi_b),  psi_b gamma-gamma(a,b),
+// kappa = phi_sparsity / (B - phi_sparsity). delta_b is its posterior mean by
+// quadrature over log psi_b. Only positive deviations matter: a block is never
+// given more weight than the others.
+namespace scs {
+class ResidualScale {
+  V base,inv,fr;
+public:
+  double kappa;
+  ResidualScale(int blocks,const Control& ctl) : base(ctl.quad),inv(ctl.quad),fr(ctl.quad) {
+    ensure(ctl.phi_sparsity<blocks,"phi_sparsity must be smaller than the number of represented blocks.");
+    kappa=ctl.phi_sparsity/(blocks-ctl.phi_sparsity);
+    const double k2=kappa*kappa,lo=-10,hi=15-std::log(k2),step=(hi-lo)/(ctl.quad-1);
+    for(int q=0;q<ctl.quad;q++) {
+      const double lp=lo+step*q,psi=std::exp(lp),v=1+k2*psi;
+      fr[q]=k2*psi/v; inv[q]=0.5/v;
+      base[q]=ctl.a*lp-(ctl.a+ctl.b)*std::log1p(psi)-0.5*std::log(v);
     }
-    V w=(lw.array()-lw.maxCoeff()).exp().matrix();
-    phi[b]=std::exp(x*w.dot(fr)/w.sum());
   }
-  return phi;
-}
+  V operator()(const V& rbar,const V& count) const {
+    const int B=rbar.size();
+    V phi=V::Ones(B);
+    std::vector<double> lx,ad;
+    for(int b=0;b<B;b++) if(count[b]>0 && rbar[b]>0) lx.push_back(std::log(rbar[b]));
+    if(lx.size()<3) return phi;
+    const double mid=median(lx);
+    for(double v:lx) ad.push_back(std::abs(v-mid));
+    const double s=1.4826022185056018*median(ad);
+    if(!(s>0)) return phi;
+    for(int b=0;b<B;b++) if(count[b]>0 && rbar[b]>0) {
+      const double x=std::log(rbar[b])-mid,z=x/s;
+      if(x<=0) continue;
+      Eigen::ArrayXd lw=base.array()-z*z*inv.array();
+      Eigen::ArrayXd w=(lw-lw.maxCoeff()).exp();
+      phi[b]=std::exp(x*(w*fr.array()).sum()/w.sum());
+    }
+    return phi;
+  }
+};
 } // namespace scs
 #endif

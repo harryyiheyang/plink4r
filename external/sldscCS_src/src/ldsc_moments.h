@@ -66,89 +66,64 @@ struct Panel {
   }
 };
 
-// Regression rows, copied out of R objects so that OpenMP threads never touch R.
+// The regression data, built once and shared by the initial S-LDSC, the choice of
+// signals and the block Gram matrices. Rows of block b are [start[b], start[b+1]);
+// x[b] holds their scaled LD scores [L2/M, L_1/M .. L_p/M].
 struct Rows {
-  std::vector<double> z,zraw,zsign,N; // |Z| capped for the response, raw |Z| for lead selection, and N
+  std::vector<double> z,N;
   std::vector<int> ref;        // 0-based reference row of each regression row
-  std::vector<int> start;      // B+1 offsets: rows of block b are [start[b], start[b+1])
-  int n=0,truncated=0;
+  std::vector<int> start;
+  std::vector<M> x;
+  int n=0;
   Rows(const Rcpp::NumericVector& zz,const Rcpp::NumericVector& NN,const Rcpp::IntegerVector& index,
-       const std::vector<int>& rb,int B,double zmax) : z(zz.size()),zraw(zz.size()),zsign(zz.size()),N(zz.size()),ref(zz.size()),start(B+1,0),n(zz.size()) {
+       const std::vector<int>& rb,int B,const std::vector<Col>& L,int threads) :
+    z(zz.begin(),zz.end()),N(NN.begin(),NN.end()),ref(zz.size()),start(B+1,0),x(B),n(zz.size()) {
     int last=-1;
     for(int j=0;j<n;j++) {
-      ensure(index[j]>=1 && index[j]<=int(rb.size()) && std::isfinite(zz[j]) && std::isfinite(NN[j]) && NN[j]>0,"Invalid regression row.");
+      ensure(index[j]>=1 && index[j]<=int(rb.size()) && std::isfinite(z[j]) && std::isfinite(N[j]) && N[j]>0,"Invalid regression row.");
       ref[j]=index[j]-1;
       int b=rb[ref[j]];
       ensure(b>=last,"GWAS rows need to be grouped in increasing block order.");
       if(b>last) { for(int t=last+1;t<=b;t++) start[t]=j; last=b; }
-      double a=std::abs(zz[j]);
-      zraw[j]=a; zsign[j]=zz[j];
-      if(a>zmax) { a=zmax; truncated++; }
-      z[j]=a; N[j]=NN[j];
     }
     for(int t=last+1;t<=B;t++) start[t]=n;
+    const double Mref=rb.size();
+    bool ok=true;
+#pragma omp parallel for schedule(dynamic,8) num_threads(threads) reduction(&&:ok)
+    for(int b=0;b<B;b++) {
+      const int from=start[b],nr=start[b+1]-from;
+      x[b].resize(nr,L.size());
+      for(size_t c=0;c<L.size();c++) for(int t=0;t<nr;t++) x[b](t,c)=L[c].get(ref[from+t])/Mref;
+      ok=ok && x[b].allFinite() && (nr==0 || x[b].col(0).minCoeff()>=0);
+    }
+    ensure(ok,"Invalid LD score in regression sample.");
   }
   int count(int b) const { return start[b+1]-start[b]; }
 };
 
-// S-LDSC weight of one row: 1 / ( max(1,L2) * (a_w/N + h L2/M)^2 ), as sqrt.
-inline double sqrt_weight(double l,double N,double h,int Mref,const Control& ctl) {
-  ensure(std::isfinite(l) && l>=0,"Invalid L2 in regression sample.");
-  double den=ctl.weight_a/N+h*l/Mref;
-  double sw=1/(std::sqrt(std::max(1.,l))*den);
-  ensure(sw>0 && std::isfinite(sw),"Invalid S-LDSC weight.");
-  return sw;
+// S-LDSC weight of one row, 1 / ( max(1,L2) * (1/N + h L2/M)^2 ), as sqrt; x = L2/M.
+inline double sqrt_weight(double x,double N,double h,int Mref) {
+  return 1/(std::sqrt(std::max(1.,x*Mref))*(1/N+h*x));
 }
 
-// Fill the weighted design rows of block b: columns [1/N, L2/M, L_1/M .. L_p/M, (d), y].
-// d is optional (nullptr: no local column); Z^2 enters the response capped at cap. Returns the block's full Gram.
-inline M block_gram(const Rows& rows,int b,const std::vector<Col>& L,int Mref,double h,const Control& ctl,
-                    const double* d,double* logw,
-                    double cap=std::numeric_limits<double>::infinity()) {
-  const int p=L.size()-1,k=p+2,width=k+2;
-  const int from=rows.start[b],end=rows.start[b+1];
-  M gram=M::Zero(width,width);
-  M data(std::min(end-from,ctl.chunk),width);
-  for(int at=from;at<end;) {
-    int nr=std::min<int>(end-at,data.rows());
-    for(int t=0;t<nr;t++) {
-      int j=at+t,i=rows.ref[j];
-      double N=rows.N[j],l=L[0].get(i),sw=sqrt_weight(l,N,h,Mref,ctl);
-      data(t,0)=sw/N; data(t,1)=sw*l/Mref;
-      for(int c=1;c<=p;c++) {
-        double val=L[c].get(i);
-        ensure(std::isfinite(val),"Nonfinite stratified LD score in regression sample.");
-        data(t,c+1)=sw*val/Mref;
-      }
-      data(t,k)=d?sw*d[j-from]:0.0;
-      data(t,k+1)=sw*std::min(rows.z[j]*rows.z[j],cap)/N;
-      if(logw) *logw+=2*std::log(sw);
-    }
-    gram.noalias()+=data.topRows(nr).transpose()*data.topRows(nr);
-    at+=nr;
+// Weighted Gram of block b with columns [1/N, L2/M, L_1/M .. L_p/M, (d), z2/N].
+// d is optional (nullptr: a zero column).
+inline M block_gram(const Rows& rows,int b,int Mref,double h,const V& z2,const double* d,double* logw=nullptr) {
+  const int from=rows.start[b],nr=rows.count(b),q=rows.x[b].cols();
+  M data(nr,q+3);
+  V sw(nr);
+  for(int t=0;t<nr;t++) {
+    const double N=rows.N[from+t];
+    sw[t]=sqrt_weight(rows.x[b](t,0),N,h,Mref);
+    data(t,0)=1/N; data(t,q+1)=d?d[t]:0.0; data(t,q+2)=z2[t]/N;
+    if(logw) *logw+=2*std::log(sw[t]);
   }
-  return gram;
-}
-
-// Unpenalised WLS pilot of total h2 to set the working weights, as in S-LDSC.
-inline V pilot(const Panel& ref,const Rows& rows,const std::vector<Col>& L,double h2_init,int n_reweight,const Control& ctl) {
-  int p=ref.p,k=p+2;
-  double h=h2_init;
-  V weights(n_reweight+1); weights[0]=h;
-  V tot(k); tot<<0.,1.,ref.mean;
-  for(int step=0;step<n_reweight;step++) {
-    M all=M::Zero(k+2,k+2);
-    for(int b=0;b<ref.B;b++) if(rows.count(b)) {
-      Rcpp::checkUserInterrupt();
-      all+=block_gram(rows,b,L,ref.m,h,ctl,nullptr,nullptr);
-    }
-    V beta=invpd(all.topLeftCorner(k,k),ctl.rank)*all.col(k+1).head(k);
-    double next=tot.dot(beta);
-    ensure(std::isfinite(next),"Nonfinite weight pilot.");
-    h=std::max(0.,next);
-    weights[step+1]=h;
-  }
-  return weights;
+  data.middleCols(1,q)=rows.x[b];
+  data.array().colwise()*=sw.array();
+  M g=M::Zero(q+3,q+3);
+  g.selfadjointView<Eigen::Lower>().rankUpdate(data.transpose());
+  g.triangularView<Eigen::StrictlyUpper>()=g.transpose();
+  return g;
 }
 
 inline int pack_size(int w) { return w*(w+1)/2; }

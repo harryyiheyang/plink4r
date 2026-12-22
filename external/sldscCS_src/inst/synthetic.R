@@ -25,3 +25,26 @@ synth <- function(seed=31L, B=24L, m=10L, p=3L, ratio=1.4,noise=.04) {
   g <- data.frame(Block=ld$Block,Index=u,A1="A",A2="G",N=N,Z=sqrt(pmax(value,.01)))
   list(ld=ld,g=g,A=A,L=L,Q=Q,N=N,b=b,tau=tau,gamma=gamma,wt=wt,mu=mu)
 }
+# Toeplitz LD of block k, consistent with its LD score L2 = sum of r^2 at the first SNP.
+block_ld <- function(d,k) {
+  m <- sum(d$b==k); l2 <- d$L[which(d$b==k)[1],1]
+  rho <- uniroot(function(x) sum(x^(2*(0:(m-1))))-l2,c(.01,.99),tol=1e-13)$root
+  toeplitz(rho^(0:(m-1)))
+}
+# One eigen.bin file: kind 0 and 1 hold 16-bit vectors with 8 or 4 byte values, kind 2 floats.
+write_panel <- function(file,R,kind=2) {
+  e <- eigen(R,symmetric=TRUE); U <- e$vectors; lam <- e$values
+  con <- file(file,"wb"); on.exit(close(con))
+  bytes <- if (kind==0) 8L else 4L
+  writeBin(as.integer(dim(U)),con,size=4)
+  writeBin(sum(lam),con,size=bytes); writeBin(1.0,con,size=4); writeBin(lam,con,size=bytes)
+  if (kind==2) writeBin(as.double(U),con,size=4) else {
+    s <- apply(abs(U),2,max)/32760
+    writeBin(s,con,size=4); writeBin(as.integer(round(sweep(U,2,s,"/"))),con,size=2)
+  }
+}
+write_panels <- function(d,dir) {
+  dir.create(dir); RR <- lapply(unique(d$b),function(k) block_ld(d,k))
+  for (k in seq_along(RR)) write_panel(file.path(dir,paste0("block",10*k,".eigen.bin")),RR[[k]])
+  RR
+}
