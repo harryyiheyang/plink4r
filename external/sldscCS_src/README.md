@@ -1,3 +1,3 @@
-# sldscCS 0.2.0
+# sldscCS 0.2.2
 
-直接运行 `ldsc_strat_cs(gwas, ldscore, ld_dir = ld_dir)`。每块选择原始 |Z| 最大的 SNP 并只读一次对应的 eigen.bin。缓存流程和解释见 inst/README_zh.md，验证见 inst/VALIDATION.md。
+`cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir)`，然后 `ldsc_cs_refit(cache)`。每块取原始 |Z| 最大的 SNP，eigen.bin 只在 prepare 读一次（OpenMP 按块并行）。模型、重参数化、标准误见 inst/README_zh.md 与 inst/SE_NOTE.md，验证见 inst/VALIDATION.md。

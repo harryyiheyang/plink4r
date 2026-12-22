@@ -1,52 +1,57 @@
-# sldscCS 0.2.1
+# sldscCS 0.2.2
 
-需要 R、C++ 编译器和 data.table、Rcpp、RcppEigen。读取 Parquet 时需要 arrow。该独立包不修改 plink4r。
+需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen。读取 Parquet 时需要 arrow。该独立包不修改 plink4r。
 
 ```r
-install.packages("sldscCS_0.2.0.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.2.tar.gz", repos=NULL, type="source")
 library(sldscCS)
-fit <- ldsc_strat_cs(gwas, ldscore, ld_dir=ld_dir)
-fit[c("status","iter","background_h2","local_h2","total_h2","gamma")]
-fit$Annotation_summary
+cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 一次读 LD
+fit   <- ldsc_cs_refit(cache, sparsity=3)                                   # < 1 秒，可反复
+fit[c("status","iter","total_h2","background_h2","local_h2","lambda","Vg")]
+fit$H2_summary; fit$Annotation_summary
 head(fit$Block_summary[order(-abs(fit$Block_summary$Local_h2)), ])
+fit$timing      # prepare 各阶段与 refit 的耗时
 ```
 
-如需多次拟合，首次就用以下入口，避免重复读面板。
+`ldsc_strat_cs(gwas, ldscore, ld_dir=...)` 等价于 prepare + refit。不给 ld_dir 时是普通的分层 LD score 回归（没有块斜率），同一套代码。命令行入口 `system.file("run_sldsc_cs.R", package="sldscCS")`，支持 `--ld-dir= --cache= --threads= --sparsity= --jackknife`。
 
-```r
-cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir)
-saveRDS(cache,"HDL_cs_cache.rds")
-fit <- ldsc_cs_refit(cache)
-jk <- ldsc_cs_refit(readRDS("HDL_cs_cache.rds"),jackknife=TRUE)
-```
+## 唯一模型
 
-## 0.2.1 的三处改动（PI 决定，范围不扩大）
+    Z_j²/N_j = a/N_j + τ0 L2_j + X_jᵀτ + d_bj u_b + ε_j
 
-1. 收敛准则：只监测 REML 方差分量，max(|Δlog Vg|, |Δlog σ²|) < tol；默认 tol=1e-5，max_iter=300。不再要求所有注释和块的局部尺度同时收敛，局部尺度的最大对数变化仍记录在 history$change 和 local_change 作诊断。零方差边界单独以 status="zero_variance" 停止。control=list(local_convergence=TRUE) 恢复 0.2.0 的旧准则。
-2. gamma_fixed：ldsc_strat_cs() 和 ldsc_cs_refit() 新增 gamma_fixed=NULL。NULL 为 REML 联合优化 γ 与 λ；0 严格固定 γ=0，只做一维 λ 优化。两者同一计算核心、先验、权重和缓存。run_sldsc_cs.R 加 --gamma-fixed=0。
-3. SE 诊断（公式未改）：输出 se_decomposition，把总 h² 的三明治方差精确拆为 var_background=‖I_bg‖²、var_local=‖I_local‖²、cov_background_local；I_local = u − I_corr 再拆为 var_u_self=‖u‖²、var_u_correction=‖I_corr‖²、cov_u_correction。另给两个诊断量：var_u_centered=Σ((1−frac_b)u_b)²（用完整残差 y−Xβ−d·u 做 CR0 局部 score 时的值）和 var_u_conditional_model=σ²Σfrac_b²sc_b²（固定 u* 下 Σu 的模型条件方差）。推导见 inst/SANDWICH_NOTE.md。
+- a、τ0：不收缩的固定效应。
+- τ：每个注释一个 gamma-gamma 连续收缩（CS）局部尺度，共用一个 Vg。
+- u_b：每个 LD block 一个独立 CS 随机斜率，d_b = r_b∘r_b，r_b = U_b Λ_b U_b[s_b,:]ᵀ，s_b 为块内原始 |Z| 最大的 SNP。先验尺度 σ²κ²ψ_b/(d_bᵀW_bd_b)，κ = sparsity/(B − sparsity)。
+- REML 只优化一个方差比 λ̃（log 尺度），残差方差解析 profile。
+- 收敛：max(|Δlog Vg|, |Δlog σ²|) < tol（默认 1e-5，max_iter 300）。λ̃ 碰到搜索上界时 status = "zero_variance"（注释方差为 0），块斜率照常拟合。local_change 记录局部尺度的最大对数变化作诊断；control(local_convergence=TRUE) 恢复 0.2.0 的旧准则。
 
-## 输入和计算
+0.2.1 中的 γ、Q、gamma_fixed、角度搜索及其输出已全部删除。0.2.1 固定 γ=0 的结果与 0.2.2 数值相同（tests/maxz.R 对照到 1e-9）。
 
-- gwas 包含 Block、Index、Z、N。ldscore 为全参考表，含 Block、Index、L2、A_name、L2_name 配对列。支持数据框、文本、gzip 和 Parquet。对齐键是同一面板的 Block 和 Index。两表均提供 A1、A2 时核对方向。索引在块内从 0 开始，ldscore 需要每个块的完整参考行。请先选定目标染色体和人群。无效 GWAS 行和未匹配记录计入 qc。
-- ld_dir 指向 block<N>.eigen.bin 所在目录。每个参与回归的块在有效匹配行中选择原始 |Z| 最大的 SNP，并列时取 Index 最小者。默认 z_max=Inf。显式截断只影响拟合的响应和预估权重。thresh 与生成 LD score 时保持一致，默认保留全部已存特征对。未传入 ld_dir 的旧调用保留 0.1.0 的全局拟合。
-- 默认先用全局 WLS 重加权三轮，再冻结权重。预估步骤不读 eigen.bin。若要复现早期原型的固定权重，可设 h2_init 为已有估计、n_reweight=0。每块只读一次 eigen.bin 来计算 d = (U diag(lambda) U[lead,]') 的逐项平方。采用与 plink4r 相同的截断 LD 约定。新性状、面板、LD 截断阈值、注释、样本量、匹配集合或工作权重变化时，需要重建缓存。
-- 缓存只保留拟合所需汇总数据，包含每块 Lead_index 和 Lead_absZ，按研究数据要求管理。没有匹配行的参考块参与参考统计，其局部偏离记为零，截距为外推值。缓存中保存分块交叉积的上三角以支持条件标准误和删除重拟合。
+## 重参数化（0.2.2）
 
-## 解释
+内部统一用 τ̃ = Mτ、X̃ = X/M（baseline 与注释同样缩放），Ṽg = M²Vg，λ̃ = λ/M²，M 为完整参考面板 SNP 数（qc["reference"]）。
+- 输出 `lambda`、`Vg` 为新尺度。以 M = 6,487,544 为例，HDL 的 Vg 应从 4.48e-16 变为约 0.01886。
+- Parameter_summary 的 τ 与 SE 已转回原始每 SNP 单位（除以 M）；intercept、u_b、局部 CS 尺度定义不变。
+- 先验、似然、收缩强度、拟合结果不变。
 
-    E[Z_j² / N_j] = (a + gamma Q_b' tau)/N_j + tau0 L2_j + X_j' tau + d_j u_b
+## 缓存与并行
 
-Q 是参考块注释均值减全局均值。a 和 tau0 不收缩。全局注释 tau 共用一个 Vg，按注释方差标准化。每块有一个独立先验的局部遗传偏离 u_b。其条件方差为 sigma² kappa² psi_b / (d_b' W_b d_b)，kappa = sparsity/(B-sparsity)，B 为有回归数据的块数。默认 sparsity=3 只控制先验尺度。全局注释和各块均用 gamma-gamma 局部尺度，所有块从相同的强收缩状态开始。REML 优化 gamma 和 lambda=sigma²/Vg，剖面估计残差尺度。局部精度用条件高斯二阶矩做变分更新。
+prepare 在同一遍里按块并行（OpenMP，dynamic 调度，大块优先），每块 eigen.bin 只读一次，只算 r_b = U Λ U[s,:]ᵀ、d_b、块 Gram 以及 SE 需要的 NC_b、PG_b、CT_b（见 SE_NOTE.md），不构造全块 LD。每个线程有独立工作空间；Eigen 内部并行已关闭（EIGEN_DONT_PARALLELIZE），不与 BLAS 嵌套。
+`cache$timing`：table_read、match、setup、pilot、blocks_wall、eigen_read_cpu、ld_cpu、gram_cpu（后三者为各线程 CPU 时间之和）、threads。
+refit、jackknife、EM、REML 读 LD 的次数为零。
 
-- 检查 status、converged、history 和 qc。局部效应可以为负。Fraction 表示给定精度的块更新比例，不能当 PIP 或显著性。Block_summary$Local_h2 为块的额外遗传力。total_h2 = background_h2 + local_h2。H2_summary 中 Total 之外各行相加即为总遗传力。
-- Annotation_summary 里 Background_enrichment 仅用全局部分，Enrichment 加上局部贡献。Local_h2 按选中 SNP 的注释归属计算。类别允许重叠，类别遗传力不宜直接相加。类别富集只对二元注释计算。
-- 这是同一 GWAS 选点和拟合的研究估计，可能产生选择偏差。代理 SNP 注释错误、同块多信号和 LD 错配仍需验证。CR0 条件标准误和可选 jackknife 都没有校正选点偏差。jackknife 固定原始权重、参考集合和先验比例，去掉被删块的局部贡献，重新拟合剩余参数，成本约为逐块重拟合。单独查看 jackknife$status 和 jackknife$se。
+## 标准误
 
-## 文件入口
+- 背景（β̂ 的所有泛函）：LD block CR0 三明治，score 用完整残差。
+- 块偏离 u_b 的直接部分与其同 β̂ 的协方差：高斯二阶矩恒等式 Cov(Z_i²,Z_j²) = 2Σ_ij² + 4μ_iμ_jΣ_ij，Σ = aR + √N R D R √N（参考 LD、残差尺度 a、随机多基因背景 D = diag(v_j)），μ = r√(N u_b)（signed LD）。非中心统计量 O(m_bK_b) 在 prepare 一次算出。
+- 不再使用 Σû_b²（0.2.1 查明的 4 倍膨胀来源）。
+- `se_decomposition` 给出 var_background、var_local、cov_background_local 和 cr0/非中心/中心分量；`H2_summary` 的 SE 为各泛函的完整 SE；`Block_summary$Local_SE` 为各块直接部分的 SE。
+- 推导、近似与本地模拟校准见 inst/SE_NOTE.md。
 
-通过 system.file("run_sldsc_cs.R",package="sldscCS") 找到安装脚本。脚本在 LD 表有 CHR 时仅取常染色体。缺少 Block、Index 时，按 SNP、A1、A2 精确匹配。
+## 控制参数（ldsc_cs_control）
 
-```sh
-Rscript run_sldsc_cs.R HDL.tsv ldscore.tsv.gz HDL_fit.rds --ld-dir=/path/to/panel --cache=HDL_cache.rds
-```
+a_cs, b_cs, max_iter, tol, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部），local_convergence。改 weight_intercept 或 ld_floor 需重建缓存。
+
+## 文件
+
+R/ldsc_strat_cs.R（接口与结果整理）；src/sldsc_profile.h（控制参数、REML profile、高斯更新、GIG）、src/ldsc_moments.h（面板统计、行、权重、块 Gram）、src/ldsc_cache.cpp（并行 prepare）、src/ldsc_fit.cpp（CS-REML 迭代、SE、报告、jackknife）、src/eigen_bin.h（plink4r 的 eigen.bin 读取器）。tests/validation.R（全局路径稠密对照）、tests/maxz.R（块路径稠密对照、SE 统计量、缓存、删块、线程一致性、0.2.1 等价）、inst/sim_check.R（重复 GWAS 模拟）。历史记录在 VALIDATION_010.md、VALIDATION_020.md、VALIDATION_021.md。
