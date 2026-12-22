@@ -1,4 +1,5 @@
 #include "block_signals.h"
+#include "ldsc_background.h"
 #include <chrono>
 
 // One pass over the data produces everything the fit and its standard errors
@@ -50,6 +51,8 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
   double t_setup=clock.lap();
   V weights=pilot(ref,rows,l,h2_init,n_reweight,ctl);
   const double h=weights[n_reweight];
+  Background bg;
+  if(with_ld) bg=background(ref,rows,l,h2_init,n_reweight,ctl);
   double t_pilot=clock.lap();
 
   V nsig=V::Zero(nb); M sig_index=M::Constant(nb,ctl.max_signals,NA_REAL),sig_share=sig_index;
@@ -100,8 +103,7 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
         // signed LD shape of the block's signals; column s of R is U (lambda .* U[s,:])
         std::vector<double> zb(rows.zsign.begin()+from,rows.zsign.begin()+end),Nb(rows.N.begin()+from,rows.N.begin()+end);
         std::vector<int> pos(nr); for(int j=from;j<end;j++) pos[j-from]=pidx[rows.ref[j]];
-        // expected Z^2 without a signal: noise 1 plus the polygenic background at the pilot h2
-        std::vector<double> ez(nr); for(int j=from;j<end;j++) ez[j-from]=1+rows.N[j]*std::max(0.0,h)*l[0].get(rows.ref[j])/ref.m;
+        std::vector<double> ez(nr); for(int j=from;j<end;j++) ez[j-from]=bg.expected(l,rows.ref[j],rows.N[j]);
         const auto sg=block_signals(zb,Nb,ez,pos,best-from,[&](int t)->M {
           Eigen::VectorXf a=ld.lambda.cwiseProduct(ld.U.row(t).transpose());
           return (ld.U*a).cast<double>();
@@ -179,6 +181,7 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
   out["m"]=m; out["p"]=p;out["B"]=nb;out["ata"]=ref.ata;out["refn"]=ref.refn;
   out["mean"]=ref.mean;out["var"]=ref.var;out["total"]=ref.total;out["binary"]=ref.binary;
   out["gram"]=gram;out["n"]=count;out["logw"]=logw.sum();out["truncated"]=rows.truncated;out["pilot_h2"]=weights;
+  if(with_ld) out["background"]=bg.beta;
   out["with_ld"]=with_ld;out["lead"]=lead;out["absZ"]=absz;out["load"]=load;out["lead_n"]=lead_n;out["n_signals"]=nsig;out["signal_index"]=sig_index;out["signal_share"]=sig_share;out["lead_ld"]=lead_ld;out["nc"]=nc;out["ct"]=ct;out["ct_mass"]=ctmass;
   Rcpp::List pgl(p+1); for(int c=0;c<=p;c++) pgl[c]=pg[c];
   out["pg"]=pgl;

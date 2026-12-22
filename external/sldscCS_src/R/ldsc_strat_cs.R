@@ -17,9 +17,11 @@
 #'   SE statistic CT_b (the non-central statistic uses every SNP).
 #' @param threads OpenMP threads for the LD pass of ldsc_cs_prepare; 0 = all available.
 #' @param max_signals,p_signal,min_cond_var SNPs that build the LD shape of a block:
-#'   the largest |Z|, then up to max_signals in total by conditional |Z|, conditional and marginal Z both passing p_signal beyond the
-#'   polygenic background at the pilot h2,
-#'   skipping SNPs whose variance given the chosen ones is below min_cond_var.
+#'   the largest |Z|, then up to max_signals in total by conditional |Z|. Conditional and
+#'   marginal Z must both pass p_signal beyond the background, no joint effect may oppose
+#'   its marginal Z, and the variance given the chosen SNPs must reach min_cond_var.
+#' @param init_lambda,init_cap ridge parameter and cap on Z^2 of the quick S-LDSC fit
+#'   that supplies this background; it is not used in the final model.
 #' @param n_start,p_start blocks that may start unshrunk: the n_start largest lead
 #'   |Z| that are also significant at p_start beyond the fitted background.
 #' @param open_start prior precision of an unshrunk start relative to kappa^2.
@@ -34,14 +36,15 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
                             chunk = 4096L, ld_floor = 0.01, threads = 0L,
                             n_start = 13L, p_start = 5e-8, open_start = 1e-3,
                             max_pass = 30L, tol_pass = 1e-3, quad_grid = 400L,
-                            max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1) {
+                            max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1,
+                            init_lambda = 0.5, init_cap = 30) {
   ans <- as.list(environment())
-  for (nm in setdiff(names(ans),c("ld_floor","threads","n_start"))) {
+  for (nm in setdiff(names(ans),c("ld_floor","threads","n_start","init_lambda"))) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x <= 0)
       stop(nm, " must be a positive finite scalar", call. = FALSE)
   }
-  for (nm in c("ld_floor","threads","n_start")) {
+  for (nm in c("ld_floor","threads","n_start","init_lambda")) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x < 0)
       stop(nm, " must be a nonnegative finite scalar", call. = FALSE)
@@ -190,14 +193,14 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir = NULL, z_max = Inf, h2_init =
   raw$timing$cpp_total <- proc.time()[["elapsed"]]-t1
   settings <- list(z_max=z_max,h2_init=h2_init,n_reweight=n_reweight,control=control,
                    thresh=if (with_ld) thresh else NULL, M=nrow(ld))
-  structure(list(version=5L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
+  structure(list(version=6L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
                  timing=raw$timing),class="sldsc_cs_cache")
 }
 
 #' Refit from a cache: no GWAS, LD score or eigen file is read
 #' @export
 ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
-  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,5L) ||
+  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,6L) ||
       !is.list(cache$stats) || length(cache$ids)!=cache$stats$B || length(cache$annotations)!=cache$stats$p)
     stop("Supply an intact cache from ldsc_cs_prepare() of this version.",call.=FALSE)
   if (!is.numeric(sparsity) || length(sparsity)!=1L || !is.finite(sparsity) ||
@@ -209,7 +212,7 @@ ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
     settings$control[names(control)] <- control
   }
   ctl <- .scs_check(settings$control,jackknife)
-  fixed <- c("weight_intercept","ld_floor","max_signals","p_signal","min_cond_var")
+  fixed <- c("weight_intercept","ld_floor","max_signals","p_signal","min_cond_var","init_lambda","init_cap")
   if (!identical(unlist(ctl[fixed]),unlist(cache$settings$control[fixed])))
     stop("Changing ",paste(fixed,collapse=", ")," requires a new cache.",call.=FALSE)
   settings$control <- ctl

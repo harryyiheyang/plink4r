@@ -127,18 +127,30 @@ fr3<-sapply(x3/mad3,function(z){ h<-function(l,num){ v<-1+k3*exp(l); exp(l-1.5*l
 check_near(log(bs$Residual_scale),pmax(0,x3)*fr3,5e-3)
 # Several signals in a block: selection by conditional |Z| and the joint LD shape, against dense formulas.
 g4<-g; g4$N<-g$N*rep(c(1,1.2,.9,1,1.1,1,.8),B); b<-4L; ix<-which(d$b==b); R4<-pan$RR[[b]]
-g4$Z[ix]<-sqrt(g4$N[ix])*drop(R4[,c(2,6)]%*%(c(30,-22)/sqrt(mean(g4$N[ix]))))+rep(c(.3,-.4),length.out=m)
+g4$Z[ix]<-sqrt(g4$N[ix])*drop(R4[,c(2,6)]%*%(c(90,-60)/sqrt(mean(g4$N[ix]))))+rep(c(.3,-.4),length.out=m)
 # SNP 3 has no marginal signal although the panel LD predicts one: it must not be chosen.
 g4$Z[ix[3]]<-.2
-dense<-function(z,N,R,x,E,p0=5e-8,marginal=TRUE){ S<-which.max(abs(z)); repeat{ A<-R[S,S,drop=FALSE]; b0<-solve(A,z[S]/sqrt(N[S])); f<-drop(R[,S,drop=FALSE]%*%b0)
-  v<-1-rowSums((R[,S,drop=FALSE]%*%solve(A))*R[,S,drop=FALSE]); t2<-ifelse(v<.1 | (marginal & z^2/E<=qchisq(p0,1,lower.tail=FALSE)),0,(z-sqrt(N)*f)^2/pmax(v,.1)/E); h<-sum(b0*drop(A%*%b0))
-  if(length(S)>=x || max(t2)<=qchisq(p0,1,lower.tail=FALSE)) return(list(S=S,r=f/sqrt(h),share=b0*drop(A%*%b0)/h)); S<-c(S,which.max(t2)) } }
-for(x in 1:3){ c4<-ldsc_cs_prepare(g4,ld,path2,n_reweight=0,control=list(max_signals=x)); E4<-1+g4$N[ix]*max(0,c4$stats$pilot_h2)*d$L[ix,1]/Mref; q4<-dense(g4$Z[ix],g4$N[ix],R4,x,E4)
+cut4<-qchisq(5e-8,1,lower.tail=FALSE)
+dense<-function(z,N,R,x,E,marginal=TRUE,sign=TRUE){ joint<-function(S) solve(R[S,S,drop=FALSE],z[S]/sqrt(N[S])); S<-which.max(abs(z)); repeat{
+  A<-R[S,S,drop=FALSE]; b0<-joint(S); f<-drop(R[,S,drop=FALSE]%*%b0); h<-sum(b0*drop(A%*%b0)); ans<-list(S=S,r=f/sqrt(h),share=b0*drop(A%*%b0)/h)
+  v<-1-rowSums((R[,S,drop=FALSE]%*%solve(A))*R[,S,drop=FALSE]); t2<-(z-sqrt(N)*f)^2/v/E; ok<-v>=.1 & t2>cut4 & (!marginal | z^2/E>cut4)
+  if(sign) for(j in which(ok)) ok[j]<-all(joint(c(S,j))*z[c(S,j)]>0)
+  if(length(S)>=x || !any(ok)) return(ans); S<-c(S,which.max(ifelse(ok,t2,0))) } }
+# The quick S-LDSC background: capped response, ridge on the annotations only.
+back<-function(g,h){ z2<-pmin(g$Z^2,30); X<-cbind(1/g$N,d$L[,1]/Mref,d$L[,-1]/Mref); w<-1/(pmax(1,d$L[,1])*(1/g$N+h*d$L[,1]/Mref)^2)
+  G<-crossprod(X,X*w); v<-colMeans(d$A^2)-colMeans(d$A)^2; dv<-diag(G)[-(1:2)]; H<-G+diag(c(0,0,.5*median(dv/v)*v)); s<-1/sqrt(diag(H))
+  drop((solve(H*outer(s,s))*outer(s,s))%*%crossprod(X,w*z2/g$N)) }
+for(x in 1:3){ c4<-ldsc_cs_prepare(g4,ld,path2,n_reweight=0,control=list(max_signals=x)); bk<-back(g4,.1); check_near(c4$stats$background/max(abs(bk)),bk/max(abs(bk)),1e-6); E4<-pmax(1,bk[1]+g4$N[ix]*drop(d$L[ix,]%*%bk[-1])/Mref); q4<-dense(g4$Z[ix],g4$N[ix],R4,x,E4)
   stopifnot(c4$stats$n_signals[b]==length(q4$S),identical(as.numeric(na.omit(c4$stats$signal_index[b,])),q4$S-1))
   check_near(na.omit(c4$stats$signal_share[b,]),q4$share,1e-5); check_near(c4$stats$load[b,],colSums(q4$share*d$A[ix[q4$S],,drop=FALSE]),1e-5)
   w4<-with(list(l=pmax(1,d$L[ix,1]),N=g4$N[ix]),1/(l*(1/N+c4$stats$pilot_h2*d$L[ix,1]/Mref)^2)); k4<-p+3; G4<-unpack(c4$stats$gram[b,],p+4)
   check_near(G4[k4,k4]/sum(w4*q4$r^4),1,1e-5); check_near(G4[k4,p+4]/sum(w4*q4$r^2*g4$Z[ix]^2/g4$N[ix]),1,1e-5) }
-stopifnot(length(dense(g4$Z[ix],g4$N[ix],R4,3,E4)$S)>=2,!3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4)$S,3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4,marginal=FALSE)$S)
+stopifnot(length(q4$S)>=2,!3%in%q4$S,3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4,marginal=FALSE,sign=FALSE)$S)
+# A SNP that passes marginally while its joint effect opposes its marginal Z must not be chosen either.
+g5<-g4; g5$Z[ix]<-sqrt(g5$N[ix])*R4[,2]*150/sqrt(mean(g5$N[ix])); k5<-order(-abs(R4[,2]))[2]; g5$Z[ix[k5]]<-.45*g5$Z[ix[k5]]
+c5<-ldsc_cs_prepare(g5,ld,path2,n_reweight=2); bk<-c5$stats$background; E5<-pmax(1,bk[1]+g5$N[ix]*drop(d$L[ix,]%*%bk[-1])/Mref)
+q5<-dense(g5$Z[ix],g5$N[ix],R4,3,E5); stopifnot(identical(as.numeric(na.omit(c5$stats$signal_index[b,])),q5$S-1),!k5%in%q5$S,k5%in%dense(g5$Z[ix],g5$N[ix],R4,3,E5,sign=FALSE)$S)
+stopifnot(all(na.omit(c(c5$stats$signal_share))>0),all(na.omit(c(c4$stats$signal_share))>0))
 reject(ldsc_cs_refit(c4,control=list(max_signals=1L)))
 unlink(path2,recursive=TRUE)
 cat("Local-path dense, SE-statistic, cache, deletion and thread checks passed.\n")

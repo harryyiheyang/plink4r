@@ -24,7 +24,8 @@ ldsc_cs_control(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
                 chunk = 4096L, ld_floor = 0.01, threads = 0L,
                 n_start = 13L, p_start = 5e-8, open_start = 1e-3,
                 max_pass = 30L, tol_pass = 1e-3, quad_grid = 400L,
-                max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1)
+                max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1,
+                init_lambda = 0.5, init_cap = 30)
 }
 \arguments{
   \item{gwas}{Table with finite Z, positive N, Block, Index. Invalid Z and N are removed.}
@@ -47,8 +48,11 @@ ldsc_cs_control(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
   \item{weight_intercept}{Intercept inside the S-LDSC weights.}
   \item{ld_floor}{Smallest r^2 with the lead SNP for a SNP to enter the central SE statistic.}
   \item{max_signals, p_signal, min_cond_var}{SNPs that build the LD shape of a block: the largest |Z|, then up to
-    \code{max_signals} in total by conditional |Z|, conditional and marginal Z both passing \code{p_signal} beyond the polygenic background at the pilot h2, skipping SNPs whose variance given the chosen ones is
-    below \code{min_cond_var}. Changing them needs a new cache.}
+    \code{max_signals} in total by conditional |Z|. Conditional and marginal Z must both pass \code{p_signal} beyond the
+    background, no joint effect may oppose its marginal Z, and the variance given the chosen SNPs must reach
+    \code{min_cond_var}. Changing them needs a new cache.}
+  \item{init_lambda, init_cap}{Ridge parameter and cap on Z^2 of the quick S-LDSC fit that supplies this background.
+    It is not used in the final model. Changing them needs a new cache.}
   \item{n_start, p_start, open_start}{Blocks that may start unshrunk: the \code{n_start} largest lead |Z| that are also
     significant at \code{p_start} beyond the fitted intercept and background, and the relative prior precision of that start.}
   \item{max_pass, tol_pass}{Passes that re-estimate the block residual scales and starts, and the tolerance on their log change.

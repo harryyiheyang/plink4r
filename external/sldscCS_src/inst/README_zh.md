@@ -1,9 +1,9 @@
-# sldscCS 0.2.6.2
+# sldscCS 0.2.7
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen。读取 Parquet 时需要 arrow。该独立包不修改 plink4r。
 
 ```r
-install.packages("sldscCS_0.2.6.2.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.7.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 一次读 LD
 fit   <- ldsc_cs_refit(cache, sparsity=3)                                   # < 1 秒，可反复
@@ -23,7 +23,8 @@ fit$timing      # prepare 各阶段与 refit 的耗时
 - τ：每个注释一个 gamma-gamma 连续收缩（CS）局部尺度，共用一个 Vg。
 - u_b：每个 LD block 一个独立 CS 随机斜率，d_b = r_b∘r_b，r_b = U_b Λ_b U_b[s_b,:]ᵀ，s_b 为块内原始 |Z| 最大的 SNP。先验尺度 σ²κ²ψ_b/(d_bᵀW_bd_b)，κ = sparsity/(B − sparsity)。
 - REML 只优化一个方差比 λ̃（log 尺度），残差方差解析 profile。
-- 块内多信号：S 从 |Z| 最大的 SNP 开始，按条件 Z（对已选 S 做 Schur 投影）逐个加入，条件 Z² 除以该 SNP 的预期背景 1 + N·h²_pilot·L_j/M 后仍过 p_signal（5e-8）、且该 SNP 自己的 Z² 按同样标准也过线才加，最多 max_signals = 3 个；给定 S 后方差小于 min_cond_var（0.1）的 SNP 不选。联合效应 b = R_SS⁻¹(z_S/√N_S)，合成形状 d_j = (R_jS b)²/(bᵀR_SS b)，u_b 即这些信号的联合 h²（含交叉项）。只有 1 个信号时 d_j = r²(j,s)。总富集里 u_b 按 b_k(R_SS b)_k 的份额分给各信号的注释（份额和为 1，个别可为负）。改这三个参数需重建缓存。
+- 背景初值：快速 S-LDSC，Z² 截断在 init_cap（30），ridge init_lambda（0.5，只罚注释，不 CV），单一截距。E_j = max(1, a + N_j/M(τ̃0 L2_j + Σ τ̃_c L_cj))。只用来选信号，不进最终模型。系数存在 cache$stats$background。
+- 块内多信号：第 1 个是 |Z| 最大的 SNP。其后按条件 Z²/E_j 从大到小加，最多 max_signals = 3 个，须同时满足：条件 Z²/E_j 和自己的 Z²/E_j 都过 p_signal（5e-8）；加入后没有任何信号的联合效应与自己的 Z 反号；给定已选信号后的方差不小于 min_cond_var（0.1）。联合效应 b = R_SS⁻¹(z_S/√N_S)，合成形状 d_j = (R_jS b)²/(bᵀR_SS b)，u_b 是这些信号的联合 h²。总富集里 u_b 按 b_k(R_SS b)_k 的份额分给各信号的注释，份额为正、和为 1。改这些参数需重建缓存。
 - 残差：Var(ε_j) = σ² φ_b / W_j，φ_b ≥ 1。对 x_b = log(块平均加权残差平方) − 中位数，设 x_b ~ N(δ_b, s²)、s = MAD、δ_b 用同一 sparsity 的 CS 先验，log φ_b 取 δ_b 的后验均值（只取正偏离）。普通块 φ_b ≈ 1，GPT 这类块自己承担残差，不再抬高全局 σ²。
 - 起点：lead |Z| 最大的 n_start = 13 个块中，Z² / (截距 + N·L'τ) 仍达 p_start = 5e-8 的从"不收缩"开始，其余从强收缩开始。
 - 拟合分多轮（max_pass 30）：每轮用上一轮的拟合更新 φ_b 和起点再拟合，φ_b 的 log 变化 < tol_pass（1e-3）且起点不变时停。max_pass = 1 即 0.2.4 的单一残差方差模型。只在给了 ld_dir 时启用。
@@ -55,7 +56,7 @@ refit、jackknife、EM、REML 读 LD 的次数为零。
 
 ## 控制参数（ldsc_cs_control）
 
-a_cs, b_cs, min_iter, max_iter, tol, tol_local, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部）, n_start, p_start, open_start, max_pass, tol_pass, quad_grid, max_signals, p_signal, min_cond_var。改 weight_intercept 或 ld_floor 需重建缓存。
+a_cs, b_cs, min_iter, max_iter, tol, tol_local, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部）, n_start, p_start, open_start, max_pass, tol_pass, quad_grid, max_signals, p_signal, min_cond_var, init_lambda, init_cap。改 weight_intercept 或 ld_floor 需重建缓存。
 
 ## 文件
 

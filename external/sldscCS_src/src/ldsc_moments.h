@@ -101,9 +101,10 @@ inline double sqrt_weight(double l,double N,double h,int Mref,const Control& ctl
 }
 
 // Fill the weighted design rows of block b: columns [1/N, L2/M, L_1/M .. L_p/M, (d), y].
-// d is optional (nullptr: no local column). Returns the block's full Gram.
+// d is optional (nullptr: no local column); Z^2 enters the response capped at cap. Returns the block's full Gram.
 inline M block_gram(const Rows& rows,int b,const std::vector<Col>& L,int Mref,double h,const Control& ctl,
-                    const double* d,double* logw) {
+                    const double* d,double* logw,
+                    double cap=std::numeric_limits<double>::infinity()) {
   const int p=L.size()-1,k=p+2,width=k+2;
   const int from=rows.start[b],end=rows.start[b+1];
   M gram=M::Zero(width,width);
@@ -120,7 +121,7 @@ inline M block_gram(const Rows& rows,int b,const std::vector<Col>& L,int Mref,do
         data(t,c+1)=sw*val/Mref;
       }
       data(t,k)=d?sw*d[j-from]:0.0;
-      data(t,k+1)=sw*rows.z[j]*rows.z[j]/N;
+      data(t,k+1)=sw*std::min(rows.z[j]*rows.z[j],cap)/N;
       if(logw) *logw+=2*std::log(sw);
     }
     gram.noalias()+=data.topRows(nr).transpose()*data.topRows(nr);
