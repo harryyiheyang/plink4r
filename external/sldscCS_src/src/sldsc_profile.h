@@ -37,25 +37,26 @@ inline M invpd(const M& a, double tol, double* logdet=nullptr) {
 
 // Every tunable number lives in ldsc_cs_control() on the R side and here.
 struct Control {
-  double tol, opt, rank, logrange, a, b, weight_a, relax, ld_floor;
-  int maxit, nl, chunk, threads;
-  bool local_conv;
+  double tol, tol_local, opt, rank, logrange, a, b, weight_a, relax, ld_floor;
+  int maxit, minit, nl, chunk, threads;
   explicit Control(const Rcpp::List& s) :
-    tol(s["tol"]),opt(s["opt_tol"]),rank(s["rank_tol"]),logrange(s["log_range"]),
+    tol(s["tol"]),tol_local(s["tol_local"]),opt(s["opt_tol"]),rank(s["rank_tol"]),logrange(s["log_range"]),
     a(s["a_cs"]),b(s["b_cs"]),weight_a(s["weight_intercept"]),relax(s["relax"]),
-    ld_floor(s["ld_floor"]),maxit(s["max_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),
-    threads(s["threads"]),local_conv(Rcpp::as<bool>(s["local_convergence"])) {
-    ensure(tol>0 && opt>0 && opt<0.1 && rank>0 && rank<1 && logrange>0 && logrange<300 &&
+    ld_floor(s["ld_floor"]),maxit(s["max_iter"]),minit(s["min_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),
+    threads(s["threads"]) {
+    ensure(tol>0 && tol_local>0 && opt>0 && opt<0.1 && rank>0 && rank<1 && logrange>0 && logrange<300 &&
            a>0 && b>0 && weight_a>0 && relax>0 && relax<=1 && ld_floor>=0 && ld_floor<1 &&
-           maxit>0 && nl>=5 && chunk>0 && threads>=0,"Invalid control value.");
+           minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0,"Invalid control value.");
   }
-  // Convergence: by default max(|dlog sigma2|, |dlog Vg|) < tol between sweeps.
-  // local_convergence=TRUE also waits for every CS scale and lambda (0.2.0 rule).
-  double hyper_change(double la0,double la1,double s0,double s1,double v0,double v1,double local) const {
-    double h=std::max(std::abs(std::log(s1/s0)),std::abs(std::log(v1/v0)));
-    if(local_conv) h=std::max({h,std::abs(std::log(la1/la0)),local});
-    return h;
+  // Convergence between sweeps, after at least minit of them:
+  //   outer  max(|dlog sigma2|, |dlog Vg|) < tol,
+  //   inner  max |dlog| over every local CS scale < tol_local.
+  // The inner change is on the log scale because a block that is still opening
+  // has a local h2 near zero and is invisible to the outer rule.
+  static double outer_change(double s0,double s1,double v0,double v1) {
+    return std::max(std::abs(std::log(s1/s0)),std::abs(std::log(v1/v0)));
   }
+  bool stop(int it,double outer,double inner) const { return it>=minit && outer<tol && inner<tol_local; }
 };
 
 // Bounded 1D minimisation on [lo,hi]: a coarse scan brackets every visible

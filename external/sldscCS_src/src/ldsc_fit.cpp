@@ -105,14 +105,15 @@ Fit iterate(const Data& data,const Control& ctl,double r,int omit=-1) {
       gig(ctl.a-.5,chi,2*rate[i],m,fn[i]);vn[i]=(ctl.a+ctl.b)/(1+m);
     }
     f.error=std::max({maxlogdiff(f.e,en),maxlogdiff(f.d,dn),maxlogdiff(f.prec,fn),maxlogdiff(rate,vn)});
-    double hc=step? ctl.hyper_change(f.trace(step-1,0),f.opt.lambda,f.trace(step-1,1),g.sigma2,f.trace(step-1,2),g.vg,f.error): R_PosInf;
-    f.trace.row(step)<<f.opt.lambda,g.sigma2,g.vg,f.opt.delta,f.error,hc;
+    double outer=step? Control::outer_change(f.trace(step-1,1),g.sigma2,f.trace(step-1,2),g.vg): R_PosInf;
+    f.trace.row(step)<<f.opt.lambda,g.sigma2,g.vg,f.opt.delta,f.error,outer;
     f.it=step+1;
     // The zero-variance boundary of the annotation block (lambda at the top of
     // its range) does not stop the sweeps: the block slopes keep updating until
-    // the variance-component rule is met; the boundary is then reported as status.
-    if(hc<ctl.tol || f.it==ctl.maxit) {
-      if(hc<ctl.tol)f.status="converged";
+    // the stopping rule is met; the boundary is then reported as status.
+    const bool done=ctl.stop(f.it,outer,f.error);
+    if(done || f.it==ctl.maxit) {
+      if(done)f.status="converged";
       if(std::abs(f.opt.loga)>=ctl.logrange-2*ctl.opt)f.status="lambda_boundary";
       if(f.opt.delta>=-ctl.opt)f.status="zero_variance";
       f.u=sc.cwiseProduct(mu);

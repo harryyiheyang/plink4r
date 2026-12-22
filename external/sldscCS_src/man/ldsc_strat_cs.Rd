@@ -17,11 +17,11 @@ ldsc_cs_prepare(gwas, ldscore, ld_dir = NULL, z_max = Inf, h2_init = 0.1,
 
 ldsc_cs_refit(cache, sparsity = 3, control = NULL, jackknife = FALSE)
 
-ldsc_cs_control(a_cs = 1, b_cs = 0.5, max_iter = 300L, tol = 1e-5,
+ldsc_cs_control(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
+                tol = 1e-5, tol_local = 1e-5,
                 opt_tol = 1e-7, rank_tol = 1e-12, relax = 1,
                 log_grid = 25L, log_range = 28, weight_intercept = 1,
-                chunk = 4096L, ld_floor = 0.01, threads = 0L,
-                local_convergence = FALSE)
+                chunk = 4096L, ld_floor = 0.01, threads = 0L)
 }
 \arguments{
   \item{gwas}{Table with finite Z, positive N, Block, Index. Invalid Z and N are removed.}
@@ -37,13 +37,13 @@ ldsc_cs_control(a_cs = 1, b_cs = 0.5, max_iter = 300L, tol = 1e-5,
   \item{control}{Named list from \code{ldsc_cs_control}.}
   \item{jackknife}{Refit with each represented block deleted (weights, reference and prior scale fixed).}
   \item{a_cs, b_cs}{Shapes of the gamma-gamma CS prior.}
-  \item{max_iter, tol}{Sweeps and tolerance of the rule max(|dlog Vg|, |dlog sigma2|) < tol.}
+  \item{min_iter, max_iter}{Smallest and largest number of sweeps.}
+  \item{tol, tol_local}{The fit stops when max(|dlog Vg|, |dlog sigma2|) < tol and the largest |dlog| over all local CS scales < tol_local.}
   \item{opt_tol, log_grid, log_range}{One-dimensional search over log(lambda).}
   \item{rank_tol, relax, chunk}{Numerical safeguards, damping of the local updates, streaming chunk.}
   \item{weight_intercept}{Intercept inside the S-LDSC weights.}
   \item{ld_floor}{Smallest r^2 with the lead SNP for a SNP to enter the central SE statistic.}
   \item{threads}{OpenMP threads for the LD pass; 0 uses all available.}
-  \item{local_convergence}{TRUE restores the 0.2.0 rule that also waits for every local scale and lambda.}
 }
 \details{
 Internally the genetic coefficients are tau~ = M tau with X~ = X/M (M = reference SNP count), so
@@ -53,8 +53,8 @@ returns tau and its SE in the original per-SNP units.
 Standard errors: the coefficient functionals use an LD-block CR0 sandwich; the direct part of the block
 slopes and its covariance with the coefficients use the Gaussian second-moment identity with the signed
 LD profile, from statistics computed once in \code{ldsc_cs_prepare}. See inst/SE_NOTE.md.
-The SE of the local heritability (Block_deviation, Local_SE) is not well calibrated: in simulations with
-3 or 8 loci it was about six times too small. Treat it as indicative only.
+The SE of the local heritability (Block_deviation, Local_SE) is only partly calibrated: accurate in
+simulations with 1 or 3 loci, about 1.6 times too small with 8 moderate loci. Treat it as indicative only.
 }
 \value{A list with Parameter_summary, H2_summary (Total, Background, Baseline, annotations, Block_deviation),
 Annotation_summary, Block_summary (Lead_index, Lead_absZ, Local_h2, Local_SE, Fraction), lambda, Vg, sigma2,

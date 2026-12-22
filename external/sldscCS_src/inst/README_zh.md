@@ -1,9 +1,9 @@
-# sldscCS 0.2.2.1
+# sldscCS 0.2.4
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen。读取 Parquet 时需要 arrow。该独立包不修改 plink4r。
 
 ```r
-install.packages("sldscCS_0.2.2.1.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.4.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 一次读 LD
 fit   <- ldsc_cs_refit(cache, sparsity=3)                                   # < 1 秒，可反复
@@ -23,7 +23,7 @@ fit$timing      # prepare 各阶段与 refit 的耗时
 - τ：每个注释一个 gamma-gamma 连续收缩（CS）局部尺度，共用一个 Vg。
 - u_b：每个 LD block 一个独立 CS 随机斜率，d_b = r_b∘r_b，r_b = U_b Λ_b U_b[s_b,:]ᵀ，s_b 为块内原始 |Z| 最大的 SNP。先验尺度 σ²κ²ψ_b/(d_bᵀW_bd_b)，κ = sparsity/(B − sparsity)。
 - REML 只优化一个方差比 λ̃（log 尺度），残差方差解析 profile。
-- 收敛：max(|Δlog Vg|, |Δlog σ²|) < tol（默认 1e-5，max_iter 300）。λ̃ 碰到搜索上界时 status = "zero_variance"（注释方差为 0），块斜率照常拟合。local_change 记录局部尺度的最大对数变化作诊断；control(local_convergence=TRUE) 恢复 0.2.0 的旧准则。
+- 收敛：至少 min_iter = 30 次迭代，且外层 max(|Δlog Vg|, |Δlog σ²|) < tol（1e-5）、内层所有局部 CS 尺度的最大 |Δlog| < tol_local（1e-5）同时满足；上限 max_iter = 2000。内层看 log 变化，因为尚未打开的 block 局部 h² 接近 0，外层看不到它。λ̃ 碰到搜索上界时 status = "zero_variance"（注释方差为 0），块斜率照常拟合。history 的 local_change、outer_change 为两层的变化量。
 
 0.2.1 中的 γ、Q、gamma_fixed、角度搜索及其输出已全部删除。0.2.1 固定 γ=0 的结果与 0.2.2 数值相同（tests/maxz.R 对照到 1e-9）。
 
@@ -46,12 +46,12 @@ refit、jackknife、EM、REML 读 LD 的次数为零。
 - 块偏离 u_b 的直接部分与其同 β̂ 的协方差：高斯二阶矩恒等式 Cov(Z_i²,Z_j²) = 2Σ_ij² + 4μ_iμ_jΣ_ij，Σ = aR + √N R D R √N（参考 LD、残差尺度 a、随机多基因背景 D = diag(v_j)），μ = r√(N u_b)（signed LD）。非中心统计量 O(m_bK_b) 在 prepare 一次算出。
 - 不再使用 Σû_b²（0.2.1 查明的 4 倍膨胀来源）。
 - `se_decomposition` 给出 var_background、var_local、cov_background_local 和 cr0/非中心/中心分量；`H2_summary` 的 SE 为各泛函的完整 SE；`Block_summary$Local_SE` 为各块直接部分的 SE。
-- **局部 SE 不准，仅供参考**：`H2_summary` 的 Block_deviation SE 与 `Block_summary$Local_SE` 在本地 3 个和 8 个位点的模拟里低估约 6 倍（SE_NOTE.md 第 6 节）。
+- **局部 SE 不准，仅供参考**：`H2_summary` 的 Block_deviation SE 与 `Block_summary$Local_SE` 在本地 1 个和 3 个位点的模拟里准确，8 个中等位点时低估约 1.6 倍（SE_NOTE.md 第 6 节）。
 - 推导、近似与本地模拟校准见 inst/SE_NOTE.md。
 
 ## 控制参数（ldsc_cs_control）
 
-a_cs, b_cs, max_iter, tol, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部），local_convergence。改 weight_intercept 或 ld_floor 需重建缓存。
+a_cs, b_cs, min_iter, max_iter, tol, tol_local, opt_tol, rank_tol, relax, log_grid, log_range, weight_intercept, chunk, ld_floor（CT_b 的 r² 下限，默认 0.01）, threads（0 = 全部）。改 weight_intercept 或 ld_floor 需重建缓存。
 
 ## 文件
 

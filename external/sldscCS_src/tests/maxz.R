@@ -90,15 +90,19 @@ check_near(jk$jackknife$estimates[2,1:(p+2)],outside$Parameter_summary$Estimate)
 check_near(jk$jackknife$estimates[2,"h2"],outside$total_h2)
 check_near(jk$jackknife$estimates[2,paste0("Enrichment_cat",1:p)],outside$Annotation_summary$Enrichment)
 unlink(file)
-# Old convergence rule agrees on point estimates.
+# Stopping rule: at least min_iter sweeps, then outer and inner changes both below tolerance.
 path2<-tempfile(); invisible(make_panel(path2))
-fold<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1,control=list(local_convergence=TRUE,max_iter=1000L))
-stopifnot(fold$converged); check_near(fold$total_h2,fit$total_h2,1e-4)
+ctl<-ldsc_cs_control(); stopifnot(ctl$min_iter==30L,ctl$tol==1e-5,ctl$tol_local==1e-5)
+fs<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1); hs<-fs$history
+ok<-seq_len(nrow(hs))>=30L & hs$outer_change<1e-5 & hs$local_change<1e-5
+stopifnot(fs$converged,which(ok)[1]==fs$iter)
+stopifnot(ldsc_strat_cs(g,ld,ld_dir=path2,control=list(tol=1,tol_local=1))$iter==30L)
+reject(ldsc_strat_cs(g,ld,ld_dir=path2,control=list(max_iter=10L)))
 # Numerical equivalence with 0.2.1 at gamma = 0 (reference values saved by tests/ref_021.R when available).
 ref<-Sys.getenv("SLDSCCS_REF021")
 if (nzchar(ref) && file.exists(ref)) {
   r0<-readRDS(ref)   # 0.2.1, gamma_fixed = 0, tol = 1e-9
-  f9<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1,control=list(tol=1e-9))
+  f9<-ldsc_strat_cs(g,ld,n_reweight=0,ld_dir=path2,sparsity=1,control=list(tol=1e-9,tol_local=1e-9))
   check_near(r0$coef,f9$Parameter_summary$Estimate,1e-9)
   check_near(r0$u,f9$Block_summary$Local_h2,1e-9)
   check_near(r0$h2,f9$total_h2,1e-9)

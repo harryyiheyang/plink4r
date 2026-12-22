@@ -2,8 +2,10 @@
 #'
 #' Every tunable number of the package lives here.
 #' @param a_cs,b_cs positive shapes of the gamma-gamma continuous-shrinkage prior.
-#' @param max_iter maximum number of mean-field sweeps.
-#' @param tol convergence tolerance on max(|dlog Vg|, |dlog sigma2|) between sweeps.
+#' @param min_iter,max_iter smallest and largest number of mean-field sweeps.
+#' @param tol outer tolerance on max(|dlog Vg|, |dlog sigma2|) between sweeps.
+#' @param tol_local inner tolerance on the largest |dlog| over all local CS scales.
+#'   The fit stops when both hold and min_iter is reached.
 #' @param opt_tol absolute tolerance of the one-dimensional log(lambda) search.
 #' @param rank_tol scaled Cholesky pivot below which a system is rejected.
 #' @param relax damping of the local-scale updates on the log scale (1 = none).
@@ -14,18 +16,14 @@
 #' @param ld_floor smallest r^2 with the lead SNP for a SNP to enter the central
 #'   SE statistic CT_b (the non-central statistic uses every SNP).
 #' @param threads OpenMP threads for the LD pass of ldsc_cs_prepare; 0 = all available.
-#' @param local_convergence TRUE restores the 0.2.0 rule that also waits for every
-#'   local CS scale and lambda.
 #' @export
-ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, max_iter = 300L, tol = 1e-5,
+ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
+                            tol = 1e-5, tol_local = 1e-5,
                             opt_tol = 1e-7, rank_tol = 1e-12, relax = 1,
                             log_grid = 25L, log_range = 28, weight_intercept = 1,
-                            chunk = 4096L, ld_floor = 0.01, threads = 0L,
-                            local_convergence = FALSE) {
-  if (!is.logical(local_convergence) || length(local_convergence)!=1L || is.na(local_convergence))
-    stop("local_convergence must be TRUE or FALSE", call. = FALSE)
+                            chunk = 4096L, ld_floor = 0.01, threads = 0L) {
   ans <- as.list(environment())
-  for (nm in setdiff(names(ans),c("local_convergence","ld_floor","threads"))) {
+  for (nm in setdiff(names(ans),c("ld_floor","threads"))) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x <= 0)
       stop(nm, " must be a positive finite scalar", call. = FALSE)
@@ -35,11 +33,12 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, max_iter = 300L, tol = 1e-5,
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x < 0)
       stop(nm, " must be a nonnegative finite scalar", call. = FALSE)
   }
-  for (nm in c("max_iter","log_grid","chunk","threads")) {
+  for (nm in c("min_iter","max_iter","log_grid","chunk","threads")) {
     x <- ans[[nm]]
     if (x > .Machine$integer.max || x != floor(x)) stop(nm, " must be an integer", call. = FALSE)
     ans[[nm]] <- as.integer(x)
   }
+  if (min_iter>max_iter) stop("min_iter must not exceed max_iter", call. = FALSE)
   if (log_grid<5 || relax>1 || opt_tol>=0.1 || rank_tol>=1 || log_range>=300 || ld_floor>=1)
     stop("Invalid optimization controls", call. = FALSE)
   ans
@@ -176,14 +175,14 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir = NULL, z_max = Inf, h2_init =
   raw$timing$cpp_total <- proc.time()[["elapsed"]]-t1
   settings <- list(z_max=z_max,h2_init=h2_init,n_reweight=n_reweight,control=control,
                    thresh=if (with_ld) thresh else NULL, M=nrow(ld))
-  structure(list(version=2L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
+  structure(list(version=3L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
                  timing=raw$timing),class="sldsc_cs_cache")
 }
 
 #' Refit from a cache: no GWAS, LD score or eigen file is read
 #' @export
 ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
-  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,2L) ||
+  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,3L) ||
       !is.list(cache$stats) || length(cache$ids)!=cache$stats$B || length(cache$annotations)!=cache$stats$p)
     stop("Supply an intact cache from ldsc_cs_prepare() of this version.",call.=FALSE)
   if (!is.numeric(sparsity) || length(sparsity)!=1L || !is.finite(sparsity) ||
@@ -212,7 +211,7 @@ ldsc_cs_refit <- function(cache, sparsity=3, control=NULL, jackknife=FALSE) {
   cn <- c("Intercept","Baseline",an)
   names(fit$coef) <- names(fit$se) <- cn
   dimnames(fit$vcov) <- list(cn,cn)
-  colnames(fit$history) <- c("lambda","sigma2","Vg","relative_deviance","local_change","hyper_change")
+  colnames(fit$history) <- c("lambda","sigma2","Vg","relative_deviance","local_change","outer_change")
   colnames(fit$cat) <- c("Mean","Variance","Contribution","Contribution_SE",
                          "Category_h2","Category_SE","Enrichment","Enrichment_SE",
                          "Background_h2","Local_h2","Background_enrichment")

@@ -1,6 +1,6 @@
-# 0.2.2 验证记录
+# 0.2.4 验证记录
 
 - tests/validation.R（无 ld_dir 的全局路径）：稠密 GLS/BLUP、REML、profile 尺度、CR0 三明治、类别遗传力与富集，与 R 的 n×n 参考实现一致（误差 1e-12 以下）；一维 log(λ) 优化与 optimize() 一致；gzip 输入一致。
-- tests/maxz.R（ld_dir 路径）：与显式稠密混合模型正规方程一致（系数与 u_b 1e-6 内）；NC_b 与 Fᵀdiag(W x r/√N) 的直接计算一致（相对 1e-6，float GEMM）；CT_b 与子集 LD 直接计算一致；se_decomposition 的恒等式；1 线程与 2 线程的缓存完全相同；删块重拟合等于缩小 GWAS 的拟合；旧收敛准则（1000 次）与新准则点估计一致；**与 0.2.1 固定 γ=0 的参考值（同 tol）在 1e-9 内相同**，Vg×M² 与 λ/M² 相同到 1e-7。
+- tests/maxz.R（ld_dir 路径）：与显式稠密混合模型正规方程一致（系数与 u_b 1e-6 内）；NC_b 与 Fᵀdiag(W x r/√N) 的直接计算一致（相对 1e-6，float GEMM）；CT_b 与子集 LD 直接计算一致；se_decomposition 的恒等式；1 线程与 2 线程的缓存完全相同；删块重拟合等于缩小 GWAS 的拟合；停止规则：至少 30 次，且在内外层变化首次同时低于容差时停止；**与 0.2.1 固定 γ=0 的参考值（同 tol）在 1e-9 内相同**，Vg×M² 与 λ/M² 相同到 1e-7。
 - inst/sim_check.R（重复 GWAS，背景效应每次重抽，大位点效应固定）：见 SE_NOTE.md 第 6 节。
 - R CMD check 结果与 hpc7 的真实数据、性能表见随附报告。
