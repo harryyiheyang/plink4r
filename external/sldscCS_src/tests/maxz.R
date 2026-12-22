@@ -128,15 +128,17 @@ check_near(log(bs$Residual_scale),pmax(0,x3)*fr3,5e-3)
 # Several signals in a block: selection by conditional |Z| and the joint LD shape, against dense formulas.
 g4<-g; g4$N<-g$N*rep(c(1,1.2,.9,1,1.1,1,.8),B); b<-4L; ix<-which(d$b==b); R4<-pan$RR[[b]]
 g4$Z[ix]<-sqrt(g4$N[ix])*drop(R4[,c(2,6)]%*%(c(30,-22)/sqrt(mean(g4$N[ix]))))+rep(c(.3,-.4),length.out=m)
-dense<-function(z,N,R,x,E,p0=5e-8){ S<-which.max(abs(z)); repeat{ A<-R[S,S,drop=FALSE]; b0<-solve(A,z[S]/sqrt(N[S])); f<-drop(R[,S,drop=FALSE]%*%b0)
-  v<-1-rowSums((R[,S,drop=FALSE]%*%solve(A))*R[,S,drop=FALSE]); t2<-ifelse(v<.1,0,(z-sqrt(N)*f)^2/pmax(v,.1)/E); h<-sum(b0*drop(A%*%b0))
+# SNP 3 has no marginal signal although the panel LD predicts one: it must not be chosen.
+g4$Z[ix[3]]<-.2
+dense<-function(z,N,R,x,E,p0=5e-8,marginal=TRUE){ S<-which.max(abs(z)); repeat{ A<-R[S,S,drop=FALSE]; b0<-solve(A,z[S]/sqrt(N[S])); f<-drop(R[,S,drop=FALSE]%*%b0)
+  v<-1-rowSums((R[,S,drop=FALSE]%*%solve(A))*R[,S,drop=FALSE]); t2<-ifelse(v<.1 | (marginal & z^2/E<=qchisq(p0,1,lower.tail=FALSE)),0,(z-sqrt(N)*f)^2/pmax(v,.1)/E); h<-sum(b0*drop(A%*%b0))
   if(length(S)>=x || max(t2)<=qchisq(p0,1,lower.tail=FALSE)) return(list(S=S,r=f/sqrt(h),share=b0*drop(A%*%b0)/h)); S<-c(S,which.max(t2)) } }
 for(x in 1:3){ c4<-ldsc_cs_prepare(g4,ld,path2,n_reweight=0,control=list(max_signals=x)); E4<-1+g4$N[ix]*max(0,c4$stats$pilot_h2)*d$L[ix,1]/Mref; q4<-dense(g4$Z[ix],g4$N[ix],R4,x,E4)
   stopifnot(c4$stats$n_signals[b]==length(q4$S),identical(as.numeric(na.omit(c4$stats$signal_index[b,])),q4$S-1))
   check_near(na.omit(c4$stats$signal_share[b,]),q4$share,1e-5); check_near(c4$stats$load[b,],colSums(q4$share*d$A[ix[q4$S],,drop=FALSE]),1e-5)
   w4<-with(list(l=pmax(1,d$L[ix,1]),N=g4$N[ix]),1/(l*(1/N+c4$stats$pilot_h2*d$L[ix,1]/Mref)^2)); k4<-p+3; G4<-unpack(c4$stats$gram[b,],p+4)
   check_near(G4[k4,k4]/sum(w4*q4$r^4),1,1e-5); check_near(G4[k4,p+4]/sum(w4*q4$r^2*g4$Z[ix]^2/g4$N[ix]),1,1e-5) }
-stopifnot(length(dense(g4$Z[ix],g4$N[ix],R4,3,E4)$S)>=2)
+stopifnot(length(dense(g4$Z[ix],g4$N[ix],R4,3,E4)$S)>=2,!3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4)$S,3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4,marginal=FALSE)$S)
 reject(ldsc_cs_refit(c4,control=list(max_signals=1L)))
 unlink(path2,recursive=TRUE)
 cat("Local-path dense, SE-statistic, cache, deletion and thread checks passed.\n")

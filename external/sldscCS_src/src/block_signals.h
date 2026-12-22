@@ -5,7 +5,9 @@
 // The LD shape of one block from up to max_signals SNPs.
 //   selection: the largest |Z|, then repeatedly the largest conditional |Z|
 //     (z_j - sqrt(N_j) R_jS b) / sqrt(1 - R_jS R_SS^-1 R_Sj),  b = R_SS^-1 (z_S / sqrt(N_S)),
-//     while its square, relative to expected (Z^2 from noise and polygenic background), passes p_signal and keeps conditional variance above min_cond_var;
+//     while the conditional and the marginal Z^2, relative to expected (noise and polygenic background),
+//     both pass p_signal and conditional variance stays above min_cond_var. The marginal test stops an LD
+//     mismatch from turning a null SNP correlated with a chosen one into a signal;
 //   shape: r = R_.S b / sqrt(b' R_SS b), so that d = r^2 carries slope u = b' R_SS b,
 //     the joint h2 of the signals, cross terms included. One SNP gives r = R_.s.
 namespace scs {
@@ -36,6 +38,7 @@ Signals block_signals(const std::vector<double>& z,const std::vector<double>& N,
     if(q>=ctl.max_signals) break;
     int pick=-1; double best=cut;
     for(int j=0;j<n;j++) {
+      if(z[j]*z[j]<=cut*expected[j]) continue;
       V rj=R.row(pos[j]).transpose();
       const double v=1-rj.dot(inv*rj);
       if(v<ctl.min_cond_var) continue;

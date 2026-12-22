@@ -17,7 +17,7 @@
 #'   SE statistic CT_b (the non-central statistic uses every SNP).
 #' @param threads OpenMP threads for the LD pass of ldsc_cs_prepare; 0 = all available.
 #' @param max_signals,p_signal,min_cond_var SNPs that build the LD shape of a block:
-#'   the largest |Z|, then up to max_signals in total by conditional |Z| at p_signal beyond the
+#'   the largest |Z|, then up to max_signals in total by conditional |Z|, conditional and marginal Z both passing p_signal beyond the
 #'   polygenic background at the pilot h2,
 #'   skipping SNPs whose variance given the chosen ones is below min_cond_var.
 #' @param n_start,p_start blocks that may start unshrunk: the n_start largest lead
