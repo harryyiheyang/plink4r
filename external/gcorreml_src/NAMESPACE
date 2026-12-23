@@ -1,0 +1,4 @@
+useDynLib(gcorreml, .registration = TRUE)
+importFrom(Rcpp, evalCpp)
+export(offset_build)
+export(fit_background)
