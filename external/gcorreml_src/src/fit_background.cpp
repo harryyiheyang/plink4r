@@ -1,8 +1,9 @@
 // [[Rcpp::depends(RcppEigen)]]
-// y_l = (w_l - offset_l)^2, Var(w_l) = v h_b lambda_l + e [1 + rho max(h_b - 1, 0)] + tau (lambda_1b / lambda_l)^delta_b / lambda_l.
-// One factor per block moves signal and noise together (rank 1); rho is the genome-wide slope of the noise on the excess
-// h_b - 1 (0: the noise does not move; 1: signal and noise grow alike), chosen on a grid by the marginal likelihood. h_b: IG-CS prior with a spike at 1 (log prior log_ph on the grid h); delta_b: one of the levels delta with fixed prior
-// weights; both integrated numerically per block. v, e >= e_min, tau >= 0: Newton steps on the expected likelihood.
+// y_l = (w_l - offset_l)^2, Var(w_l) = v h_b lambda_l + e [1 + rho_b max(h_b - 1, 0)] + tau (lambda_1b / lambda_l)^delta_b / lambda_l.
+// The excess h_b - 1 of a block is divided between signal and noise; rho_b is the share sent to the noise (0: all of it is signal).
+// Mixed per block: h_b, IG-CS prior with a spike at 1 (log prior log_ph on the grid h); delta_b and rho_b, one of the levels delta and
+// rho, prior = product of the fixed weights. At h_b <= 1 rho_b does nothing: the levels of rho share one evaluation and one prior mass.
+// All integrated numerically per block. v, e >= e_min, tau >= 0: Newton steps on the expected likelihood.
 #include <RcppEigen.h>
 #include <algorithm>
 #include <cmath>
@@ -19,11 +20,12 @@ namespace {
 inline double noise_factor(double h, double rho) { return 1 + rho * std::max(h - 1, 0.); }
 
 struct Model {
-  std::vector<std::int32_t> start; ArrayXd lam, y, delta; double rho;
-  int B, K, threads; ArrayXXd h, R;
-  ArrayXd leak(int b, int k) const {
+  std::vector<std::int32_t> start; ArrayXd lam, y, delta, rho;
+  // state k = level of delta (k % D) and level of rho (k / D); K = D * number of levels of rho
+  int B, D, K, threads; ArrayXXd h, R;
+  ArrayXd leak(int b, int d) const {
     const int f = start[b], n = start[b + 1] - f; const ArrayXd l = lam.segment(f, n);
-    return (delta[k] * (l[0] / l).log()).exp() / l;
+    return (delta[d] * (l[0] / l).log()).exp() / l;
   }
   // expected log-likelihood, score, expected information, sum over blocks of squared scores
   double eval(const Vector3d& t, Vector3d& s, Matrix3d& I, Matrix3d& J) const {
@@ -33,8 +35,8 @@ struct Model {
       sb[b].setZero(); ib[b].setZero(); lb[b] = 0;
       const int f = start[b], n = start[b + 1] - f; const auto yb = y.segment(f, n);
       for (int k = 0; k < K; ++k) if (R(b, k) > 1e-8) {
-        const ArrayXd x1 = h(b, k) * lam.segment(f, n), x3 = leak(b, k), i = (t[0] * x1 + t[1] * noise_factor(h(b, k), rho) + t[2] * x3).inverse(), i2 = i * i, z = (yb * i - 1) * i;
-        const double p = .5 * R(b, k), c2 = noise_factor(h(b, k), rho);
+        const ArrayXd x1 = h(b, k) * lam.segment(f, n), x3 = leak(b, k % D), i = (t[0] * x1 + t[1] * noise_factor(h(b, k), rho[k / D]) + t[2] * x3).inverse(), i2 = i * i, z = (yb * i - 1) * i;
+        const double p = .5 * R(b, k), c2 = noise_factor(h(b, k), rho[k / D]);
         lb[b] += p * (i.log() - yb * i).sum();
         sb[b] += p * Vector3d((z * x1).sum(), c2 * z.sum(), (z * x3).sum());
         const double a = c2 * (i2 * x1).sum(), c = c2 * (i2 * x3).sum(), d = (i2 * x1 * x3).sum();
@@ -52,11 +54,11 @@ struct Model {
 struct Fit { Vector3d th; Matrix3d cov; ArrayXXd h, R; double lik = 0, change = 0; int it = 0; bool conv = false; };
 
 // first: 0-based level of delta that starts the fit
-Fit fit_from(const gcorreml::Projection& p, const ArrayXd& delta, const ArrayXd& delta_weight, const ArrayXd& h, const ArrayXd& log_ph, double rho, int first,
+Fit fit_from(const gcorreml::Projection& p, const ArrayXd& delta, const ArrayXd& delta_weight, const ArrayXd& h, const ArrayXd& log_ph, const ArrayXd& rho, const ArrayXd& rho_weight, int first,
              double v, double e, double tau, double e_min, int maxit, double tol, int threads) {
-  Model m{p.start, p.lambda.cast<double>(), (p.w - p.offset).cast<double>().square(), delta, rho, (int)p.trace.size(), (int)delta.size(), threads, ArrayXXd(), ArrayXXd()};
-  const int B = m.B, K = m.K, H = h.size(); const std::vector<std::int32_t>& start = m.start; const ArrayXd &y = m.y, &lambda = m.lam;
-  m.h = ArrayXXd::Ones(B, K); m.R = ArrayXXd::Zero(B, K); m.R.col(first) = 1;
+  Model m{p.start, p.lambda.cast<double>(), (p.w - p.offset).cast<double>().square(), delta, rho, (int)p.trace.size(), (int)delta.size(), (int)(delta.size() * rho.size()), threads, ArrayXXd(), ArrayXXd()};
+  const int B = m.B, D = m.D, K = m.K, Q = rho.size(), H = h.size(); const std::vector<std::int32_t>& start = m.start; const ArrayXd &y = m.y, &lambda = m.lam;
+  m.h = ArrayXXd::Ones(B, K); m.R = ArrayXXd::Zero(B, K); for (int r = 0; r < Q; ++r) m.R.col(first + D * r) = rho_weight[r];
   const Vector3d lo(1e-10, e_min, 0);
   Vector3d th(v, std::max(e, e_min), tau); Matrix3d cov = Matrix3d::Zero();
   auto newton = [&]() {
@@ -81,17 +83,19 @@ Fit fit_from(const gcorreml::Projection& p, const ArrayXd& delta, const ArrayXd&
     }
   };
   newton();
-  const ArrayXd lh = h.log(); ArrayXd hr(H); for (int j = 0; j < H; ++j) hr[j] = noise_factor(h[j], rho); double lik = 0, change = 0; int it = 0; bool conv = false;
+  const ArrayXd lh = h.log(); double lik = 0, change = 0; int it = 0; bool conv = false;
   while (it < maxit) {
     ArrayXXd P(B, K);
 #pragma omp parallel for num_threads(threads) schedule(dynamic, 8)
     for (int b = 0; b < B; ++b) {
       const int f = start[b], n = start[b + 1] - f; const auto yb = y.segment(f, n); const ArrayXd x = th[0] * lambda.segment(f, n);
-      for (int k = 0; k < K; ++k) {
-        const ArrayXd o = th[2] * m.leak(b, k); ArrayXd q(H);
-        for (int j = 0; j < H; ++j) { const ArrayXd i = (h[j] * x + th[1] * hr[j] + o).inverse(); q[j] = .5 * (i.log() - yb * i).sum() + log_ph[j]; }
-        const double mx = q.maxCoeff(); q = (q - mx).exp(); const double z = q.sum();
-        m.h(b, k) = std::exp((q * lh).sum() / z); P(b, k) = mx + std::log(z) + std::log(delta_weight[k]);
+      for (int d = 0; d < D; ++d) {
+        const ArrayXd o = th[2] * m.leak(b, d); ArrayXd q(H);
+        for (int r = 0; r < Q; ++r) {
+          for (int j = 0; j < H; ++j) if (r == 0 || h[j] > 1) { const ArrayXd i = (h[j] * x + th[1] * noise_factor(h[j], rho[r]) + o).inverse(); q[j] = .5 * (i.log() - yb * i).sum() + log_ph[j]; }
+          const int k = d + D * r; const double mx = q.maxCoeff(); const ArrayXd c = (q - mx).exp(); const double z = c.sum();
+          m.h(b, k) = std::exp((c * lh).sum() / z); P(b, k) = mx + std::log(z) + std::log(delta_weight[d]) + std::log(rho_weight[r]);
+        }
       }
     }
     lik = 0;
@@ -111,20 +115,21 @@ Fit fit_from(const gcorreml::Projection& p, const ArrayXd& delta, const ArrayXd&
 // file: offset file of the trait; first: 1-based levels of delta to start from, the best likelihood is kept.
 // [[Rcpp::export]]
 Rcpp::List fit_background_cpp(const std::string& file, const Eigen::ArrayXd& delta, const Eigen::ArrayXd& delta_weight, const Eigen::ArrayXd& h,
-                              double sparsity, int prior_nodes, const std::vector<double>& rho, const std::vector<int>& first, double e_min, int maxit, double tol, int threads) {
+                              double sparsity, int prior_nodes, const Eigen::ArrayXd& rho, const Eigen::ArrayXd& rho_weight, const std::vector<int>& first, double e_min, int maxit, double tol, int threads) {
   const gcorreml::Projection p = gcorreml::read_projection(file);
   const int B = p.trace.size();
-  if (delta.size() != delta_weight.size() || first.empty() || rho.empty()) Rcpp::stop("one weight per level of delta, a value of rho and a start are needed");
+  if (delta.size() != delta_weight.size() || rho.size() != rho_weight.size() || !delta.size() || !rho.size() || first.empty()) Rcpp::stop("one weight per level of delta and of rho and a start are needed");
+  if (!(delta_weight > 0).all() || !(rho_weight > 0).all() || !(rho >= 0).all()) Rcpp::stop("weights must be positive and rho must not be negative");
   for (int k : first) if (k < 1 || k > delta.size()) Rcpp::stop("first must name levels of delta");
-  const ArrayXd prior = ig_cs_log_prior(h, B, sparsity, prior_nodes), dw = delta_weight / delta_weight.sum();
-  Rcpp::NumericVector liks(rho.size(), R_NegInf); Fit f; double best_rho = 0; bool have = false;
-  const double v0 = .1 / p.lambda.cast<double>().mean();
-  for (std::size_t q = 0; q < rho.size(); ++q) for (int k : first) {
-    const Fit g = fit_from(p, delta, dw, h, prior, rho[q], k - 1, v0, 1.05, 1e-3, e_min, maxit, tol, threads);
-    liks[q] = std::max(liks[q], g.lik);
-    if (!have || g.lik > f.lik) { f = g; best_rho = rho[q]; have = true; }
+  const ArrayXd prior = ig_cs_log_prior(h, B, sparsity, prior_nodes), dw = delta_weight / delta_weight.sum(), rw = rho_weight / rho_weight.sum();
+  Fit f; bool have = false; const double v0 = .1 / p.lambda.cast<double>().mean();
+  for (int k : first) {
+    const Fit g = fit_from(p, delta, dw, h, prior, rho, rw, k - 1, v0, 1.05, 1e-3, e_min, maxit, tol, threads);
+    if (!have || g.lik > f.lik) { f = g; have = true; }
   }
-  const ArrayXd hb = (f.h * f.R).rowwise().sum(), db = f.R.matrix() * delta.matrix();
+  const ArrayXd hb = (f.h * f.R).rowwise().sum(), db = f.R.matrix() * delta.matrix().replicate(rho.size(), 1);
+  const int D = delta.size(), Q = rho.size(); Rcpp::NumericMatrix rp(B, Q);
+  for (int r = 0; r < Q; ++r) for (int b = 0; b < B; ++b) rp(b, r) = f.R.row(b).segment(D * r, D).sum();
   Rcpp::NumericVector fixed(B);
   double excess = 0, offset = 0;
   for (int b = 0; b < B; ++b) {
@@ -135,7 +140,7 @@ Rcpp::List fit_background_cpp(const std::string& file, const Eigen::ArrayXd& del
   const double bg = f.th[0] * p.m / p.n; const VectorXd se = f.cov.diagonal().cwiseMax(0.).cwiseSqrt();
   return Rcpp::List::create(
     Rcpp::Named("h2") = Rcpp::NumericVector::create(Rcpp::Named("background") = bg, Rcpp::Named("excess") = excess, Rcpp::Named("offset") = offset, Rcpp::Named("total") = bg + excess + offset),
-    Rcpp::Named("h2_background_se") = se[0] * p.m / p.n, Rcpp::Named("e") = f.th[1], Rcpp::Named("e_se") = se[1], Rcpp::Named("tau") = f.th[2], Rcpp::Named("rho") = best_rho,
-    Rcpp::Named("ldsc_e") = p.e, Rcpp::Named("blocks") = Rcpp::DataFrame::create(Rcpp::Named("h") = Rcpp::wrap(hb), Rcpp::Named("delta") = Rcpp::wrap(db), Rcpp::Named("offset_h2") = fixed),
-    Rcpp::Named("iterations") = f.it, Rcpp::Named("converged") = f.conv, Rcpp::Named("change") = f.change, Rcpp::Named("loglik") = f.lik, Rcpp::Named("rho_loglik") = liks);
+    Rcpp::Named("h2_background_se") = se[0] * p.m / p.n, Rcpp::Named("e") = f.th[1], Rcpp::Named("e_se") = se[1], Rcpp::Named("tau") = f.th[2],
+    Rcpp::Named("ldsc_e") = p.e, Rcpp::Named("blocks") = Rcpp::DataFrame::create(Rcpp::Named("h") = Rcpp::wrap(hb), Rcpp::Named("delta") = Rcpp::wrap(db), Rcpp::Named("offset_h2") = fixed), Rcpp::Named("rho_prob") = rp,
+    Rcpp::Named("iterations") = f.it, Rcpp::Named("converged") = f.conv, Rcpp::Named("change") = f.change, Rcpp::Named("loglik") = f.lik);
 }

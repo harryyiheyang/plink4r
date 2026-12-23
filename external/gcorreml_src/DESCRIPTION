@@ -1,7 +1,7 @@
 Package: gcorreml
 Type: Package
 Title: Background Heritability and LD Mismatch in the Eigenspace of an LD Panel
-Version: 0.6.1
+Version: 0.6.2
 Author: OpenAI
 Maintainer: Local build <local@example.invalid>
 Description: Projects GWAS z-scores on the eigenvectors of the LD blocks of a
