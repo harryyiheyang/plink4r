@@ -13,7 +13,8 @@
 // is closed form and u_b is integrated by quadrature over log u.
 // The rows of a block are correlated, so nu is not their number: it is the degrees of
 // freedom at which log t_b has the spread observed across blocks,
-// trigamma(nu/2) = MAD(log t)^2.
+// trigamma(nu/2) = MAD(log t)^2. phi_sparsity = 0 is the limit k = infinity: every
+// lambda_b = 1 and no block is down-weighted.
 namespace scs {
 // Solves trigamma(y) = x by Newton steps on 1/trigamma.
 inline double trigamma_inverse(double x,double tol) {
@@ -31,6 +32,7 @@ class ResidualScale {
 public:
   ResidualScale(int blocks,const Control& ctl) : a(ctl.a),b(ctl.b),tol(ctl.opt),ku(ctl.quad),prior(ctl.quad) {
     ensure(ctl.phi_sparsity<blocks,"phi_sparsity must be smaller than the number of represented blocks.");
+    if(ctl.phi_sparsity==0) { k=R_PosInf; return; }
     k=std::pow((blocks-ctl.phi_sparsity)/ctl.phi_sparsity,2);
     const double lo=-std::log(k)-ctl.quadrange,hi=ctl.quadrange,step=(hi-lo)/(ctl.quad-1);
     for(int q=0;q<ctl.quad;q++) {
@@ -42,6 +44,7 @@ public:
   V operator()(const V& rss,const V& count,double sigma2) const {
     const int B=rss.size();
     V phi=V::Ones(B);
+    if(!std::isfinite(k)) return phi;
     std::vector<double> x;
     for(int g=0;g<B;g++) if(count[g]>0 && rss[g]>0) x.push_back(std::log(rss[g]));
     if(x.size()<3) return phi;

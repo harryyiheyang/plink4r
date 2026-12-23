@@ -47,6 +47,8 @@ dc <- f$se_decomposition; h2 <- f$H2_summary
 near(dc$var_total,dc$var_background+dc$var_local+2*dc$cov_background_local,1e-10); near(dc$var_total,dc$total_cr0+dc$total_noncentral+dc$total_central,1e-10)
 near(sqrt(c(dc$var_total,dc$var_background,dc$var_local)),h2$SE[match(c("Total","Background","Block_deviation"),h2$Category)],1e-10)
 
+off <- fit(max_open=.3,phi_sparsity=0); stopifnot(off$converged,all(off$Block_summary$Residual_scale==1),off$n_open==f$n_open)
+
 # Stopping rule: at least min_iter sweeps, then both changes below their tolerance.
 ctl <- ldsc_cs_control(); stopifnot(ctl$min_iter==30L,ctl$tol==1e-5,ctl$tol_local==1e-5); hs <- f$history
 stopifnot(which(seq_len(nrow(hs))>=30 & hs$outer_change<1e-5 & hs$local_change<1e-5)[1]==f$iter,fit(tol=10,tol_local=10)$iter==30L)

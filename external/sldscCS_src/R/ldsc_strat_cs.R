@@ -24,7 +24,7 @@
 #'   blocks; if too many pass, those with the largest |Z| are kept.
 #' @param init_lambda,init_cap ridge parameter and cap on Z^2 of the initial S-LDSC.
 #' @param phi_sparsity expected number of blocks with inflated residual variance in
-#'   the inverse-gamma CS prior that down-weights them. It does not affect which blocks open.
+#'   the inverse-gamma CS prior that down-weights them; 0 turns down-weighting off. It does not affect which blocks open.
 #' @param quad_grid,quad_range points of the quadrature over the log local scale of a
 #'   residual scale, and how far it extends beyond the spike and the tail.
 #' @export
@@ -37,12 +37,12 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
                             max_open = 0.1, init_lambda = 0.25, init_cap = 50,
                             phi_sparsity = 3, quad_grid = 400L, quad_range = 12) {
   ans <- as.list(environment())
-  for (nm in setdiff(names(ans),c("ld_floor","threads","max_open","init_lambda"))) {
+  for (nm in setdiff(names(ans),c("ld_floor","threads","max_open","init_lambda","phi_sparsity"))) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x <= 0)
       stop(nm, " must be a positive finite scalar", call. = FALSE)
   }
-  for (nm in c("ld_floor","threads","max_open","init_lambda")) {
+  for (nm in c("ld_floor","threads","max_open","init_lambda","phi_sparsity")) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x < 0)
       stop(nm, " must be a nonnegative finite scalar", call. = FALSE)

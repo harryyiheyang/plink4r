@@ -47,7 +47,7 @@ struct Control {
     ensure(tol>0 && tol_local>0 && opt>0 && opt<0.1 && rank>0 && rank<1 && logrange>0 && logrange<300 &&
            a>0 && b>0 && ld_floor>=0 && ld_floor<1 && minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0 &&
            quad>=50 && p_signal>0 && p_signal<1 && min_cond_var>0 && min_cond_var<1 && max_signals>0 &&
-           max_open>=0 && max_open<=1 && phi_sparsity>0 && quadrange>0 && init_lambda>=0 && init_cap>0,"Invalid control value.");
+           max_open>=0 && max_open<=1 && phi_sparsity>=0 && quadrange>0 && init_lambda>=0 && init_cap>0,"Invalid control value.");
   }
   // Convergence between sweeps, after at least minit of them:
   //   outer  max(|dlog sigma2|, |dlog Vg|) < tol,

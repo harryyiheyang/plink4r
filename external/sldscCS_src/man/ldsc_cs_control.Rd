@@ -67,7 +67,7 @@ blocks; if too many pass, those with the largest |Z| are kept.}
 \item{init_lambda, init_cap}{ridge parameter and cap on Z^2 of the initial S-LDSC.}
 
 \item{phi_sparsity}{expected number of blocks with inflated residual variance in
-the inverse-gamma CS prior that down-weights them. It does not affect which blocks open.}
+the inverse-gamma CS prior that down-weights them; 0 turns down-weighting off. It does not affect which blocks open.}
 
 \item{quad_grid, quad_range}{points of the quadrature over the log local scale of a
 residual scale, and how far it extends beyond the spike and the tail.}
