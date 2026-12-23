@@ -1,13 +1,14 @@
 Package: gcorreml
 Type: Package
 Title: Background Heritability and LD Mismatch in the Eigenspace of an LD Panel
-Version: 0.5.0
+Version: 0.6.0
 Author: OpenAI
 Maintainer: Local build <local@example.invalid>
 Description: Projects GWAS z-scores on the eigenvectors of the LD blocks of a
     reference panel, removes the genome-wide significant signals found by SuSiE
     as fixed effects, and fits a three-part variance (polygenic signal, sampling
-    noise, LD mismatch) with a block-level excess of heritability.
+    noise, LD mismatch) with one factor per block that
+    scales signal and noise together.
 License: file LICENSE
 Encoding: UTF-8
 Imports: Rcpp

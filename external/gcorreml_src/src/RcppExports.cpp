@@ -12,8 +12,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // fit_background_cpp
-Rcpp::List fit_background_cpp(const std::string& file, const Eigen::ArrayXd& delta, const Eigen::ArrayXd& delta_weight, const Eigen::ArrayXd& h, double sparsity, int prior_nodes, const std::vector<int>& first, double e_min, int maxit, double tol, int threads);
-RcppExport SEXP _gcorreml_fit_background_cpp(SEXP fileSEXP, SEXP deltaSEXP, SEXP delta_weightSEXP, SEXP hSEXP, SEXP sparsitySEXP, SEXP prior_nodesSEXP, SEXP firstSEXP, SEXP e_minSEXP, SEXP maxitSEXP, SEXP tolSEXP, SEXP threadsSEXP) {
+Rcpp::List fit_background_cpp(const std::string& file, const Eigen::ArrayXd& delta, const Eigen::ArrayXd& delta_weight, const Eigen::ArrayXd& h, double sparsity, int prior_nodes, const std::vector<double>& rho, const std::vector<int>& first, double e_min, int maxit, double tol, int threads);
+RcppExport SEXP _gcorreml_fit_background_cpp(SEXP fileSEXP, SEXP deltaSEXP, SEXP delta_weightSEXP, SEXP hSEXP, SEXP sparsitySEXP, SEXP prior_nodesSEXP, SEXP rhoSEXP, SEXP firstSEXP, SEXP e_minSEXP, SEXP maxitSEXP, SEXP tolSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -23,12 +23,13 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const Eigen::ArrayXd& >::type h(hSEXP);
     Rcpp::traits::input_parameter< double >::type sparsity(sparsitySEXP);
     Rcpp::traits::input_parameter< int >::type prior_nodes(prior_nodesSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type rho(rhoSEXP);
     Rcpp::traits::input_parameter< const std::vector<int>& >::type first(firstSEXP);
     Rcpp::traits::input_parameter< double >::type e_min(e_minSEXP);
     Rcpp::traits::input_parameter< int >::type maxit(maxitSEXP);
     Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
-    rcpp_result_gen = Rcpp::wrap(fit_background_cpp(file, delta, delta_weight, h, sparsity, prior_nodes, first, e_min, maxit, tol, threads));
+    rcpp_result_gen = Rcpp::wrap(fit_background_cpp(file, delta, delta_weight, h, sparsity, prior_nodes, rho, first, e_min, maxit, tol, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -63,7 +64,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_gcorreml_fit_background_cpp", (DL_FUNC) &_gcorreml_fit_background_cpp, 11},
+    {"_gcorreml_fit_background_cpp", (DL_FUNC) &_gcorreml_fit_background_cpp, 12},
     {"_gcorreml_offset_build_cpp", (DL_FUNC) &_gcorreml_offset_build_cpp, 19},
     {NULL, NULL, 0}
 };
