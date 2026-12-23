@@ -1,7 +1,7 @@
 Package: sldscCS
 Type: Package
 Title: Stratified LD Score Regression as a Linear Mixed Model
-Version: 0.2.8.1
+Version: 0.2.9
 Author: OpenAI
 Maintainer: Local build <local@example.invalid>
 Description: Partitions heritability by annotation from GWAS summary statistics.
@@ -16,4 +16,4 @@ LinkingTo: Rcpp, RcppEigen
 NeedsCompilation: yes
 Suggests: arrow
 RoxygenNote: 7.3.1
-Packaged: 2026-12-23 00:02:57 UTC; root
+Packaged: 2026-12-23 00:20:39 UTC; root

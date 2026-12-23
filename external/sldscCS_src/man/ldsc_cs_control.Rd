@@ -23,7 +23,7 @@ ldsc_cs_control(
   min_cond_var = 0.1,
   max_open = 0.1,
   init_lambda = 0.25,
-  init_cap = 30,
+  init_cap = 50,
   phi_sparsity = 3,
   phi_step = 0.1,
   quad_grid = 400L

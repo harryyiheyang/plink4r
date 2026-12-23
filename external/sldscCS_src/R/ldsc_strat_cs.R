@@ -34,7 +34,7 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
                             log_grid = 25L, log_range = 28,
                             chunk = 4096L, ld_floor = 0.01, threads = 0L,
                             max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1,
-                            max_open = 0.1, init_lambda = 0.25, init_cap = 30,
+                            max_open = 0.1, init_lambda = 0.25, init_cap = 50,
                             phi_sparsity = 3, phi_step = 0.1, quad_grid = 400L) {
   ans <- as.list(environment())
   for (nm in setdiff(names(ans),c("ld_floor","threads","max_open","init_lambda"))) {
@@ -112,11 +112,11 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
 #' @param ld_dir directory of block<N>.eigen.bin files.
 #' @param h2_init heritability in the weights of the first step of the initial S-LDSC.
 #' @param n_reweight further steps of the initial S-LDSC. Each step recomputes the
-#'   weights and the correction for the cap on Z^2 from the previous fit.
+#'   weights from the previous fit.
 #' @param control settings from ldsc_cs_control().
 #' @param thresh eigenvalue share passed to the eigen reader; 0 keeps every stored one.
 #' @export
-ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 2L,
+ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1L,
                             control = ldsc_cs_control(), thresh = 0) {
   control <- .scs_check(control)
   if (!is.character(ld_dir) || length(ld_dir)!=1L || is.na(ld_dir) || !dir.exists(ld_dir))

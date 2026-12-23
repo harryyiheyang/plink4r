@@ -9,7 +9,7 @@ ldsc_cs_prepare(
   ldscore,
   ld_dir,
   h2_init = 0.1,
-  n_reweight = 2L,
+  n_reweight = 1L,
   control = ldsc_cs_control(),
   thresh = 0
 )
@@ -22,7 +22,7 @@ ldsc_cs_prepare(
 \item{h2_init}{heritability in the weights of the first step of the initial S-LDSC.}
 
 \item{n_reweight}{further steps of the initial S-LDSC. Each step recomputes the
-weights and the correction for the cap on Z^2 from the previous fit.}
+weights from the previous fit.}
 
 \item{control}{settings from ldsc_cs_control().}
 
