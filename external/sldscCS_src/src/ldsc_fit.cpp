@@ -1,4 +1,5 @@
 #include "block_state.h"
+// [[Rcpp::interfaces(r, cpp)]]
 
 // Part 2, the S-LDSC-LMM, from the cache alone: CS-REML for the global coefficients,
 // the slopes of the open blocks and the block residual scales, then heritabilities,
@@ -282,5 +283,14 @@ Rcpp::List ldsc_refit_cpp(Rcpp::List stats,Rcpp::List control) {
   Fit f=iterate(x,y,ctl,x.open(ctl),scale);
   Rcpp::List out=report(y,f,ctl);
   out["residual_scale"]=f.phi;
+  return out;
+}
+
+// [[Rcpp::export]]
+Rcpp::LogicalVector ldsc_open_cpp(Rcpp::List stats,Rcpp::List control) {
+  using namespace scs;
+  const V open=Data(stats).open(Control(control));
+  Rcpp::LogicalVector out(open.size());
+  for(int b=0;b<open.size();b++) out[b]=open[b]>0;
   return out;
 }

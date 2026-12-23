@@ -9,3 +9,23 @@ ldsc_refit_cpp <- function(stats, control) {
     .Call(`_sldscCS_ldsc_refit_cpp`, stats, control)
 }
 
+ldsc_open_cpp <- function(stats, control) {
+    .Call(`_sldscCS_ldsc_open_cpp`, stats, control)
+}
+
+ldsc_initial_cpp <- function(z, N, L, A, rb_in, index, blocks, h2_init, n_reweight, control) {
+    .Call(`_sldscCS_ldsc_initial_cpp`, z, N, L, A, rb_in, index, blocks, h2_init, n_reweight, control)
+}
+
+ldsc_signals_cpp <- function(z, N, expected, R, pos, control) {
+    .Call(`_sldscCS_ldsc_signals_cpp`, z, N, expected, R, pos, control)
+}
+
+ldsc_residual_scale_cpp <- function(rss, count, sigma2, control) {
+    .Call(`_sldscCS_ldsc_residual_scale_cpp`, rss, count, sigma2, control)
+}
+
+# Register entry points for exported C++ functions
+methods::setLoadAction(function(ns) {
+    .Call(`_sldscCS_RcppExport_registerCCallable`)
+})

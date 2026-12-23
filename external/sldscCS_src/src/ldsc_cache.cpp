@@ -1,6 +1,7 @@
 #include "block_signals.h"
 #include "ldsc_background.h"
 #include <chrono>
+// [[Rcpp::interfaces(r, cpp)]]
 
 // One pass over the data. The regression rows are built once, by LD block (Rows), and
 // used three times: initial S-LDSC, choice of the signals, block Gram matrices.

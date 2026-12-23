@@ -1,9 +1,9 @@
-# sldscCS 0.2.11
+# sldscCS 0.3.0
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen；读 Parquet 时需要 arrow。
 
 ```r
-install.packages("sldscCS_0.2.11.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.3.0.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 数据只读一次
 fit   <- ldsc_cs_refit(cache)                                               # 不再读任何文件
@@ -13,6 +13,26 @@ fit$Block_summary[fit$Block_summary$Open, ]
 ```
 
 命令行入口：`system.file("run_sldsc_cs.R", package="sldscCS")`，参数 `--ld-dir= --cache= --threads= --n-reweight=`。
+
+## 单步接口
+
+每一步都可以单独调用，用的就是主流程的同一份代码。
+
+| R 函数 | 做什么 | 输入 |
+|---|---|---|
+| `ldsc_cs_initial(gwas, ldscore)` | 第 1 部分：S-LDSC 初值，给 h²、系数、每个 SNP 的背景 E_j | 不需要 LD 文件 |
+| `ldsc_cs_signals(z, N, R, expected)` | 一个 block 的 anchor 和局部形状 d_j | 该块的 LD 矩阵 |
+| `ldsc_cs_open(cache)` | 哪些 block 打开 | 缓存 |
+| `ldsc_cs_residual_scale(rss, count, sigma2)` | 每个 block 的降权系数 φ_b | 每块的平均加权残差平方 |
+
+别的包从 C++ 调用：DESCRIPTION 里写 `Imports: sldscCS` 和 `LinkingTo: Rcpp, RcppEigen, sldscCS`，NAMESPACE 里导入 sldscCS，然后
+
+```cpp
+#include <sldscCS.h>
+Eigen::VectorXd phi = sldscCS::ldsc_residual_scale_cpp(rss, count, sigma2, control);
+```
+
+C++ 接口共六个：`ldsc_prepare_cpp`、`ldsc_refit_cpp`、`ldsc_initial_cpp`、`ldsc_signals_cpp`、`ldsc_open_cpp`、`ldsc_residual_scale_cpp`。`control` 传 `ldsc_cs_control()` 的结果。
 
 ## 第 1 部分：S-LDSC 初值
 

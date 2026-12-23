@@ -3,6 +3,8 @@
 
 #include <RcppEigen.h>
 #include <Rcpp.h>
+#include <string>
+#include <set>
 
 using namespace Rcpp;
 
@@ -13,10 +15,9 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 
 // ldsc_prepare_cpp
 Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, Rcpp::IntegerVector panel_index, Rcpp::CharacterVector files, double thresh, double h2_init, int n_reweight, Rcpp::List control);
-RcppExport SEXP _sldscCS_ldsc_prepare_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP panel_indexSEXP, SEXP filesSEXP, SEXP threshSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
+static SEXP _sldscCS_ldsc_prepare_cpp_try(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP panel_indexSEXP, SEXP filesSEXP, SEXP threshSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type N(NSEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type L(LSEXP);
@@ -31,24 +32,256 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
     rcpp_result_gen = Rcpp::wrap(ldsc_prepare_cpp(z, N, L, A, rb_in, index, panel_index, files, thresh, h2_init, n_reweight, control));
     return rcpp_result_gen;
-END_RCPP
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _sldscCS_ldsc_prepare_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP panel_indexSEXP, SEXP filesSEXP, SEXP threshSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_sldscCS_ldsc_prepare_cpp_try(zSEXP, NSEXP, LSEXP, ASEXP, rb_inSEXP, indexSEXP, panel_indexSEXP, filesSEXP, threshSEXP, h2_initSEXP, n_reweightSEXP, controlSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        Rf_error("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
 }
 // ldsc_refit_cpp
 Rcpp::List ldsc_refit_cpp(Rcpp::List stats, Rcpp::List control);
-RcppExport SEXP _sldscCS_ldsc_refit_cpp(SEXP statsSEXP, SEXP controlSEXP) {
+static SEXP _sldscCS_ldsc_refit_cpp_try(SEXP statsSEXP, SEXP controlSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::List >::type stats(statsSEXP);
     Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
     rcpp_result_gen = Rcpp::wrap(ldsc_refit_cpp(stats, control));
     return rcpp_result_gen;
-END_RCPP
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _sldscCS_ldsc_refit_cpp(SEXP statsSEXP, SEXP controlSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_sldscCS_ldsc_refit_cpp_try(statsSEXP, controlSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        Rf_error("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// ldsc_open_cpp
+Rcpp::LogicalVector ldsc_open_cpp(Rcpp::List stats, Rcpp::List control);
+static SEXP _sldscCS_ldsc_open_cpp_try(SEXP statsSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< Rcpp::List >::type stats(statsSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(ldsc_open_cpp(stats, control));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _sldscCS_ldsc_open_cpp(SEXP statsSEXP, SEXP controlSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_sldscCS_ldsc_open_cpp_try(statsSEXP, controlSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        Rf_error("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// ldsc_initial_cpp
+Rcpp::List ldsc_initial_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, int blocks, double h2_init, int n_reweight, Rcpp::List control);
+static SEXP _sldscCS_ldsc_initial_cpp_try(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP blocksSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type z(zSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type N(NSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type L(LSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type A(ASEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type rb_in(rb_inSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type index(indexSEXP);
+    Rcpp::traits::input_parameter< int >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< double >::type h2_init(h2_initSEXP);
+    Rcpp::traits::input_parameter< int >::type n_reweight(n_reweightSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(ldsc_initial_cpp(z, N, L, A, rb_in, index, blocks, h2_init, n_reweight, control));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _sldscCS_ldsc_initial_cpp(SEXP zSEXP, SEXP NSEXP, SEXP LSEXP, SEXP ASEXP, SEXP rb_inSEXP, SEXP indexSEXP, SEXP blocksSEXP, SEXP h2_initSEXP, SEXP n_reweightSEXP, SEXP controlSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_sldscCS_ldsc_initial_cpp_try(zSEXP, NSEXP, LSEXP, ASEXP, rb_inSEXP, indexSEXP, blocksSEXP, h2_initSEXP, n_reweightSEXP, controlSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        Rf_error("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// ldsc_signals_cpp
+Rcpp::List ldsc_signals_cpp(const std::vector<double>& z, const std::vector<double>& N, const Eigen::VectorXd& expected, const Eigen::Map<Eigen::MatrixXd> R, std::vector<int> pos, Rcpp::List control);
+static SEXP _sldscCS_ldsc_signals_cpp_try(SEXP zSEXP, SEXP NSEXP, SEXP expectedSEXP, SEXP RSEXP, SEXP posSEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type z(zSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type N(NSEXP);
+    Rcpp::traits::input_parameter< const Eigen::VectorXd& >::type expected(expectedSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::MatrixXd> >::type R(RSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type pos(posSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(ldsc_signals_cpp(z, N, expected, R, pos, control));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _sldscCS_ldsc_signals_cpp(SEXP zSEXP, SEXP NSEXP, SEXP expectedSEXP, SEXP RSEXP, SEXP posSEXP, SEXP controlSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_sldscCS_ldsc_signals_cpp_try(zSEXP, NSEXP, expectedSEXP, RSEXP, posSEXP, controlSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        Rf_error("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// ldsc_residual_scale_cpp
+Eigen::VectorXd ldsc_residual_scale_cpp(const Eigen::VectorXd& rss, const Eigen::VectorXd& count, double sigma2, Rcpp::List control);
+static SEXP _sldscCS_ldsc_residual_scale_cpp_try(SEXP rssSEXP, SEXP countSEXP, SEXP sigma2SEXP, SEXP controlSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< const Eigen::VectorXd& >::type rss(rssSEXP);
+    Rcpp::traits::input_parameter< const Eigen::VectorXd& >::type count(countSEXP);
+    Rcpp::traits::input_parameter< double >::type sigma2(sigma2SEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    rcpp_result_gen = Rcpp::wrap(ldsc_residual_scale_cpp(rss, count, sigma2, control));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _sldscCS_ldsc_residual_scale_cpp(SEXP rssSEXP, SEXP countSEXP, SEXP sigma2SEXP, SEXP controlSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_sldscCS_ldsc_residual_scale_cpp_try(rssSEXP, countSEXP, sigma2SEXP, controlSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        Rf_error("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+
+// validate (ensure exported C++ functions exist before calling them)
+static int _sldscCS_RcppExport_validate(const char* sig) { 
+    static std::set<std::string> signatures;
+    if (signatures.empty()) {
+        signatures.insert("Rcpp::List(*ldsc_prepare_cpp)(Rcpp::NumericVector,Rcpp::NumericVector,Rcpp::List,Rcpp::List,Rcpp::IntegerVector,Rcpp::IntegerVector,Rcpp::IntegerVector,Rcpp::CharacterVector,double,double,int,Rcpp::List)");
+        signatures.insert("Rcpp::List(*ldsc_refit_cpp)(Rcpp::List,Rcpp::List)");
+        signatures.insert("Rcpp::LogicalVector(*ldsc_open_cpp)(Rcpp::List,Rcpp::List)");
+        signatures.insert("Rcpp::List(*ldsc_initial_cpp)(Rcpp::NumericVector,Rcpp::NumericVector,Rcpp::List,Rcpp::List,Rcpp::IntegerVector,Rcpp::IntegerVector,int,double,int,Rcpp::List)");
+        signatures.insert("Rcpp::List(*ldsc_signals_cpp)(const std::vector<double>&,const std::vector<double>&,const Eigen::VectorXd&,const Eigen::Map<Eigen::MatrixXd>,std::vector<int>,Rcpp::List)");
+        signatures.insert("Eigen::VectorXd(*ldsc_residual_scale_cpp)(const Eigen::VectorXd&,const Eigen::VectorXd&,double,Rcpp::List)");
+    }
+    return signatures.find(sig) != signatures.end();
+}
+
+// registerCCallable (register entry points for exported C++ functions)
+RcppExport SEXP _sldscCS_RcppExport_registerCCallable() { 
+    R_RegisterCCallable("sldscCS", "_sldscCS_ldsc_prepare_cpp", (DL_FUNC)_sldscCS_ldsc_prepare_cpp_try);
+    R_RegisterCCallable("sldscCS", "_sldscCS_ldsc_refit_cpp", (DL_FUNC)_sldscCS_ldsc_refit_cpp_try);
+    R_RegisterCCallable("sldscCS", "_sldscCS_ldsc_open_cpp", (DL_FUNC)_sldscCS_ldsc_open_cpp_try);
+    R_RegisterCCallable("sldscCS", "_sldscCS_ldsc_initial_cpp", (DL_FUNC)_sldscCS_ldsc_initial_cpp_try);
+    R_RegisterCCallable("sldscCS", "_sldscCS_ldsc_signals_cpp", (DL_FUNC)_sldscCS_ldsc_signals_cpp_try);
+    R_RegisterCCallable("sldscCS", "_sldscCS_ldsc_residual_scale_cpp", (DL_FUNC)_sldscCS_ldsc_residual_scale_cpp_try);
+    R_RegisterCCallable("sldscCS", "_sldscCS_RcppExport_validate", (DL_FUNC)_sldscCS_RcppExport_validate);
+    return R_NilValue;
 }
 
 static const R_CallMethodDef CallEntries[] = {
     {"_sldscCS_ldsc_prepare_cpp", (DL_FUNC) &_sldscCS_ldsc_prepare_cpp, 12},
     {"_sldscCS_ldsc_refit_cpp", (DL_FUNC) &_sldscCS_ldsc_refit_cpp, 2},
+    {"_sldscCS_ldsc_open_cpp", (DL_FUNC) &_sldscCS_ldsc_open_cpp, 2},
+    {"_sldscCS_ldsc_initial_cpp", (DL_FUNC) &_sldscCS_ldsc_initial_cpp, 10},
+    {"_sldscCS_ldsc_signals_cpp", (DL_FUNC) &_sldscCS_ldsc_signals_cpp, 6},
+    {"_sldscCS_ldsc_residual_scale_cpp", (DL_FUNC) &_sldscCS_ldsc_residual_scale_cpp, 4},
+    {"_sldscCS_RcppExport_registerCCallable", (DL_FUNC) &_sldscCS_RcppExport_registerCCallable, 0},
     {NULL, NULL, 0}
 };
 

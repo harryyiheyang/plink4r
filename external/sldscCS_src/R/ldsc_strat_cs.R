@@ -102,31 +102,15 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
   do.call(ldsc_cs_control, control)
 }
 
-#' Read the data once and build the cache
-#'
-#' One pass over the GWAS, the LD scores and one eigen file per LD block: regression rows
-#' by block, initial S-LDSC (its h2 gives the weights, its expected Z^2 the background),
-#' signals and LD shape of every block, block Gram matrices and the statistics of the
-#' standard errors. cache$timing lists the time of every part.
-#' @param gwas,ldscore data frames or file names; see README.
-#' @param ld_dir directory of block<N>.eigen.bin files.
-#' @param h2_init heritability in the weights of the first step of the initial S-LDSC.
-#' @param n_reweight further steps of the initial S-LDSC. Each step recomputes the
-#'   weights from the previous fit.
-#' @param control settings from ldsc_cs_control().
-#' @param thresh eigenvalue share passed to the eigen reader; 0 keeps every stored one.
-#' @export
-ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1L,
-                            control = ldsc_cs_control(), thresh = 0) {
-  control <- .scs_check(control)
-  if (!is.character(ld_dir) || length(ld_dir)!=1L || is.na(ld_dir) || !dir.exists(ld_dir))
-    stop("ld_dir must be a directory of block<N>.eigen.bin files.",call.=FALSE)
-  if (!is.numeric(thresh) || length(thresh)!=1L || !is.finite(thresh) || thresh>1)
-    stop("thresh must be a finite value at most one.",call.=FALSE)
+.scs_start <- function(h2_init, n_reweight) {
   if (!(is.numeric(h2_init) && length(h2_init)==1L && is.finite(h2_init) && h2_init>=0 &&
         is.numeric(n_reweight) && length(n_reweight)==1L && is.finite(n_reweight) &&
         n_reweight>=0 && n_reweight<.Machine$integer.max && n_reweight==floor(n_reweight)))
     stop("Check h2_init and n_reweight",call.=FALSE)
+}
+
+# Match GWAS to reference rows, grouped by block. Columns are passed on without a copy.
+.scs_match <- function(gwas, ldscore) {
   t0 <- proc.time()[["elapsed"]]
   keys <- c("Block","Index")
   g <- .scs_table(gwas, c(keys,"Z","N"), "gwas")
@@ -166,29 +150,50 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1
   j <- j[ord]
   qc <- c(reference=nrow(ld),gwas=nrow(g),invalid_gwas=nrow(g)-length(valid),
           unmatched_gwas=length(valid)-length(i),regression=length(i))
-  rm(gi,ref,valid,matched,ok,ord)
-  paths <- file.path(path.expand(ld_dir),paste0("block",as.integer(ids),".eigen.bin"))
+  list(z=as.numeric(g$Z[j]),N=as.numeric(g$N[j]),L=lapply(lc,function(nm) ld[[nm]]),
+       A=lapply(ac,function(nm) ld[[nm]]),block=rb,row=i,index=as.integer(ld$Index),
+       ids=ids,annotations=an,qc=qc,read=t_read)
+}
+
+#' Read the data once and build the cache
+#'
+#' One pass over the GWAS, the LD scores and one eigen file per LD block: regression rows
+#' by block, initial S-LDSC (its h2 gives the weights, its expected Z^2 the background),
+#' signals and LD shape of every block, block Gram matrices and the statistics of the
+#' standard errors. cache$timing lists the time of every part.
+#' @param gwas,ldscore data frames or file names; see README.
+#' @param ld_dir directory of block<N>.eigen.bin files.
+#' @param h2_init heritability in the weights of the first step of the initial S-LDSC.
+#' @param n_reweight further steps of the initial S-LDSC. Each step recomputes the
+#'   weights from the previous fit.
+#' @param control settings from ldsc_cs_control().
+#' @param thresh eigenvalue share passed to the eigen reader; 0 keeps every stored one.
+#' @export
+ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1L,
+                            control = ldsc_cs_control(), thresh = 0) {
+  control <- .scs_check(control)
+  if (!is.character(ld_dir) || length(ld_dir)!=1L || is.na(ld_dir) || !dir.exists(ld_dir))
+    stop("ld_dir must be a directory of block<N>.eigen.bin files.",call.=FALSE)
+  if (!is.numeric(thresh) || length(thresh)!=1L || !is.finite(thresh) || thresh>1)
+    stop("thresh must be a finite value at most one.",call.=FALSE)
+  .scs_start(h2_init,n_reweight)
+  t0 <- proc.time()[["elapsed"]]
+  x <- .scs_match(gwas,ldscore)
+  paths <- file.path(path.expand(ld_dir),paste0("block",as.integer(x$ids),".eigen.bin"))
   t1 <- proc.time()[["elapsed"]]
-  raw <- ldsc_prepare_cpp(as.numeric(g$Z[j]),as.numeric(g$N[j]),
-    lapply(lc,function(nm) ld[[nm]]),lapply(ac,function(nm) ld[[nm]]),rb,i,
-    as.integer(ld$Index),paths,thresh,h2_init,as.integer(n_reweight),control)
-  raw$timing$table_read <- t_read
-  raw$timing$match <- t1-t0-t_read
+  raw <- ldsc_prepare_cpp(x$z,x$N,x$L,x$A,x$block,x$row,x$index,paths,thresh,h2_init,
+                          as.integer(n_reweight),control)
+  raw$timing$table_read <- x$read
+  raw$timing$match <- t1-t0-x$read
   raw$timing$cpp_total <- proc.time()[["elapsed"]]-t1
   settings <- list(h2_init=h2_init,n_reweight=n_reweight,control=control,
-                   thresh=thresh, M=nrow(ld))
-  structure(list(version=7L,stats=raw,ids=ids,annotations=an,qc=qc,settings=settings,
+                   thresh=thresh, M=length(x$block))
+  structure(list(version=7L,stats=raw,ids=x$ids,annotations=x$annotations,qc=x$qc,settings=settings,
                  timing=raw$timing),class="sldsc_cs_cache")
 }
 
-#' Fit the S-LDSC-LMM from a cache
-#'
-#' Z^2/N = a/N + tau0 L2 + X'tau + d_b u_b + e by CS-REML, u_b in the open blocks only.
-#' No GWAS, LD score or eigen file is read.
-#' @param cache result of ldsc_cs_prepare().
-#' @param control optional named changes to the settings stored in the cache.
-#' @export
-ldsc_cs_refit <- function(cache, control=NULL) {
+# Settings of a refit: those of the cache with the named changes.
+.scs_settings <- function(cache, control) {
   if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,7L) ||
       !is.list(cache$stats) || length(cache$ids)!=cache$stats$B || length(cache$annotations)!=cache$stats$p)
     stop("Supply an intact cache from ldsc_cs_prepare() of this version.",call.=FALSE)
@@ -202,8 +207,20 @@ ldsc_cs_refit <- function(cache, control=NULL) {
   if (!identical(unlist(ctl[fixed]),unlist(cache$settings$control[fixed])))
     stop("Changing ",paste(fixed,collapse=", ")," requires a new cache.",call.=FALSE)
   settings$control <- ctl
+  settings
+}
+
+#' Fit the S-LDSC-LMM from a cache
+#'
+#' Z^2/N = a/N + tau0 L2 + X'tau + d_b u_b + e by CS-REML, u_b in the open blocks only.
+#' No GWAS, LD score or eigen file is read.
+#' @param cache result of ldsc_cs_prepare().
+#' @param control optional named changes to the settings stored in the cache.
+#' @export
+ldsc_cs_refit <- function(cache, control=NULL) {
+  settings <- .scs_settings(cache,control)
   t0 <- proc.time()[["elapsed"]]
-  fit <- ldsc_refit_cpp(cache$stats,ctl)
+  fit <- ldsc_refit_cpp(cache$stats,settings$control)
   ans <- .scs_report(fit,cache$ids,cache$annotations,cache$qc,settings,cache$stats)
   ans$timing <- list(prepare=cache$timing,refit=proc.time()[["elapsed"]]-t0)
   ans
