@@ -1,0 +1,3 @@
+useDynLib(ldanchor, .registration = TRUE)
+importFrom(Rcpp, evalCpp)
+export(read_pairs, complete_block, complete_panel)

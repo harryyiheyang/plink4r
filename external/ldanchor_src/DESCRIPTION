@@ -1,0 +1,16 @@
+Package: ldanchor
+Type: Package
+Title: Completion of a Thresholded In-Sample LD Matrix with a Reference Panel
+Version: 0.1.0
+Author: Yihe Yang
+Maintainer: Local build <local@example.invalid>
+Description: Builds an LD panel for a GWAS whose in-sample LD is published only
+    for pairs above a threshold. The published pairs are anchors; the matrix
+    closest to the reference panel that matches them, and that keeps the
+    unpublished pairs below the threshold, is found block by block and stored as
+    an eigen file.
+License: file LICENSE
+Encoding: UTF-8
+Imports: Rcpp, parallel
+LinkingTo: Rcpp, RcppEigen
+NeedsCompilation: yes
