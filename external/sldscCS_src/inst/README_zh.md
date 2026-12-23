@@ -1,9 +1,9 @@
-# sldscCS 0.2.8
+# sldscCS 0.2.8.1
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen；读 Parquet 时需要 arrow。
 
 ```r
-install.packages("sldscCS_0.2.8.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.8.1.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 数据只读一次
 fit   <- ldsc_cs_refit(cache)                                               # 不再读任何文件
@@ -19,7 +19,7 @@ fit$Block_summary[fit$Block_summary$Open, ]
     min(Z_j², 30) / g_j = a + N_j (τ0 L2_j + X_jᵀτ) + e_j
 
 - 单一截距；ridge init_lambda = 0.25，只罚注释；不做 CV。
-- 权重 1/(max(1, L2) (1/N + h² L2/M)²)。第一步用 h2_init = 0.1，之后做 n_reweight = 1 步，每步用上一步的 h²。
+- 权重 1/(max(1, L2) (1/N + h² L2/M)²)。第一步用 h2_init = 0.1，之后做 n_reweight = 2 步，每步用上一步的 h²。
 - g_j 是截断的修正：E_j 为上一步的预期 Z²，g_j = E[min(E_j χ²₁, 30)] / E_j。第一步 g = 1。
 - 初值只做两件事：给主模型的权重提供 h²；给出每个 SNP 的背景 E_j = max(1, a + N_j(τ0 L2_j + X_jᵀτ))。
 

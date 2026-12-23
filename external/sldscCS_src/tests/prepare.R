@@ -27,7 +27,7 @@ for (s in c(0,1,4)) { ca <- ldsc_cs_prepare(big,ld,path,n_reweight=s); r <- init
   top <- tapply(seq_len(Mref),d$b,function(i) i[which.max(abs(big$Z[i]))]); near(ca$stats$lead_expected,r$E[top],1e-6) }
 
 # Cached block statistics against direct formulas, block 1 with one signal.
-one <- ldsc_cs_prepare(big,ld,path,control=list(max_signals=1L)); r <- init(big,1)
+one <- ldsc_cs_prepare(big,ld,path,control=list(max_signals=1L)); r <- init(big,2)
 ix <- which(d$b==1); R <- RR[[1]]; j <- which.max(abs(big$Z[ix])); s <- R[,j]; N1 <- g$N[ix]
 W <- 1/(pmax(1,d$L[ix,1])*(1/N1+r$h*d$L[ix,1]/Mref)^2); X1 <- cbind(1/N1,d$L[ix,]/Mref,s^2); k1 <- p+3
 rows <- cbind(X1,big$Z[ix]^2/N1); Gd <- crossprod(rows,rows*W); near(unpack(one$stats$gram[1,],k1+1)/outer(diag(Gd)^.5+1e-100,diag(Gd)^.5+1e-100),Gd/outer(diag(Gd)^.5+1e-100,diag(Gd)^.5+1e-100))
@@ -52,7 +52,7 @@ dense <- function(z,N,R,x,E,marginal=TRUE,sign=TRUE) {
     S <- c(S,which.max(ifelse(ok,t2,0)))
   }
 }
-E4 <- init(g4,1); chosen <- function(ca,b) as.numeric(na.omit(ca$stats$signal_index[b,]))+1
+E4 <- init(g4,2); chosen <- function(ca,b) as.numeric(na.omit(ca$stats$signal_index[b,]))+1
 for (x in 1:3) {
   c4 <- ldsc_cs_prepare(g4,ld,path,control=list(max_signals=x)); q4 <- dense(g4$Z[ix],g4$N[ix],R4,x,E4$E[ix])
   stopifnot(identical(chosen(c4,b),as.numeric(q4$S)),c4$stats$n_signals[b]==length(q4$S))
@@ -63,7 +63,7 @@ for (x in 1:3) {
 stopifnot(length(q4$S)>=2,!3%in%q4$S,3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4$E[ix],marginal=FALSE,sign=FALSE)$S)
 # A SNP that passes marginally while its joint effect opposes its marginal Z is not chosen either.
 g5 <- g4; g5$Z[ix] <- sqrt(g5$N[ix])*R4[,2]*150/sqrt(mean(g5$N[ix])); k5 <- order(-abs(R4[,2]))[2]; g5$Z[ix[k5]] <- .45*g5$Z[ix[k5]]
-c5 <- ldsc_cs_prepare(g5,ld,path); E5 <- init(g5,1)$E[ix]; q5 <- dense(g5$Z[ix],g5$N[ix],R4,3,E5)
+c5 <- ldsc_cs_prepare(g5,ld,path); E5 <- init(g5,2)$E[ix]; q5 <- dense(g5$Z[ix],g5$N[ix],R4,3,E5)
 stopifnot(identical(chosen(c5,b),as.numeric(q5$S)),!k5%in%q5$S,k5%in%dense(g5$Z[ix],g5$N[ix],R4,3,E5,sign=FALSE)$S)
 stopifnot(all(na.omit(c(c5$stats$signal_share))>0),all(na.omit(c(c4$stats$signal_share))>0))
 

@@ -1,4 +1,4 @@
-# Rscript run_sldsc_cs.R GWAS.tsv LD.tsv.gz output.rds --ld-dir=DIR [--cache=stats.rds] [--threads=N] [--n-reweight=1]
+# Rscript run_sldsc_cs.R GWAS.tsv LD.tsv.gz output.rds --ld-dir=DIR [--cache=stats.rds] [--threads=N] [--n-reweight=2]
 # GWAS needs Block/Index (or SNP/A1/A2 to match the reference) plus Z and N.
 suppressPackageStartupMessages({library(data.table); library(sldscCS)})
 args <- commandArgs(trailingOnly=TRUE)
@@ -11,10 +11,10 @@ arg <- function(key) {
 ld_dir <- arg("--ld-dir="); cache_file <- arg("--cache=")
 threads <- arg("--threads="); n_reweight <- arg("--n-reweight=")
 threads <- if (is.null(threads)) 0L else as.integer(threads)
-n_reweight <- if (is.null(n_reweight)) 1L else as.integer(n_reweight)
+n_reweight <- if (is.null(n_reweight)) 2L else as.integer(n_reweight)
 args <- args[!grepl("^--(ld-dir|cache|threads|n-reweight)=",args)]
 if (length(args)!=3L || is.null(ld_dir))
-  stop("Provide GWAS, LD scores, output.rds --ld-dir=DIR [--cache=stats.rds] [--threads=N] [--n-reweight=1].")
+  stop("Provide GWAS, LD scores, output.rds --ld-dir=DIR [--cache=stats.rds] [--threads=N] [--n-reweight=2].")
 if (!is.null(cache_file) && (file.exists(cache_file) ||
     identical(normalizePath(cache_file,mustWork=FALSE),normalizePath(args[3],mustWork=FALSE))))
   stop("Choose a new, distinct cache filename.")

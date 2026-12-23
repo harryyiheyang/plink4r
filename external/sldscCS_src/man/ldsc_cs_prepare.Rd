@@ -9,7 +9,7 @@ ldsc_cs_prepare(
   ldscore,
   ld_dir,
   h2_init = 0.1,
-  n_reweight = 1L,
+  n_reweight = 2L,
   control = ldsc_cs_control(),
   thresh = 0
 )

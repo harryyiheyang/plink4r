@@ -116,7 +116,7 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
 #' @param control settings from ldsc_cs_control().
 #' @param thresh eigenvalue share passed to the eigen reader; 0 keeps every stored one.
 #' @export
-ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1L,
+ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 2L,
                             control = ldsc_cs_control(), thresh = 0) {
   control <- .scs_check(control)
   if (!is.character(ld_dir) || length(ld_dir)!=1L || is.na(ld_dir) || !dir.exists(ld_dir))
