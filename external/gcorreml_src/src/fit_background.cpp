@@ -1,7 +1,7 @@
 // [[Rcpp::depends(RcppEigen)]]
-// y_l = (w_l - offset_l)^2, Var(w_l) = v h_b lambda_l + e h_b^rho + tau (lambda_1b / lambda_l)^delta_b / lambda_l.
-// One factor per block moves signal and noise together (rank 1): rho = 0 leaves the noise alone, rho = 1 scales both alike;
-// rho is common to all blocks and chosen on a grid by the marginal likelihood. h_b: IG-CS prior with a spike at 1 (log prior log_ph on the grid h); delta_b: one of the levels delta with fixed prior
+// y_l = (w_l - offset_l)^2, Var(w_l) = v h_b lambda_l + e [1 + rho max(h_b - 1, 0)] + tau (lambda_1b / lambda_l)^delta_b / lambda_l.
+// One factor per block moves signal and noise together (rank 1); rho is the genome-wide slope of the noise on the excess
+// h_b - 1 (0: the noise does not move; 1: signal and noise grow alike), chosen on a grid by the marginal likelihood. h_b: IG-CS prior with a spike at 1 (log prior log_ph on the grid h); delta_b: one of the levels delta with fixed prior
 // weights; both integrated numerically per block. v, e >= e_min, tau >= 0: Newton steps on the expected likelihood.
 #include <RcppEigen.h>
 #include <algorithm>
@@ -15,6 +15,8 @@
 using Eigen::ArrayXd; using Eigen::ArrayXXd; using Eigen::Matrix3d; using Eigen::Vector3d; using Eigen::MatrixXd; using Eigen::VectorXd;
 
 namespace {
+
+inline double noise_factor(double h, double rho) { return 1 + rho * std::max(h - 1, 0.); }
 
 struct Model {
   std::vector<std::int32_t> start; ArrayXd lam, y, delta; double rho;
@@ -31,8 +33,8 @@ struct Model {
       sb[b].setZero(); ib[b].setZero(); lb[b] = 0;
       const int f = start[b], n = start[b + 1] - f; const auto yb = y.segment(f, n);
       for (int k = 0; k < K; ++k) if (R(b, k) > 1e-8) {
-        const ArrayXd x1 = h(b, k) * lam.segment(f, n), x3 = leak(b, k), i = (t[0] * x1 + t[1] * std::pow(h(b, k), rho) + t[2] * x3).inverse(), i2 = i * i, z = (yb * i - 1) * i;
-        const double p = .5 * R(b, k), c2 = std::pow(h(b, k), rho);
+        const ArrayXd x1 = h(b, k) * lam.segment(f, n), x3 = leak(b, k), i = (t[0] * x1 + t[1] * noise_factor(h(b, k), rho) + t[2] * x3).inverse(), i2 = i * i, z = (yb * i - 1) * i;
+        const double p = .5 * R(b, k), c2 = noise_factor(h(b, k), rho);
         lb[b] += p * (i.log() - yb * i).sum();
         sb[b] += p * Vector3d((z * x1).sum(), c2 * z.sum(), (z * x3).sum());
         const double a = c2 * (i2 * x1).sum(), c = c2 * (i2 * x3).sum(), d = (i2 * x1 * x3).sum();
@@ -79,7 +81,7 @@ Fit fit_from(const gcorreml::Projection& p, const ArrayXd& delta, const ArrayXd&
     }
   };
   newton();
-  const ArrayXd lh = h.log(), hr = (rho * lh).exp(); double lik = 0, change = 0; int it = 0; bool conv = false;
+  const ArrayXd lh = h.log(); ArrayXd hr(H); for (int j = 0; j < H; ++j) hr[j] = noise_factor(h[j], rho); double lik = 0, change = 0; int it = 0; bool conv = false;
   while (it < maxit) {
     ArrayXXd P(B, K);
 #pragma omp parallel for num_threads(threads) schedule(dynamic, 8)
