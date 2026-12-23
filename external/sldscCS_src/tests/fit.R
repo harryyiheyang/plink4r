@@ -31,10 +31,11 @@ o <- optimize(function(x) -reml(x)[1],log(f$lambda)+c(-2,2),tol=1e-10); ref <- r
 near(ref[1],f$working_logREML,1e-3); near(ref[2],f$sigma2); near(-o$objective,f$working_logREML,1e-3); near(o$minimum,log(f$lambda),1e-3); near(f$lambda*f$Vg,f$sigma2,1e-12)
 # Fixed point: gamma-gamma moments and block residual scales (direct integration).
 near(log(an$E_delta),log(1.5/(1+an$E_psi)),3e-5)
-rb <- as.numeric(tapply(wt*drop(y-Z%*%bh)^2,d$b,mean)); x <- log(rb)-median(log(rb)); s0 <- mad(x); k2 <- (1/(B-1))^2
-fr <- sapply(x/s0,function(z) { h <- function(l,num) { v <- 1+k2*exp(l); exp(l-1.5*log1p(exp(l))-.5*log(v)-.5*z^2/v)*(if (num) k2*exp(l)/v else 1) }
-  integrate(h,-15,40,num=TRUE,subdivisions=5000,rel.tol=1e-8)$value/integrate(h,-15,40,num=FALSE,subdivisions=5000,rel.tol=1e-8)$value })
-near(log(bs$Residual_scale),pmax(0,x)*fr,5e-3); stopifnot(which.max(bs$Residual_scale)==5,all(bs$Residual_scale>=1))
+t <- as.numeric(tapply(wt*drop(y-Z%*%bh)^2,d$b,mean))/f$sigma2; k <- (B-1)^2
+h <- uniroot(function(h) trigamma(h)-mad(log(t))^2,c(.01,1e4),tol=1e-12)$root
+ig <- function(t,num) integrate(function(l) sapply(l,function(l) { u <- exp(l); al <- 1+k*u; be <- k*u
+  exp(l-1.5*log1p(u)+al*log(be)+lgamma(al+h)-lgamma(al)-(al+h)*log(be+h*t)+h*log(h*max(t,1)))*(if (num) (al+h)/(be+h*t) else 1) }),-18,12,subdivisions=5000,rel.tol=1e-9)$value
+near(log(bs$Residual_scale),-log(sapply(t,ig,TRUE)/sapply(t,ig,FALSE)),1e-3); stopifnot(which.max(bs$Residual_scale)==5,bs$Residual_scale[5]>3)
 
 # Heritability and enrichment are sums over SNPs.
 v <- drop(cbind(1,d$A)%*%(bh[2:(p+2)]/Mref)); lead <- (O-1)*m+1+bs$Lead_index[O]; v[lead] <- v[lead]+bh[-G]

@@ -24,9 +24,9 @@
 #'   blocks; if too many pass, those with the largest |Z| are kept.
 #' @param init_lambda,init_cap ridge parameter and cap on Z^2 of the initial S-LDSC.
 #' @param phi_sparsity expected number of blocks with inflated residual variance in
-#'   the CS prior of the block residual scales. It does not affect which blocks open.
-#' @param phi_step share of the way, on the log scale, that a residual scale moves per sweep.
-#' @param quad_grid quadrature points of the CS posterior mean of a residual scale.
+#'   the inverse-gamma CS prior that down-weights them. It does not affect which blocks open.
+#' @param quad_grid,quad_range points of the quadrature over the log local scale of a
+#'   residual scale, and how far it extends beyond the spike and the tail.
 #' @export
 ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 2000L,
                             tol = 1e-5, tol_local = 1e-5,
@@ -35,7 +35,7 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
                             chunk = 4096L, ld_floor = 0.01, threads = 0L,
                             max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1,
                             max_open = 0.1, init_lambda = 0.25, init_cap = 50,
-                            phi_sparsity = 3, phi_step = 0.1, quad_grid = 400L) {
+                            phi_sparsity = 3, quad_grid = 400L, quad_range = 12) {
   ans <- as.list(environment())
   for (nm in setdiff(names(ans),c("ld_floor","threads","max_open","init_lambda"))) {
     x <- ans[[nm]]
@@ -54,7 +54,7 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
   }
   if (min_iter>max_iter) stop("min_iter must not exceed max_iter", call. = FALSE)
   if (log_grid<5 || opt_tol>=0.1 || rank_tol>=1 || log_range>=300 || ld_floor>=1 ||
-      quad_grid<50 || max_open>1 || phi_step>1 || p_signal>=1 || min_cond_var>=1)
+      quad_grid<50 || max_open>1 || p_signal>=1 || min_cond_var>=1)
     stop("Invalid optimization controls", call. = FALSE)
   ans
 }

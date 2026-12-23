@@ -2,43 +2,62 @@
 #define SLDSC_BLOCK_STATE_H
 #include "ldsc_moments.h"
 
-// Continuous-shrinkage estimate of log phi_b >= 0. rbar_b is the mean weighted
-// squared residual of block b, x_b = log rbar_b - median, s = MAD(x), and
-//   x_b ~ N(delta_b, s^2),  delta_b ~ N(0, s^2 kappa2 psi_b),  psi_b gamma-gamma(a,b),
-// kappa = phi_sparsity / (B - phi_sparsity). delta_b is its posterior mean by
-// quadrature over log psi_b. Only positive deviations matter: a block is never
-// given more weight than the others.
+// Down-weighting of blocks that fit badly. The residual variance of block b is
+// sigma2 lambda_b / W with an inverse-gamma continuous-shrinkage prior,
+//   lambda_b | u_b ~ IG(1 + k u_b, k u_b),   u_b ~ scaled-beta(a, b),
+// the shape-scale mixture of Hamura et al. (arXiv 2203.08440): a spike at
+// lambda = 1 for b <= 1/2 and a heavy upper tail. k = ((B - phi_sparsity) / phi_sparsity)^2.
+// With t_b the mean weighted squared residual of the block over sigma2 and
+// nu t_b / lambda_b ~ chi^2_nu, h = nu/2,
+//   E[1/lambda_b | u] = (1 + k u + h) / (k u + h t_b)
+// is closed form and u_b is integrated by quadrature over log u.
+// The rows of a block are correlated, so nu is not their number: it is the degrees of
+// freedom at which log t_b has the spread observed across blocks,
+// trigamma(nu/2) = MAD(log t)^2.
 namespace scs {
+// Solves trigamma(y) = x by Newton steps on 1/trigamma.
+inline double trigamma_inverse(double x,double tol) {
+  double y=0.5+1/x;
+  for(;;) {
+    const double tri=R::trigamma(y),step=tri*(1-tri/x)/R::tetragamma(y);
+    y+=step;
+    if(std::abs(step)<=tol*y) return y;
+  }
+}
 class ResidualScale {
-  V base,inv,fr;
+  const double a,b,tol;
+  double k;
+  Eigen::ArrayXd ku,prior;       // k u and the log prior on the grid of log u
 public:
-  double kappa;
-  ResidualScale(int blocks,const Control& ctl) : base(ctl.quad),inv(ctl.quad),fr(ctl.quad) {
+  ResidualScale(int blocks,const Control& ctl) : a(ctl.a),b(ctl.b),tol(ctl.opt),ku(ctl.quad),prior(ctl.quad) {
     ensure(ctl.phi_sparsity<blocks,"phi_sparsity must be smaller than the number of represented blocks.");
-    kappa=ctl.phi_sparsity/(blocks-ctl.phi_sparsity);
-    const double k2=kappa*kappa,lo=-10,hi=15-std::log(k2),step=(hi-lo)/(ctl.quad-1);
+    k=std::pow((blocks-ctl.phi_sparsity)/ctl.phi_sparsity,2);
+    const double lo=-std::log(k)-ctl.quadrange,hi=ctl.quadrange,step=(hi-lo)/(ctl.quad-1);
     for(int q=0;q<ctl.quad;q++) {
-      const double lp=lo+step*q,psi=std::exp(lp),v=1+k2*psi;
-      fr[q]=k2*psi/v; inv[q]=0.5/v;
-      base[q]=ctl.a*lp-(ctl.a+ctl.b)*std::log1p(psi)-0.5*std::log(v);
+      const double lu=lo+step*q;
+      ku[q]=std::exp(std::log(k)+lu); prior[q]=a*lu-(a+b)*std::log1p(std::exp(lu));
     }
   }
-  V operator()(const V& rbar,const V& count) const {
-    const int B=rbar.size();
+  // 1 / E[1/lambda_b] for every block; rss is the mean weighted squared residual.
+  V operator()(const V& rss,const V& count,double sigma2) const {
+    const int B=rss.size();
     V phi=V::Ones(B);
-    std::vector<double> lx,ad;
-    for(int b=0;b<B;b++) if(count[b]>0 && rbar[b]>0) lx.push_back(std::log(rbar[b]));
-    if(lx.size()<3) return phi;
-    const double mid=median(lx);
-    for(double v:lx) ad.push_back(std::abs(v-mid));
-    const double s=1.4826022185056018*median(ad);
+    std::vector<double> x;
+    for(int g=0;g<B;g++) if(count[g]>0 && rss[g]>0) x.push_back(std::log(rss[g]));
+    if(x.size()<3) return phi;
+    const double mid=median(x);
+    for(double& v:x) v=std::abs(v-mid);
+    const double s=1.4826022185056018*median(x);
     if(!(s>0)) return phi;
-    for(int b=0;b<B;b++) if(count[b]>0 && rbar[b]>0) {
-      const double x=std::log(rbar[b])-mid,z=x/s;
-      if(x<=0) continue;
-      Eigen::ArrayXd lw=base.array()-z*z*inv.array();
+    const double h=trigamma_inverse(s*s,tol);
+    // log Gamma(1 + ku + h) - log Gamma(1 + ku) through the beta function, stable for large ku.
+    Eigen::ArrayXd base=prior;
+    for(int q=0;q<ku.size();q++) base[q]+=R::lgammafn(h)-R::lbeta(1+ku[q],h);
+    for(int g=0;g<B;g++) if(count[g]>0) {
+      const double ht=h*rss[g]/sigma2;
+      Eigen::ArrayXd lw=base-(1+ku)*(ht/ku).log1p()-h*(ku+ht).log();
       Eigen::ArrayXd w=(lw-lw.maxCoeff()).exp();
-      phi[b]=std::exp(x*(w*fr.array()).sum()/w.sum());
+      phi[g]=w.sum()/(w*(1+ku+h)/(ku+ht)).sum();
     }
     return phi;
   }

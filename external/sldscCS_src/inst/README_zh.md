@@ -1,9 +1,9 @@
-# sldscCS 0.2.9
+# sldscCS 0.2.10
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen；读 Parquet 时需要 arrow。
 
 ```r
-install.packages("sldscCS_0.2.9.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.2.10.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 数据只读一次
 fit   <- ldsc_cs_refit(cache)                                               # 不再读任何文件
@@ -31,8 +31,9 @@ fit$Block_summary[fit$Block_summary$Open, ]
 - **每块的 anchor**（最多 max_signals = 3 个）：第 1 个是 |Z| 最大的 SNP；之后按条件 Z²/E_j 从大到小加。加入的条件：条件 Z²/E_j 和自己的 Z²/E_j 都过 p_signal = 5e-8；没有任何信号的联合效应与自己的 Z 反号；给定已选信号后剩下的方差 ≥ min_cond_var = 0.1（即与已选信号的 R² ≤ 0.9）。
 - 形状 d_j = (R_jS b)² / (bᵀ R_SS b)，b = R_SS⁻¹(z_S/√N_S)，u_b 是这些信号的联合 h²；算注释富集时按 b_k (R_SS b)_k 的份额分给各信号的注释。
 - **打开的块**：最大 Z² > qchisq(1 − p_signal) × 各块最大 SNP 处 E 的平均值。最多 max_open = 10% 的块，超出时留 |Z| 最大的。打开的块 u_b 不收缩，其余 u_b = 0。拟合之前就定好，所以结果没有起点问题。
-- **φ_b ≥ 1**：块的残差尺度。x_b = log(块平均加权残差平方) − 中位数，x_b ~ N(δ_b, MAD²)，δ_b 用 CS 先验（κ = phi_sparsity/(B − phi_sparsity)，phi_sparsity = 3），log φ_b 为后验均值，只取正的偏离。
-- 一个循环同时更新系数、CS 尺度和 φ_b。至少 min_iter = 30 次；σ²、Vg 的 log 变化 < tol = 1e-5，且 CS 尺度和 φ_b 的 log 变化 < tol_local = 1e-5 时停止。φ_b 每次只走 phi_step = 0.1，走满步会在两个状态之间来回跳。
+- **φ_b**：只用来给拟合得差的块降权，权重除以 φ_b。残差方差 = σ² λ_b / W，λ_b 用 inverse-gamma 形式的 CS 先验（Hamura 等，arXiv 2203.08440）：λ_b | u_b ~ IG(1 + k u_b, k u_b)，u_b ~ scaled-beta(a_cs, b_cs)，k = ((B − phi_sparsity)/phi_sparsity)²，phi_sparsity = 3。大部分块 λ_b ≈ 1，少数可以很大。给定 u_b，E[1/λ_b] 是闭式，u_b 用一维数值积分；1/φ_b = E[1/λ_b]。
+- 块内的 SNP 相关，所以 χ² 自由度 ν 不用 SNP 数，而由各块残差的离散程度估计：trigamma(ν/2) = MAD(log 块平均加权残差平方)²，全基因组一个 ν。
+- 一个循环同时更新系数、CS 尺度和 φ_b。至少 min_iter = 30 次；σ²、Vg 的 log 变化 < tol = 1e-5，且 CS 尺度和 φ_b 的 log 变化 < tol_local = 1e-5 时停止。
 - status = "zero_variance" 表示注释方差估计为 0，块斜率照常拟合。
 
 总 h² = 背景 h²（τ0、τ）+ 局部 h²（Σ u_b）。

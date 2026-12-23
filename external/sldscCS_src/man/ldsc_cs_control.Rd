@@ -25,8 +25,8 @@ ldsc_cs_control(
   init_lambda = 0.25,
   init_cap = 50,
   phi_sparsity = 3,
-  phi_step = 0.1,
-  quad_grid = 400L
+  quad_grid = 400L,
+  quad_range = 12
 )
 }
 \arguments{
@@ -67,11 +67,10 @@ blocks; if too many pass, those with the largest |Z| are kept.}
 \item{init_lambda, init_cap}{ridge parameter and cap on Z^2 of the initial S-LDSC.}
 
 \item{phi_sparsity}{expected number of blocks with inflated residual variance in
-the CS prior of the block residual scales. It does not affect which blocks open.}
+the inverse-gamma CS prior that down-weights them. It does not affect which blocks open.}
 
-\item{phi_step}{share of the way, on the log scale, that a residual scale moves per sweep.}
-
-\item{quad_grid}{quadrature points of the CS posterior mean of a residual scale.}
+\item{quad_grid, quad_range}{points of the quadrature over the log local scale of a
+residual scale, and how far it extends beyond the spike and the tail.}
 }
 \description{
 Every tunable number of the package lives here.

@@ -107,9 +107,7 @@ struct Fit {
 };
 
 // Mean-field CS-REML. Every sweep updates the global coefficients and open slopes,
-// the annotation CS scales and the block residual scales; the latter move phi_step of the
-// way to their new value on the log scale, since full steps can alternate between two
-// states. y returns the data at the
+// the annotation CS scales and the block residual scales. y returns the data at the
 // final residual scales.
 Fit iterate(const Data& x,Data& y,const Control& ctl,const V& open,const ResidualScale& scale) {
   const int p=x.panel.p,k=x.k,B=x.panel.B;
@@ -128,7 +126,7 @@ Fit iterate(const Data& x,Data& y,const Control& ctl,const V& open,const Residua
     Gaussian g(f.gram,pen,f.opt.lambda,z,ctl);
     f.beta=g.beta;
     f.u=y.sc.cwiseProduct(f.frac.cwiseProduct(y.C.col(k)-y.C.leftCols(k)*g.beta));
-    V en(p),dn(p),phi=scale(x.mean_rss(f.beta,f.u),x.count);
+    V en(p),dn(p),phi=scale(x.mean_rss(f.beta,f.u),x.count,g.sigma2);
     for(int i=0;i<p;i++) {
       double chi=var[i]*(g.beta[i+2]*g.beta[i+2]+g.sigma2*g.inv(i+2,i+2))/g.vg;
       gig(ctl.a-.5,chi,2*f.d[i],f.psi[i],en[i]); dn[i]=(ctl.a+ctl.b)/(1+f.psi[i]);
@@ -147,8 +145,7 @@ Fit iterate(const Data& x,Data& y,const Control& ctl,const V& open,const Residua
       for(int b=0;b<B;b++) if(open[b]>0) f.ld-=2*std::log(y.sc[b]);
       break;
     }
-    f.e=en; f.d=dn;
-    f.phi=(f.phi.array().log()*(1-ctl.phi_step)+phi.array().log()*ctl.phi_step).exp();
+    f.e=en; f.d=dn; f.phi=phi;
   }
   f.trace.conservativeResize(f.it,Eigen::NoChange);
   y.rescale_se(x,f.phi);
