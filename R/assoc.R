@@ -1,4 +1,4 @@
-#' Genome-wide association of one trait (linear, logistic or Cox)
+#' Genome-wide association of one trait (linear, logistic, Cox or transformation model)
 #'
 #' Tests every variant of a PGEN or BED for association with one phenotype, adjusting for covariates:
 #' `formula + g` with a linear (`family = "gaussian"`) or logistic (`"binomial"`) model. The genotype matrix is
@@ -29,7 +29,7 @@
 #' `A1`, `A2`, the chromosome, position and alleles as they are written in the `.bim` / `.pvar` (nothing is recoded;
 #' `A1` is the counted allele, which `BETA` is per copy of: one ALT allele of a PGEN, .bim column 5 of a BED; `A2` is
 #' the other: REF of a PGEN, .bim column 6), then `A1Freq` (frequency of the counted allele), `N` (non-missing calls
-#' among the analysed samples), `BETA`, `SE`, `T` (linear) or `Z` (logistic, Cox), `P`, and `SE_ROBUST`, `P_ROBUST`
+#' among the analysed samples), `BETA`, `SE`, `T` (linear) or `Z` (logistic, Cox, bernstein), `P`, and `SE_ROBUST`, `P_ROBUST`
 #' when `robust`. A variant with no variation among the analysed samples or a singular `Z'WZ` has `NA` after `N`.
 #' Numbers are written with the digits that read back as the same double.
 #'
@@ -45,7 +45,8 @@
 #' @param bfile PLINK1 prefix (.bed/.bim/.fam).
 #' @param file A [geno_file()] result of the genotype file, used instead of reading its variant and sample tables
 #'   (then leave `pfile` and `bfile` `NULL`).
-#' @param family `"gaussian"` (linear), `"binomial"` (logistic) or `"cox"` (proportional hazards). Cox: the
+#' @param family `"gaussian"` (linear), `"binomial"` (logistic), `"cox"` (proportional hazards) or `"bernstein"`
+#'   (linear after an estimated transformation of the phenotype). Cox: the
 #'   phenotype of `formula` is `cbind(time, status)` (or `survival::Surv(time,
 #'   status)`), `status` 1 for an event and 0 for censoring. The null model is fitted once and every variant is
 #'   then tested one step from it (`BETA` a log hazard ratio; `Z` and its normal `P`). Without `kinship` (or with
@@ -54,7 +55,11 @@
 #'   with `log Lambda0(time)` as an offset. With `kinship` the null model is that of the life table of the data
 #'   (binary records of the samples in `para$n_interval` intervals, complementary log-log link, interval
 #'   intercepts as the baseline, the kinship correlation between the records of relatives; see [reml_tau()]), and
-#'   a variant is tested in that model of the records.
+#'   a variant is tested in that model of the records. `"bernstein"`: a linear model of a transformed phenotype,
+#'   `h(y) = covariates + g + e`, `e ~ N(0, 1)`, whose increasing transformation `h` is estimated in the null model
+#'   (see [bernstein_null()]); every variant is then tested one step from it, with the estimation of `h` accounted
+#'   for in the standard error. `BETA` is in standard deviations of the residual of `h(y)`; `Z` and its normal `P`.
+#'   Not with `kinship` or `robust`.
 #' @param id_col Column of `data` with the sample IDs (.psam / .fam IID).
 #' @param robust Linear only: add sandwich standard errors (not with `kinship`).
 #' @param kinship `NULL` (default: the samples are taken as unrelated), or the related pairs as a three-column
@@ -69,7 +74,7 @@
 #'   related pair among the analysed samples the logistic result is that of `kinship = NULL`, and the linear one
 #'   differs only by using the null-model variance and the normal distribution. The value then also holds `tau`,
 #'   `s2e`, `h2`, `lrt`, `p_lrt`, `n_related`, `pairs`.
-#' @param para With `kinship`: named list overriding [reml_tau_para()].
+#' @param para Named list overriding [reml_tau_para()] (with `kinship`) or [bernstein_para()] (`family = "bernstein"`).
 #' @param threads OpenMP threads; 0 takes them from [plink4r_resources()].
 #' @param mem_gb Memory budget in GB that sets the block size; 0 takes it from [plink4r_resources()].
 #' @param block Variants per thread and block; 0 = the largest that fits `mem_gb` (at most 4096). A thread expands
@@ -81,19 +86,21 @@
 #'   block size, threads, memory budget, SIMD set, whether dosages were read, variants recomputed by explicit
 #'   projection, and `monomorphic` and `singular` (variants without statistics).
 #' @export
-gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gaussian", "binomial", "cox"),
+gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gaussian", "binomial", "cox", "bernstein"),
                  id_col = "IID", robust = FALSE, threads = 0L, mem_gb = 0, block = 256L,
                  kinship = NULL, para = list(), file = NULL) {
   family <- match.arg(family)
   out <- .result_path(out)
   gf <- .as_geno_file(file, bfile, pfile)
+  if (family == "bernstein")
+    return(.gwas_bernstein(formula, data, out, gf, kinship, robust, id_col, threads, mem_gb, block, para))
   if (family == "cox" && is.null(kinship))  # the Cox model has one route: its null model with no related pair
     kinship <- data.frame(ID1 = character(0), ID2 = character(0), kinship = numeric(0))
   if (!is.null(kinship)) {
     if (robust) stop("Robust standard errors are not available with kinship or for the Cox model.", call. = FALSE)
     return(.gwas_kinship(formula, data, out, gf, kinship, family, id_col, threads, mem_gb, block, para))
   }
-  if (length(para)) stop("para is used with kinship only.", call. = FALSE)
+  if (length(para)) stop("para is used with kinship or family = \"bernstein\" only.", call. = FALSE)
   nl <- .assoc_null(formula, data, gf$samples$iid, exposure = NULL, int_covar = NULL, family, id_col, robust, center = FALSE,
                     threads, mem_gb)
   res <- gwas_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$resid, nl$w, robust,
@@ -101,7 +108,7 @@ gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gau
   invisible(.assoc_value(out, nl, res))
 }
 
-#' Gene-environment interaction of one trait (linear, logistic or Cox)
+#' Gene-environment interaction of one trait (linear, logistic, Cox or transformation model)
 #'
 #' For every variant fits `formula + g + g:E + g:int_covar` as GEM does, from one null-model fit
 #' (`formula`, which contains the exposures and interaction covariates) and the same streaming as [gwas()]. The
@@ -131,6 +138,11 @@ gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gau
 #' Cox models; normal and chi-square references, model-based variances, no robust SE). The exposures of a Cox
 #' model are fixed in time.
 #'
+#' `family = "bernstein"`: the same with the null model of [bernstein_null()]. An interaction is then one on the scale of
+#' the transformed phenotype. One that only reflects the scale on which `y` is recorded is removed as far as the
+#' polynomial can follow the true transformation; for a strongly skewed phenotype give its logarithm (`log(y) ~ ...`)
+#' or raise `order`.
+#'
 #' Common variants, as [gwas()]: use variants with a minor allele frequency above 0.01.
 #'
 #' @inheritParams gwas
@@ -143,12 +155,15 @@ gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gau
 #'   model) and the columns of the design used as `exposure_terms` and `int_covar_terms`.
 #' @export
 gxe <- function(formula, data, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL,
-                family = c("gaussian", "binomial", "cox"), id_col = "IID", center = TRUE, robust = NULL,
+                family = c("gaussian", "binomial", "cox", "bernstein"), id_col = "IID", center = TRUE, robust = NULL,
                 threads = 0L, mem_gb = 0, block = 256L, kinship = NULL, para = list(), file = NULL) {
   family <- match.arg(family)
   if (missing(exposure) || !length(exposure)) stop("Give at least one exposure.", call. = FALSE)
   out <- .result_path(out)
   gf <- .as_geno_file(file, bfile, pfile)
+  if (family == "bernstein")
+    return(.gxe_bernstein(formula, data, exposure, out, int_covar, gf, kinship, robust, id_col, center,
+                          threads, mem_gb, block, para))
   if (family == "cox" && is.null(kinship))  # the Cox model has one route: its null model with no related pair
     kinship <- data.frame(ID1 = character(0), ID2 = character(0), kinship = numeric(0))
   if (!is.null(kinship)) {
@@ -156,7 +171,7 @@ gxe <- function(formula, data, exposure, out, int_covar = NULL, pfile = NULL, bf
     return(.gxe_kinship(formula, data, exposure, out, int_covar, gf, kinship, family, id_col, center,
                         threads, mem_gb, block, para))
   }
-  if (length(para)) stop("para is used with kinship only.", call. = FALSE)
+  if (length(para)) stop("para is used with kinship or family = \"bernstein\" only.", call. = FALSE)
   if (is.null(robust)) robust <- family == "gaussian"
   nl <- .assoc_null(formula, data, gf$samples$iid, exposure, int_covar, family, id_col, robust, center, threads, mem_gb)
   res <- gxe_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$S, nl$n_exp, nl$terms,

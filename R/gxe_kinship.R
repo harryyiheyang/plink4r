@@ -11,6 +11,21 @@
   P <- .reml_para(para)
   threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
   D <- .mm_design(formula, data, family, id_col, gf$samples$iid)
+  I <- .gxe_terms(D, exposure, int_covar, center)
+  nl <- .reml_null(D, kinship, family, P, proj = TRUE)
+  t1 <- proc.time()[["elapsed"]]
+  res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp,
+                            threads, mem_gb, as.integer(block))
+  t2 <- proc.time()[["elapsed"]]
+  invisible(c(list(out = out, variants = res$variants, bytes = res$bytes),
+              .kin_value(nl, family, res),
+              list(exposure_terms = I$exposure_terms, int_covar_terms = I$int_covar_terms,
+                   time = c(null = t1 - t0, stream = t2 - t1, total = t2 - t0))))
+}
+
+# The interaction columns of a design D (.mm_design): E, the columns of the terms `exposure` (the first n_exp), then
+# those of `int_covar`, centred or not, and their names.
+.gxe_terms <- function(D, exposure, int_covar, center) {
   lab <- gsub("`", "", D$labels)
   nt <- setdiff(gsub("`", "", c(exposure, int_covar)), lab)
   if (length(nt))
@@ -25,13 +40,5 @@
   # centring changes the parametrisation only: the null model is not touched
   if (center) E <- sweep(E, 2L, colMeans(E))
   terms <- colnames(E); ne <- length(ie)
-  nl <- .reml_null(D, kinship, family, P, proj = TRUE)
-  t1 <- proc.time()[["elapsed"]]
-  res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, E, ne,
-                            threads, mem_gb, as.integer(block))
-  t2 <- proc.time()[["elapsed"]]
-  invisible(c(list(out = out, variants = res$variants, bytes = res$bytes),
-              .kin_value(nl, family, res),
-              list(exposure_terms = terms[seq_len(ne)], int_covar_terms = terms[-seq_len(ne)],
-                   time = c(null = t1 - t0, stream = t2 - t1, total = t2 - t0))))
+  list(E = E, n_exp = ne, exposure_terms = terms[seq_len(ne)], int_covar_terms = terms[-seq_len(ne)])
 }

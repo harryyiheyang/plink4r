@@ -109,8 +109,10 @@ reml_tau_para <- function() {
          explicit_projection = res$explicit, monomorphic = res$monomorphic, singular = res$singular))
 }
 
-.reml_para <- function(para) {
-  P <- reml_tau_para()
+.reml_para <- function(para) .override(reml_tau_para(), para)
+
+# The defaults P with the entries of para put in their place.
+.override <- function(P, para) {
   bad <- setdiff(names(para), names(P))
   if (length(bad)) stop("unknown para: ", paste(bad, collapse = ", "), call. = FALSE)
   P[names(para)] <- para

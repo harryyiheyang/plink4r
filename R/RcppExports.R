@@ -9,6 +9,10 @@ gxe_stream_cpp <- function(file, out, sample_idx, X, S, n_exp, terms, resid, w, 
     .Call(`_plink4r_gxe_stream_cpp`, file, out, sample_idx, X, S, n_exp, terms, resid, w, robust, threads, mem_gb, block)
 }
 
+bernstein_null_cpp <- function(y, X, order, tail, max_iter, tol, rank_tol, proj) {
+    .Call(`_plink4r_bernstein_null_cpp`, y, X, order, tail, max_iter, tol, rank_tol, proj)
+}
+
 cox_null_cpp <- function(time, status, X, max_iter, mu_eps, f_tol, rank_tol, proj) {
     .Call(`_plink4r_cox_null_cpp`, time, status, X, max_iter, mu_eps, f_tol, rank_tol, proj)
 }

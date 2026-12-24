@@ -8,6 +8,7 @@ export(geno_score, geno_score_para, geno_open, geno_read, geno_crossprod, geno_m
 export(plink4r_resources)
 export(gwas, gxe, xqtl)
 export(reml_tau, reml_tau_para)
+export(bernstein_null, bernstein_para)
 S3method(dim, geno)
 S3method(dimnames, geno)
 S3method(print, geno)

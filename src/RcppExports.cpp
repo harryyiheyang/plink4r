@@ -54,6 +54,24 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// bernstein_null_cpp
+Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, int order, double tail, int max_iter, double tol, double rank_tol, bool proj);
+RcppExport SEXP _plink4r_bernstein_null_cpp(SEXP ySEXP, SEXP XSEXP, SEXP orderSEXP, SEXP tailSEXP, SEXP max_iterSEXP, SEXP tolSEXP, SEXP rank_tolSEXP, SEXP projSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
+    Rcpp::traits::input_parameter< double >::type tail(tailSEXP);
+    Rcpp::traits::input_parameter< int >::type max_iter(max_iterSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
+    Rcpp::traits::input_parameter< bool >::type proj(projSEXP);
+    rcpp_result_gen = Rcpp::wrap(bernstein_null_cpp(y, X, order, tail, max_iter, tol, rank_tol, proj));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cox_null_cpp
 Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVector& status, const Rcpp::NumericMatrix& X, int max_iter, double mu_eps, double f_tol, double rank_tol, bool proj);
 RcppExport SEXP _plink4r_cox_null_cpp(SEXP timeSEXP, SEXP statusSEXP, SEXP XSEXP, SEXP max_iterSEXP, SEXP mu_epsSEXP, SEXP f_tolSEXP, SEXP rank_tolSEXP, SEXP projSEXP) {
@@ -736,6 +754,7 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 10},
     {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 13},
+    {"_plink4r_bernstein_null_cpp", (DL_FUNC) &_plink4r_bernstein_null_cpp, 8},
     {"_plink4r_cox_null_cpp", (DL_FUNC) &_plink4r_cox_null_cpp, 8},
     {"_plink4r_simd_isa_cpp", (DL_FUNC) &_plink4r_simd_isa_cpp, 0},
     {"_plink4r_resources_cpp", (DL_FUNC) &_plink4r_resources_cpp, 2},
