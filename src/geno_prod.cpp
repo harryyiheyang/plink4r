@@ -587,36 +587,90 @@ void xtwx_bin_into(const Geno& g, const double* w, double* o, double* w_bin, int
   add_d_xtx(g, o, threads, wq.data());
 }
 
-// X'M into o (p x k) for a dense n x k matrix m.
-void xtm_into(const Geno& g_, const double* m, std::size_t k, double* o, int threads) {
-  const Geno* g = &g_;
-  const std::size_t n = g->n, p = g->p, W = g->G.words;
-  #pragma omp parallel for num_threads(threads) schedule(dynamic, 16)
-  for (std::ptrdiff_t jj = 0; jj < static_cast<std::ptrdiff_t>(p); ++jj) {
-    const std::size_t j = static_cast<std::size_t>(jj);
-    std::vector<double> s1(k, 0.0), s2(k, 0.0), sd(k, 0.0);
-    const u64* lo = g->G.lo(j);
-    const u64* hi = g->G.hi(j);
-    for (std::size_t w = 0; w < W; ++w) {
+// Accumulate K adjacent columns of X'M for one variant. Each row block starts
+// on a word boundary. Keep the three running sums in their original sample order.
+template <std::size_t K>
+struct XtmSums {
+  double s1[K], s2[K], sd[K];
+
+  void add(const Geno& g, std::size_t j, const double* rows, std::size_t w0, std::size_t w1) {
+    const u64* lo = g.G.lo(j);
+    const u64* hi = g.G.hi(j);
+    for (std::size_t w = w0; w < w1; ++w) {
       for (u64 bits = lo[w]; bits; bits &= bits - 1) {
-        const std::size_t i = 64 * w + __builtin_ctzll(bits);
-        for (std::size_t c = 0; c < k; ++c) s1[c] += m[i + c * n];
+        const std::size_t i = 64 * (w - w0) + __builtin_ctzll(bits);
+        for (std::size_t c = 0; c < K; ++c) s1[c] += rows[i * K + c];
       }
       for (u64 bits = hi[w]; bits; bits &= bits - 1) {
-        const std::size_t i = 64 * w + __builtin_ctzll(bits);
-        for (std::size_t c = 0; c < k; ++c) s2[c] += m[i + c * n];
+        const std::size_t i = 64 * (w - w0) + __builtin_ctzll(bits);
+        for (std::size_t c = 0; c < K; ++c) s2[c] += rows[i * K + c];
       }
     }
-    const DCol& dc = g->D[j];
-    std::size_t e = 0;
-    for (std::size_t w = 0; w < dc.mask.size(); ++w)
+    const DCol& dc = g.D[j];
+    if (dc.mask.empty()) return;
+    std::size_t e = d_rank(dc, w0);
+    for (std::size_t w = w0; w < w1; ++w)
       for (u64 bits = dc.mask[w]; bits; bits &= bits - 1) {
         const double d = dc.q[e++] * dc.unit;
-        const std::size_t i = 64 * w + __builtin_ctzll(bits);
-        for (std::size_t c = 0; c < k; ++c) sd[c] += d * m[i + c * n];
+        const std::size_t i = 64 * (w - w0) + __builtin_ctzll(bits);
+        for (std::size_t c = 0; c < K; ++c) sd[c] += d * rows[i * K + c];
       }
-    for (std::size_t c = 0; c < k; ++c) o[j + c * p] = s1[c] + 2.0 * s2[c] + sd[c];
   }
+};
+
+// Process complete K-column panels and return the first unprocessed column.
+// A single column is already contiguous. Otherwise share a row-major tile
+// across variants, bounding scratch space independently of n, p and k.
+template <std::size_t K>
+static std::size_t xtm_panels(const Geno& g, const double* m, std::size_t k, double* o, int threads,
+                              std::size_t first) {
+  const std::size_t end = first + (k - first) / K * K;
+  if (first == end) return first;
+  const std::size_t n = g.n, p = g.p;
+  const std::size_t nr = K == 1 ? n : std::min<std::size_t>(n, 4096);
+  const std::size_t nj = std::min<std::size_t>(p, 1024);
+  std::vector<double> packed(K == 1 ? 0 : nr * K);
+  std::vector<XtmSums<K>> sums(n > nr ? nj : 0);
+  #pragma omp parallel num_threads(threads)
+  {
+    for (std::size_t c0 = first; c0 < end; c0 += K) {
+      for (std::size_t j0 = 0; j0 < p; j0 += nj) {
+        const std::size_t j1 = std::min(p, j0 + nj);
+        for (std::size_t a = 0; a < n; a += nr) {
+          const std::size_t b = std::min(n, a + nr);
+          const double* rows = m + c0 * n;
+          if (K > 1) {
+            #pragma omp for schedule(static)
+            for (std::ptrdiff_t r = a; r < static_cast<std::ptrdiff_t>(b); r += 64)
+              for (std::size_t c = 0; c < K; ++c)
+                for (std::size_t i = r; i < std::min(b, std::size_t(r) + 64); ++i)
+                  packed[(i - a) * K + c] = rows[i + c * n];
+            rows = packed.data();
+          }
+          #pragma omp for schedule(dynamic, 8)
+          for (std::ptrdiff_t jj = j0; jj < static_cast<std::ptrdiff_t>(j1); ++jj) {
+            const std::size_t j = static_cast<std::size_t>(jj);
+            XtmSums<K> s = a ? sums[j - j0] : XtmSums<K>{};
+            s.add(g, j, rows, a / 64, (b + 63) / 64);
+            if (b < n) sums[j - j0] = s;
+            else for (std::size_t c = 0; c < K; ++c)
+              o[j + (c0 + c) * p] = s.s1[c] + 2.0 * s.s2[c] + s.sd[c];
+          }
+        }
+      }
+    }
+  }
+  return end;
+}
+
+// X'M into o (p x k) for a dense column-major n x k matrix m.
+// Fixed widths let the compiler vectorize the sums, including short tails.
+void xtm_into(const Geno& g, const double* m, std::size_t k, double* o, int threads) {
+  std::size_t c = xtm_panels<16>(g, m, k, o, threads, 0);
+  c = xtm_panels<8>(g, m, k, o, threads, c);
+  c = xtm_panels<4>(g, m, k, o, threads, c);
+  c = xtm_panels<2>(g, m, k, o, threads, c);
+  xtm_panels<1>(g, m, k, o, threads, c);
 }
 
 // X B into o (n x k, overwritten) for a dense p x k matrix b; all-zero rows of b are skipped.
