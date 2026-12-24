@@ -4,6 +4,7 @@ library(plink4r)
 check_xtm <- function(n, p, widths) {
   snp <- sprintf("1:%d:A:G", seq_len(p))
   calls <- matrix(rbinom(n * p, 2, 0.3), n)
+  calls[c(1, 64, 65, n), 2] <- NA_real_
   dosage <- calls
   dosage[, c(1:7, p)] <- runif(n * 8, 0, 2)
   dosage[c(1, 64, 65, n), 1] <- NA_real_
@@ -22,6 +23,9 @@ check_xtm <- function(n, p, widths) {
 }
 
 set.seed(127)
-# Partial genotype words, multiple row blocks, short column tails and a second variant block.
+# Every tail width, including partial panels after one or more full panels.
+check_xtm(139L, 19L, 1:65)
+# Partial genotype words, multiple row blocks and a second variant block.
+check_xtm(2049L, 17L, c(3L, 7L, 15L, 23L))
 check_xtm(4099L, 37L, c(1L, 5L, 31L, 64L, 65L))
 check_xtm(67L, 1025L, 31L)

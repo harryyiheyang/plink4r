@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numeric>
 #include <utility>
 #include "geno_kernel.h"
@@ -18,6 +19,13 @@ constexpr std::size_t kDRows = 2048;  // rows per block of the D accumulation (a
 constexpr std::size_t kDCols = 256;   // D columns per work item of the D accumulation
 constexpr std::size_t kDLine = 16;    // columns decoded together (one cache line of a row of Y)
 constexpr std::size_t kDSpan = 1024;  // output rows per work item of the D accumulation
+
+constexpr std::size_t kXtmRows = 2048;       // a 16-column tile of doubles fits in 256 KiB of L2
+constexpr std::size_t kXtmVariants = 1024;   // reuse each tile across variants with at most 384 KiB of sums
+constexpr std::size_t kXtmTranspose = 64;    // transpose short row strips to keep the destination hot
+constexpr int kXtmChunk = 8;                 // balance uneven dosage work across OpenMP workers
+constexpr std::size_t kXtmWordBits = std::numeric_limits<u64>::digits;  // samples per genotype plane word
+static_assert(kXtmRows % kXtmWordBits == 0, "X'M row blocks must start on genotype word boundaries");
 
 // s[a] += sum_k d[k] Y[r[k] * ld + a] for a < len, the terms added in the order of k (4 rows per pass over s).
 using DAxpy = void (*)(const float*, std::size_t, const std::uint32_t*, const double*, std::size_t, double*,
@@ -598,11 +606,11 @@ struct XtmSums {
     const u64* hi = g.G.hi(j);
     for (std::size_t w = w0; w < w1; ++w) {
       for (u64 bits = lo[w]; bits; bits &= bits - 1) {
-        const std::size_t i = 64 * (w - w0) + __builtin_ctzll(bits);
+        const std::size_t i = kXtmWordBits * (w - w0) + __builtin_ctzll(bits);
         for (std::size_t c = 0; c < K; ++c) s1[c] += rows[i * K + c];
       }
       for (u64 bits = hi[w]; bits; bits &= bits - 1) {
-        const std::size_t i = 64 * (w - w0) + __builtin_ctzll(bits);
+        const std::size_t i = kXtmWordBits * (w - w0) + __builtin_ctzll(bits);
         for (std::size_t c = 0; c < K; ++c) s2[c] += rows[i * K + c];
       }
     }
@@ -612,28 +620,26 @@ struct XtmSums {
     for (std::size_t w = w0; w < w1; ++w)
       for (u64 bits = dc.mask[w]; bits; bits &= bits - 1) {
         const double d = dc.q[e++] * dc.unit;
-        const std::size_t i = 64 * (w - w0) + __builtin_ctzll(bits);
+        const std::size_t i = kXtmWordBits * (w - w0) + __builtin_ctzll(bits);
         for (std::size_t c = 0; c < K; ++c) sd[c] += d * rows[i * K + c];
       }
   }
 };
 
-// Process complete K-column panels and return the first unprocessed column.
-// A single column is already contiguous. Otherwise share a row-major tile
-// across variants, bounding scratch space independently of n, p and k.
+// Pack one panel at a time. Its last columns may be padding. A single
+// column is already contiguous. Shared scratch is at most 640 KiB
+// (256 KiB for the row tile and 384 KiB for the three running sums).
 template <std::size_t K>
-static std::size_t xtm_panels(const Geno& g, const double* m, std::size_t k, double* o, int threads,
-                              std::size_t first) {
-  const std::size_t end = first + (k - first) / K * K;
-  if (first == end) return first;
+static void xtm_panels(const Geno& g, const double* m, std::size_t k, double* o, int threads) {
   const std::size_t n = g.n, p = g.p;
-  const std::size_t nr = K == 1 ? n : std::min<std::size_t>(n, 4096);
-  const std::size_t nj = std::min<std::size_t>(p, 1024);
+  const std::size_t nr = K == 1 ? n : std::min(n, kXtmRows);
+  const std::size_t nj = std::min(p, kXtmVariants);
   std::vector<double> packed(K == 1 ? 0 : nr * K);
   std::vector<XtmSums<K>> sums(n > nr ? nj : 0);
   #pragma omp parallel num_threads(threads)
   {
-    for (std::size_t c0 = first; c0 < end; c0 += K) {
+    for (std::size_t c0 = 0; c0 < k; c0 += K) {
+      const std::size_t width = std::min(K, k - c0);
       for (std::size_t j0 = 0; j0 < p; j0 += nj) {
         const std::size_t j1 = std::min(p, j0 + nj);
         for (std::size_t a = 0; a < n; a += nr) {
@@ -641,36 +647,40 @@ static std::size_t xtm_panels(const Geno& g, const double* m, std::size_t k, dou
           const double* rows = m + c0 * n;
           if (K > 1) {
             #pragma omp for schedule(static)
-            for (std::ptrdiff_t r = a; r < static_cast<std::ptrdiff_t>(b); r += 64)
+            for (std::ptrdiff_t r = a; r < static_cast<std::ptrdiff_t>(b); r += kXtmTranspose)
               for (std::size_t c = 0; c < K; ++c)
-                for (std::size_t i = r; i < std::min(b, std::size_t(r) + 64); ++i)
-                  packed[(i - a) * K + c] = rows[i + c * n];
+                for (std::size_t i = r; i < std::min(b, std::size_t(r) + kXtmTranspose); ++i)
+                  packed[(i - a) * K + c] = c < width ? rows[i + c * n] : 0.0;
             rows = packed.data();
           }
-          #pragma omp for schedule(dynamic, 8)
+          #pragma omp for schedule(dynamic, kXtmChunk)
           for (std::ptrdiff_t jj = j0; jj < static_cast<std::ptrdiff_t>(j1); ++jj) {
             const std::size_t j = static_cast<std::size_t>(jj);
             XtmSums<K> s = a ? sums[j - j0] : XtmSums<K>{};
-            s.add(g, j, rows, a / 64, (b + 63) / 64);
+            s.add(g, j, rows, a / kXtmWordBits, (b - 1) / kXtmWordBits + 1);
             if (b < n) sums[j - j0] = s;
-            else for (std::size_t c = 0; c < K; ++c)
+            else for (std::size_t c = 0; c < width; ++c)
               o[j + (c0 + c) * p] = s.s1[c] + 2.0 * s.s2[c] + s.sd[c];
           }
         }
       }
     }
   }
-  return end;
 }
 
-// X'M into o (p x k) for a dense column-major n x k matrix m.
-// Fixed widths let the compiler vectorize the sums, including short tails.
+// X'M into o (p x k). Use the smallest fixed width covering the tail,
+// so each group of up to 16 columns needs only one scan of the genotypes.
 void xtm_into(const Geno& g, const double* m, std::size_t k, double* o, int threads) {
-  std::size_t c = xtm_panels<16>(g, m, k, o, threads, 0);
-  c = xtm_panels<8>(g, m, k, o, threads, c);
-  c = xtm_panels<4>(g, m, k, o, threads, c);
-  c = xtm_panels<2>(g, m, k, o, threads, c);
-  xtm_panels<1>(g, m, k, o, threads, c);
+  const std::size_t tail = k % 16;
+  if (tail == 0 || tail > 8) return xtm_panels<16>(g, m, k, o, threads);
+  const std::size_t full = k - tail;
+  if (full) xtm_panels<16>(g, m, full, o, threads);
+  m += full * g.n;
+  o += full * g.p;
+  if (tail > 4) xtm_panels<8>(g, m, tail, o, threads);
+  else if (tail > 2) xtm_panels<4>(g, m, tail, o, threads);
+  else if (tail > 1) xtm_panels<2>(g, m, tail, o, threads);
+  else xtm_panels<1>(g, m, tail, o, threads);
 }
 
 // X B into o (n x k, overwritten) for a dense p x k matrix b; all-zero rows of b are skipped.
