@@ -12,8 +12,10 @@
 #' SNPs are aligned too, without it the X part of the panel is left out. CHR is read as the chromosome code of
 #' [geno_file()] (X, chrX and 23 are the same).
 #' Matching is by chromosome, position and alleles against the panel; a panel SNP without a position on `build`
-#' is matched to nothing. Rows whose A1/A2 are the panel's A2/A1 are converted (BETA -> -BETA,
-#' A1Freq -> 1 - A1Freq). Z is recomputed from t = BETA/SE with df = N - 2.
+#' is matched to nothing. SNP rows (A1 and A2 each one of A, C, G, T) whose A1/A2 are the panel's A2/A1 are
+#' converted (BETA -> -BETA, A1Freq -> 1 - A1Freq). The alleles of any other row (an indel, in any coding) are never
+#' exchanged: with A1 and A2 exchanged an indel is another variant, so such a row is aligned only as written and
+#' is removed otherwise. Z is recomputed from t = BETA/SE with df = N - 2.
 #' QC as SBayesRC::tidy: |A1Freq - panel A1Freq| <= freq_thresh and N within mean +- N_sd_range SD
 #' (rate2pq is not applied: it depends on the scale of BETA).
 #' An optional column `INFO` (imputation quality; 1 = typed) is carried through, so [sumstat_impute()] uses only
@@ -53,9 +55,13 @@ summarystat_tidy <- function(gwas, ref, build = 37, freq_thresh = 0.2, N_sd_rang
   r <- .with_bp(r)[CHR %in% unique(g$CHR)]  # the chromosomes of the GWAS: X (23) only when the GWAS has it
   rk <- data.table::data.table(pi = seq_len(nrow(r)), CHR = r$CHR, BP = r[[bp]], A1 = r$A1, A2 = r$A2)[!is.na(BP)]
   same <- rk[g, on = .(CHR, BP, A1, A2), nomatch = NULL]
+  base <- c("A", "C", "G", "T")
   swap <- rk[g, on = .(CHR, BP, A1 = A2, A2 = A1), nomatch = NULL]
+  snp <- swap$A1 %chin% base & swap$A2 %chin% base
+  message(nrow(same), " variants aligned as is; ", sum(snp), " SNPs with A1/A2 swapped (converted); ", sum(!snp),
+          " indels with A1/A2 exchanged (removed: the alleles of an indel are never exchanged)")
+  swap <- swap[snp]
   swap[, `:=`(BETA = -BETA, A1Freq = 1 - A1Freq)]
-  message(nrow(same), " SNPs aligned as is; ", nrow(swap), " SNPs with A1/A2 swapped (converted)")
   x <- rbind(same[, .(pi, A1Freq, BETA, SE, N, INFO)], swap[, .(pi, A1Freq, BETA, SE, N, INFO)])
   dup <- unique(x$pi[duplicated(x$pi)])
   if (length(dup)) { x <- x[!pi %in% dup]; message(length(dup), " panel SNPs matched more than one GWAS row; removed") }
