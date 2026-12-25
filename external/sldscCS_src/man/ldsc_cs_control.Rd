@@ -18,9 +18,13 @@ ldsc_cs_control(
   chunk = 4096L,
   ld_floor = 0.01,
   threads = 0L,
-  max_signals = 3L,
+  max_signals = 5L,
   p_signal = 5e-08,
   min_cond_var = 0.1,
+  susie_iter = 100L,
+  susie_tol = 0.001,
+  susie_grid = 25L,
+  susie_vmax = 1e+05,
   max_open = 0.1,
   init_lambda = 0.25,
   init_cap = 50,
@@ -55,10 +59,15 @@ SE statistic CT_b (the non-central statistic uses every SNP).}
 
 \item{threads}{OpenMP threads of ldsc_cs_prepare; 0 = all available.}
 
-\item{max_signals, p_signal, min_cond_var}{SNPs that build the LD shape of a block:
-the largest |Z|, then up to max_signals in total by conditional |Z|. Conditional and
-marginal Z must both pass p_signal beyond the background, no joint effect may oppose
-its marginal Z, and the variance given the chosen SNPs must reach min_cond_var.}
+\item{max_signals, p_signal, min_cond_var}{anchor SNPs that build the LD shape of a block: SuSiE with
+max_signals single effects gives one candidate per effect, the SNP with the largest posterior weight.
+Its marginal Z must pass p_signal beyond the background, no joint effect may oppose its marginal Z,
+and the variance given the other anchors must reach min_cond_var.}
+
+\item{susie_iter, susie_tol}{largest number of SuSiE sweeps and their tolerance on the effects (Z scale).}
+
+\item{susie_grid, susie_vmax}{points and upper end of the grid of the SuSiE prior variance, in units of
+the expected Z^2.}
 
 \item{max_open}{largest share of LD blocks that may have their own slope. A block is
 open when its largest Z^2 passes p_signal beyond the average background of the

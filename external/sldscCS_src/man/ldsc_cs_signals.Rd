@@ -23,10 +23,10 @@ ldsc_cs_initial(); a single value is recycled.}
 
 \item{pos}{row of R of every z, increasing; needed when some SNPs of R have no z.}
 
-\item{control}{settings from ldsc_cs_control(); max_signals, p_signal and min_cond_var are used.}
+\item{control}{settings from ldsc_cs_control(); max_signals, p_signal, min_cond_var and the susie_ settings are used.}
 }
 \value{
-A list: signals (rows of R, in the order chosen), share (their shares of the
+A list: signals (rows of R, largest marginal Z^2 first), share (their shares of the
   joint h2), r (signed shape) and d = r^2 (the local design column).
 }
 \description{
