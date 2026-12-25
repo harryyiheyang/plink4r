@@ -27,8 +27,8 @@ ldsc_cs_initial <- function(gwas, ldscore, h2_init = 0.1, n_reweight = 1L,
 #' @param expected expected Z^2 of every SNP from noise and background, for example from
 #'   ldsc_cs_initial(); a single value is recycled.
 #' @param pos row of R of every z, increasing; needed when some SNPs of R have no z.
-#' @param control settings from ldsc_cs_control(); max_signals, p_signal and min_cond_var are used.
-#' @return A list: signals (rows of R, in the order chosen), share (their shares of the
+#' @param control settings from ldsc_cs_control(); max_signals, p_signal, min_cond_var and the susie_ settings are used.
+#' @return A list: signals (rows of R, largest marginal Z^2 first), share (their shares of the
 #'   joint h2), r (signed shape) and d = r^2 (the local design column).
 #' @export
 ldsc_cs_signals <- function(z, N, R, expected = 1, pos = seq_along(z), control = ldsc_cs_control()) {

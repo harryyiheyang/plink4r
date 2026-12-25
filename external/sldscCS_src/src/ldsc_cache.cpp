@@ -85,13 +85,12 @@ Rcpp::List ldsc_prepare_cpp(Rcpp::NumericVector z,Rcpp::NumericVector N,
       t_read+=tk.lap();
       if(ld.m!=int(ref.refn[b])) throw std::runtime_error("Reference block size disagrees with "+paths[b]);
       const int mb=ld.m,K=ld.k;
-      // signed LD shape of the block's signals; column s of R is U (lambda .* U[s,:])
+      // signed LD shape of the block's signals; R v = U (lambda .* U'v)
       std::vector<double> zb(rows.z.begin()+from,rows.z.begin()+end),Nb(rows.N.begin()+from,rows.N.begin()+end);
       std::vector<int> pos(nr); for(int j=from;j<end;j++) pos[j-from]=pidx[rows.ref[j]];
       const V ez=init.expected(rows,b);
-      const auto sg=block_signals(zb,Nb,ez,pos,best-from,[&](int t)->M {
-        Eigen::VectorXf a=ld.lambda.cwiseProduct(ld.U.row(t).transpose());
-        return (ld.U*a).cast<double>();
+      const auto sg=block_signals(zb,Nb,ez,pos,mb,best-from,[&](const V& v)->V {
+        return (ld.U*ld.lambda.cwiseProduct(ld.U.transpose()*v.cast<float>())).cast<double>();
       },ctl);
       const V& r=sg.r;
       std::vector<double> d(nr);

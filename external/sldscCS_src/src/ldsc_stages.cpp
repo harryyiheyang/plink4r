@@ -47,7 +47,7 @@ Rcpp::List ldsc_signals_cpp(const std::vector<double>& z,const std::vector<doubl
     --pos[j];
     if(std::abs(z[j])>std::abs(z[first])) first=j;
   }
-  const Signals s=block_signals(z,N,expected,pos,first,[&](int t)->M { return R.col(t); },ctl);
+  const Signals s=block_signals(z,N,expected,pos,R.rows(),first,[&](const V& v)->V { return R*v; },ctl);
   Rcpp::IntegerVector at(s.at.size());
   for(size_t t=0;t<s.at.size();t++) at[t]=pos[s.at[t]]+1;
   return Rcpp::List::create(Rcpp::Named("signals")=at,Rcpp::Named("share")=s.share,

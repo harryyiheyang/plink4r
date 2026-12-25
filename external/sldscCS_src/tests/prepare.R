@@ -39,31 +39,40 @@ g4 <- g; g4$N <- g$N*rep(c(1,1.2,.9,1,1.1,1,.8),B); b <- 4L; ix <- which(d$b==b)
 g4$Z[ix] <- sqrt(g4$N[ix])*drop(R4[,c(2,6)]%*%(c(90,-60)/sqrt(mean(g4$N[ix]))))+rep(c(.3,-.4),length.out=m)
 g4$Z[ix[3]] <- .2   # no marginal signal although the panel LD predicts one: must not be chosen
 cut4 <- qchisq(5e-8,1,lower.tail=FALSE)
+leads <- function(z,R,L,E,grid=exp(seq(0,log(1e5),length.out=25))) {   # SuSiE, dense
+  mu <- fit <- matrix(0,length(z),L); at <- rep(NA,L); k <- grid/(1+grid)
+  for (it in 1:100) { old <- mu
+    for (l in 1:L) { r <- z-rowSums(fit[,-l,drop=FALSE]); t <- r^2/E
+      ev <- sapply(seq_along(grid),function(v) { x <- k[v]*t/2; max(x)+log(mean(exp(x-max(x))))-log1p(grid[v])/2 }); v <- which.max(ev)
+      if (ev[v]<=0) { mu[,l] <- 0; at[l] <- NA } else { w <- exp(k[v]*(t-max(t))/2); mu[,l] <- k[v]*w/sum(w)*r; at[l] <- which.max(t) }
+      fit[,l] <- R%*%mu[,l] }
+    if (max(abs(mu-old))<1e-3) break }
+  unique(at[!is.na(at)])
+}
 dense <- function(z,N,R,x,E,marginal=TRUE,sign=TRUE) {
-  joint <- function(S) solve(R[S,S,drop=FALSE],z[S]/sqrt(N[S])); S <- which.max(abs(z))
-  repeat {
-    A <- R[S,S,drop=FALSE]; b0 <- joint(S); f <- drop(R[,S,drop=FALSE]%*%b0); h <- sum(b0*drop(A%*%b0))
-    ans <- list(S=S,r=f/sqrt(h),share=b0*drop(A%*%b0)/h)
-    v <- 1-rowSums((R[,S,drop=FALSE]%*%solve(A))*R[,S,drop=FALSE]); t2 <- (z-sqrt(N)*f)^2/v/E
-    ok <- v>=.1 & t2>cut4 & (!marginal | z^2/E>cut4)
-    if (sign) for (j in which(ok)) ok[j] <- all(joint(c(S,j))*z[c(S,j)]>0)
-    if (length(S)>=x || !any(ok)) return(ans)
-    S <- c(S,which.max(ifelse(ok,t2,0)))
+  joint <- function(S) solve(R[S,S,drop=FALSE],z[S]/sqrt(N[S])); S <- NULL
+  if (any(z^2/E>cut4)) for (j in { q <- leads(z,R,x,E); q[order(-(z^2/E)[q])] }) {
+    if (marginal && z[j]^2/E[j]<=cut4) next
+    if (length(S)) { if (R[j,j]-drop(R[j,S]%*%solve(R[S,S,drop=FALSE],R[S,j]))<.1) next; if (sign && any(joint(c(S,j))*z[c(S,j)]<=0)) next }
+    S <- c(S,j)
   }
+  if (!length(S)) S <- which.max(abs(z))
+  b0 <- joint(S); f <- drop(R[,S,drop=FALSE]%*%b0); h <- sum(b0*f[S])
+  list(S=S,r=if (length(S)==1) R[,S] else f/sqrt(h),share=b0*f[S]/h)
 }
 E4 <- init(g4,1); chosen <- function(ca,b) as.numeric(na.omit(ca$stats$signal_index[b,]))+1
-for (x in 1:3) {
+for (x in c(1,3,5)) {
   c4 <- ldsc_cs_prepare(g4,ld,path,control=list(max_signals=x)); q4 <- dense(g4$Z[ix],g4$N[ix],R4,x,E4$E[ix])
   stopifnot(identical(chosen(c4,b),as.numeric(q4$S)),c4$stats$n_signals[b]==length(q4$S))
   near(na.omit(c4$stats$signal_share[b,]),q4$share,1e-5); near(c4$stats$load[b,],colSums(q4$share*d$A[ix[q4$S],,drop=FALSE]),1e-5)
   w4 <- 1/(pmax(1,d$L[ix,1])*(1/g4$N[ix]+E4$h*d$L[ix,1]/Mref)^2); G4 <- unpack(c4$stats$gram[b,],p+4)
   near(G4[k1,k1]/sum(w4*q4$r^4),1,1e-5); near(G4[k1,p+4]/sum(w4*q4$r^2*g4$Z[ix]^2/g4$N[ix]),1,1e-5)
 }
-stopifnot(length(q4$S)>=2,!3%in%q4$S,3%in%dense(g4$Z[ix],g4$N[ix],R4,3,E4$E[ix],marginal=FALSE,sign=FALSE)$S)
+stopifnot(length(q4$S)>=2,!3%in%q4$S,3%in%dense(g4$Z[ix],g4$N[ix],R4,5,E4$E[ix],marginal=FALSE,sign=FALSE)$S)
 # A SNP that passes marginally while its joint effect opposes its marginal Z is not chosen either.
 g5 <- g4; g5$Z[ix] <- sqrt(g5$N[ix])*R4[,2]*150/sqrt(mean(g5$N[ix])); k5 <- order(-abs(R4[,2]))[2]; g5$Z[ix[k5]] <- .45*g5$Z[ix[k5]]
-c5 <- ldsc_cs_prepare(g5,ld,path); E5 <- init(g5,1)$E[ix]; q5 <- dense(g5$Z[ix],g5$N[ix],R4,3,E5)
-stopifnot(identical(chosen(c5,b),as.numeric(q5$S)),!k5%in%q5$S,k5%in%dense(g5$Z[ix],g5$N[ix],R4,3,E5,sign=FALSE)$S)
+c5 <- ldsc_cs_prepare(g5,ld,path); E5 <- init(g5,1)$E[ix]; q5 <- dense(g5$Z[ix],g5$N[ix],R4,5,E5)
+stopifnot(identical(chosen(c5,b),as.numeric(q5$S)),!k5%in%q5$S,k5%in%dense(g5$Z[ix],g5$N[ix],R4,5,E5,sign=FALSE)$S)
 stopifnot(all(na.omit(c(c5$stats$signal_share))>0),all(na.omit(c(c4$stats$signal_share))>0))
 
 # Same cache for any number of threads, any row order and gzipped tables; bad input is rejected.

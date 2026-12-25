@@ -1,9 +1,9 @@
-# sldscCS 0.3.0
+# sldscCS 0.4.0
 
 需要 R、C++ 编译器（OpenMP 可选）和 data.table、Rcpp、RcppEigen；读 Parquet 时需要 arrow。
 
 ```r
-install.packages("sldscCS_0.3.0.tar.gz", repos=NULL, type="source")
+install.packages("sldscCS_0.4.0.tar.gz", repos=NULL, type="source")
 library(sldscCS)
 cache <- ldsc_cs_prepare(gwas, ldscore, ld_dir, control=list(threads=16L))   # 数据只读一次
 fit   <- ldsc_cs_refit(cache)                                               # 不再读任何文件
@@ -48,7 +48,7 @@ C++ 接口共六个：`ldsc_prepare_cpp`、`ldsc_refit_cpp`、`ldsc_initial_cpp`
     Z_j²/N_j = a/N_j + τ0 L2_j + X_jᵀτ + d_bj u_b + ε_j,   Var(ε_j) = σ² φ_b / W_j
 
 - a、τ0：固定效应。τ：gamma-gamma 连续收缩（CS），共用一个 Vg，REML 只优化一个方差比。
-- **每块的 anchor**（最多 max_signals = 3 个）：第 1 个是 |Z| 最大的 SNP；之后按条件 Z²/E_j 从大到小加。加入的条件：条件 Z²/E_j 和自己的 Z²/E_j 都过 p_signal = 5e-8；没有任何信号的联合效应与自己的 Z 反号；给定已选信号后剩下的方差 ≥ min_cond_var = 0.1（即与已选信号的 R² ≤ 0.9）。
+- **每块的 anchor（驻点）**：用 SuSiE 选，最多 max_signals = 5 个单效应。块里有 SNP 的 Z²/E_j 过 p_signal = 5e-8 才跑，模型是 z ~ N(R b, E R)；单效应的先验方差是 V E_j，V 在 1 到 susie_vmax 的网格上选。每个单效应取后验权重最大的 SNP 作候选，按边际 Z²/E_j 从大到小加入，条件是：自己的 Z²/E_j 过 p_signal；没有任何 anchor 的联合效应与自己的 Z 反号；给定已选 anchor 后剩下的方差 ≥ min_cond_var = 0.1。没有候选进入时用 |Z| 最大的 SNP。
 - 形状 d_j = (R_jS b)² / (bᵀ R_SS b)，b = R_SS⁻¹(z_S/√N_S)，u_b 是这些信号的联合 h²；算注释富集时按 b_k (R_SS b)_k 的份额分给各信号的注释。
 - **打开的块**：最大 Z² > qchisq(1 − p_signal) × 各块最大 SNP 处 E 的平均值。最多 max_open = 10% 的块，超出时留 |Z| 最大的。打开的块 u_b 不收缩，其余 u_b = 0。拟合之前就定好，所以结果没有起点问题。
 - **φ_b**：只用来给拟合得差的块降权，权重除以 φ_b。残差方差 = σ² λ_b / W，λ_b 用 inverse-gamma 形式的 CS 先验（Hamura 等，arXiv 2203.08440）：λ_b | u_b ~ IG(1 + k u_b, k u_b)，u_b ~ scaled-beta(a_cs, b_cs)，k = ((B − phi_sparsity)/phi_sparsity)²，phi_sparsity = 3（设为 0 即不降权）。大部分块 λ_b ≈ 1，少数可以很大。给定 u_b，E[1/λ_b] 是闭式，u_b 用一维数值积分；1/φ_b = E[1/λ_b]。
@@ -60,7 +60,7 @@ C++ 接口共六个：`ldsc_prepare_cpp`、`ldsc_refit_cpp`、`ldsc_initial_cpp`
 
 ## 数据只建立一次
 
-prepare 把 GWAS、LD score、注释各读一次，按 LD block 建好回归矩阵 [L2/M, L_c/M]；初值、选 anchor、主模型的块 Gram 都用这一份。每块的 eigen.bin 读一次。按块 OpenMP 并行。`cache$timing` 给出各步耗时。只有 ld_floor、max_signals、p_signal、min_cond_var、init_lambda、init_cap、h2_init、n_reweight 需要重建缓存。
+prepare 把 GWAS、LD score、注释各读一次，按 LD block 建好回归矩阵 [L2/M, L_c/M]；初值、选 anchor、主模型的块 Gram 都用这一份。每块的 eigen.bin 读一次。按块 OpenMP 并行。`cache$timing` 给出各步耗时。只有 ld_floor、max_signals、p_signal、min_cond_var、susie_*、init_lambda、init_cap、h2_init、n_reweight 需要重建缓存。
 
 内部系数为 τ̃ = Mτ（M 为参考面板 SNP 数），`lambda`、`Vg` 在这个尺度上；Parameter_summary 已换回每 SNP 单位。
 
