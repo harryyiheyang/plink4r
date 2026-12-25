@@ -10,6 +10,7 @@
 #' Matching: a weight is a variant `CHR`, `BP`, `A1`, `A2` with `A1` the allele the weight is per copy of. It is
 #' matched to the variant of the file ([geno_file()]`$variants`) with that chromosome, position and allele pair:
 #' in the file's orientation the count `x` of the file's `A1` is scored, in the other `2 - x`; no strand flipping.
+#' Only a SNV ([variant_class()]) is matched in the other orientation: a nonSNV (an indel) is matched as written.
 #' One ALT allele of several at a position (a `.pvar` line with several ALT alleles) is matched by its own `A1`
 #' only, as `2 - x` of it counts every other allele of the line, not `A2`. Weights that match no variant, match
 #' in the swapped orientation only such an allele, match a variant written twice in the file, or whose calls are
@@ -79,7 +80,8 @@ geno_score <- function(pfile = NULL, weights, score_cols = NULL, freq_col = "A1F
                                A1 = .by_unique(as.character(w$A1), toupper),
                                A2 = .by_unique(as.character(w$A2), toupper))
   nw <- nrow(wv)
-  pair <- paste(wv$CHR, wv$BP, pmin(wv$A1, wv$A2), pmax(wv$A1, wv$A2))
+  snv <- .is_snv(wv$A1, wv$A2)  # a SNV is one variant in either order of its alleles; a nonSNV only as written
+  pair <- ifelse(snv, paste(wv$CHR, wv$BP, pmin(wv$A1, wv$A2), pmax(wv$A1, wv$A2)), paste(wv$CHR, wv$BP, wv$A1, wv$A2))
   if (anyDuplicated(pair))
     stop("A variant is repeated in weights: ", paste(wv[anyDuplicated(pair), ], collapse = " "), call. = FALSE)
   W <- as.matrix(w[, score_cols, with = FALSE]) + 0
@@ -100,6 +102,7 @@ geno_score <- function(pfile = NULL, weights, score_cols = NULL, freq_col = "A1F
   ck <- paste(cand$CHR, cand$BP, cand$A1, cand$A2)
   same <- match(paste(wv$CHR, wv$BP, wv$A1, wv$A2), ck)
   swap <- match(paste(wv$CHR, wv$BP, wv$A2, wv$A1), ck)
+  swap[!snv] <- NA_integer_
   flip <- is.na(same) & !is.na(swap)
   ci <- ifelse(flip, swap, same)
   idx <- cand$row[ci]

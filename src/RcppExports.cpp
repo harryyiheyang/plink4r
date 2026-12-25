@@ -672,6 +672,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// variant_is_snv_cpp
+Rcpp::LogicalVector variant_is_snv_cpp(Rcpp::CharacterVector A1, Rcpp::CharacterVector A2);
+RcppExport SEXP _plink4r_variant_is_snv_cpp(SEXP A1SEXP, SEXP A2SEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type A1(A1SEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type A2(A2SEXP);
+    rcpp_result_gen = Rcpp::wrap(variant_is_snv_cpp(A1, A2));
+    return rcpp_result_gen;
+END_RCPP
+}
 // weight_condition_cpp
 Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p_bp37, Rcpp::IntegerVector p_bp38, Rcpp::CharacterVector p_a1, Rcpp::CharacterVector p_a2, Rcpp::NumericVector p_freq, Rcpp::IntegerVector p_block, Rcpp::IntegerVector p_index, Rcpp::IntegerVector blocks, Rcpp::CharacterVector files, Rcpp::IntegerVector t_chr, Rcpp::IntegerVector t_bp, Rcpp::CharacterVector t_a1, Rcpp::CharacterVector t_a2, Rcpp::IntegerVector w_chr, Rcpp::IntegerVector w_bp, Rcpp::CharacterVector w_a1, Rcpp::CharacterVector w_a2, Rcpp::NumericMatrix W, double thresh, double delta, int slice, int dup, int threads);
 RcppExport SEXP _plink4r_weight_condition_cpp(SEXP p_chrSEXP, SEXP p_bp37SEXP, SEXP p_bp38SEXP, SEXP p_a1SEXP, SEXP p_a2SEXP, SEXP p_freqSEXP, SEXP p_blockSEXP, SEXP p_indexSEXP, SEXP blocksSEXP, SEXP filesSEXP, SEXP t_chrSEXP, SEXP t_bpSEXP, SEXP t_a1SEXP, SEXP t_a2SEXP, SEXP w_chrSEXP, SEXP w_bpSEXP, SEXP w_a1SEXP, SEXP w_a2SEXP, SEXP WSEXP, SEXP threshSEXP, SEXP deltaSEXP, SEXP sliceSEXP, SEXP dupSEXP, SEXP threadsSEXP) {
@@ -775,6 +787,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 15},
     {"_plink4r_reml_tau_gaussian_cpp", (DL_FUNC) &_plink4r_reml_tau_gaussian_cpp, 11},
     {"_plink4r_sumstat_impute_cpp", (DL_FUNC) &_plink4r_sumstat_impute_cpp, 7},
+    {"_plink4r_variant_is_snv_cpp", (DL_FUNC) &_plink4r_variant_is_snv_cpp, 2},
     {"_plink4r_weight_condition_cpp", (DL_FUNC) &_plink4r_weight_condition_cpp, 24},
     {"_plink4r_xqtl_stream_cpp", (DL_FUNC) &_plink4r_xqtl_stream_cpp, 16},
     {NULL, NULL, 0}

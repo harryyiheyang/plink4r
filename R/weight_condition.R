@@ -12,7 +12,8 @@
 #' summary-statistics imputation of [sumstat_impute()], in the smallest exact space (missing-SNP / eigen / typed);
 #' every panel row outside O is in M, with weight 0 where it carries none. The whole computation is one compiled call.
 #'
-#' Matching is by (CHR, BP, A1, A2), alleles in either order (a swapped pair flips the sign), no strand flipping;
+#' Matching is by (CHR, BP, A1, A2), the alleles of a SNV in either order (a swapped pair flips the sign) and those
+#' of a nonSNV as written ([variant_class()]), no strand flipping;
 #' the target and the weights are each matched on the panel build (BP37 or BP38) that places more of their rows.
 #' Weights outside the panel are matched to the target directly (same build needed) and keep their value there;
 #' those found in neither are lost. A variant repeated in the target or the weights is an error.

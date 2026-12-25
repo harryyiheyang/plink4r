@@ -1,12 +1,14 @@
 // Matching of variant tables by the quadruple (chromosome code, position, A1, A2), free of Rcpp types.
 //
 // A query row matches a reference row with the same chromosome code (R/chr.R) and position whose allele pair is
-// the same (sign +1: the query counts the reference's A1) or swapped (sign -1). Alleles are compared as given: pass
+// the same (sign +1: the query counts the reference's A1) or, for a SNV only (variant_class.h), swapped (sign -1); a
+// nonSNV is matched as written. Alleles are compared as given: pass
 // them through upper_all() first to compare without case. No strand flipping. Each reference row is used once and
 // each query row once: query rows are taken in order, the same orientation before the swapped one. A query row whose
 // candidates are all used already is a duplicate (row -2); a row without any candidate is unmatched (row -1). A
 // position equal to `na` (R's NA_integer_) or a chromosome code <= 0 never matches. quad_dup() flags the rows of one
-// table whose variant (position and unordered allele pair) occurs more than once, every copy.
+// table whose variant (position and allele pair: unordered for a SNV, as written for a nonSNV) occurs more than
+// once, every copy.
 #ifndef PLINK4R_QUAD_MATCH_H
 #define PLINK4R_QUAD_MATCH_H
 
@@ -15,6 +17,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "variant_class.h"
 
 namespace plink4r {
 
@@ -53,7 +56,7 @@ inline std::vector<char> quad_dup(const Quad& q, int na) {
     if (c <= 0 || p == na) continue;
     const std::string& a = (*q.a1)[j];
     const std::string& b = (*q.a2)[j];
-    const std::string key = std::to_string(c) + ':' + std::to_string(p) + ':' + (a < b ? a + '/' + b : b + '/' + a);
+    const std::string key = std::to_string(c) + ':' + std::to_string(p) + ':' + (!is_snv(a, b) || a < b ? a + '/' + b : b + '/' + a);
     const auto it = first.emplace(key, static_cast<int>(j));
     if (!it.second) { dup[j] = 1; dup[it.first->second] = 1; }
   }
@@ -80,7 +83,8 @@ inline QuadHit quad_match(const Quad& ref, const Quad& qry, int na) {
     const std::string& b1 = (*qry.a1)[j];
     const std::string& b2 = (*qry.a2)[j];
     bool cand = false;
-    for (int pass = 0; pass < 2 && h.row[j] < 0; ++pass) {
+    const int passes = is_snv(b1, b2) ? 2 : 1;  // the swapped pass only for a SNV
+    for (int pass = 0; pass < passes && h.row[j] < 0; ++pass) {
       for (int i : it->second) {
         const std::string& r1 = (*ref.a1)[i];
         const std::string& r2 = (*ref.a2)[i];
