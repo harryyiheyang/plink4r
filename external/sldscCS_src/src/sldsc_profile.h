@@ -36,19 +36,20 @@ inline M invpd(const M& a, double tol, double* logdet=nullptr) {
 
 // Every tunable number lives in ldsc_cs_control() on the R side and here.
 struct Control {
-  double tol, tol_local, opt, rank, logrange, a, b, ld_floor, p_signal, min_cond_var, susie_tol, susie_vmax, max_open, phi_sparsity, quadrange, init_lambda, init_cap;
-  int maxit, minit, nl, chunk, threads, quad, max_signals, susie_iter, susie_grid;
+  double tol, tol_local, opt, rank, logrange, a, b, ld_floor, p_signal, min_cond_var, susie_tol, susie_vmax, susie_coverage, susie_min_r, max_open, phi_sparsity, quadrange, init_lambda, init_cap;
+  int maxit, minit, nl, chunk, threads, quad, max_signals, susie_effects, susie_iter, susie_grid;
   explicit Control(const Rcpp::List& s) :
     tol(s["tol"]),tol_local(s["tol_local"]),opt(s["opt_tol"]),rank(s["rank_tol"]),logrange(s["log_range"]),
     a(s["a_cs"]),b(s["b_cs"]),ld_floor(s["ld_floor"]),p_signal(s["p_signal"]),min_cond_var(s["min_cond_var"]),
-    susie_tol(s["susie_tol"]),susie_vmax(s["susie_vmax"]),
+    susie_tol(s["susie_tol"]),susie_vmax(s["susie_vmax"]),susie_coverage(s["susie_coverage"]),susie_min_r(s["susie_min_r"]),
     max_open(s["max_open"]),phi_sparsity(s["phi_sparsity"]),quadrange(s["quad_range"]),init_lambda(s["init_lambda"]),init_cap(s["init_cap"]),
     maxit(s["max_iter"]),minit(s["min_iter"]),nl(s["log_grid"]),chunk(s["chunk"]),threads(s["threads"]),
-    quad(s["quad_grid"]),max_signals(s["max_signals"]),susie_iter(s["susie_iter"]),susie_grid(s["susie_grid"]) {
+    quad(s["quad_grid"]),max_signals(s["max_signals"]),susie_effects(s["susie_effects"]),susie_iter(s["susie_iter"]),susie_grid(s["susie_grid"]) {
     ensure(tol>0 && tol_local>0 && opt>0 && opt<0.1 && rank>0 && rank<1 && logrange>0 && logrange<300 &&
            a>0 && b>0 && ld_floor>=0 && ld_floor<1 && minit>0 && maxit>=minit && nl>=5 && chunk>0 && threads>=0 &&
            quad>=50 && p_signal>0 && p_signal<1 && min_cond_var>0 && min_cond_var<1 && max_signals>0 &&
-           susie_tol>0 && susie_vmax>1 && susie_iter>0 && susie_grid>1 &&
+           susie_tol>0 && susie_vmax>1 && susie_iter>0 && susie_grid>1 && susie_effects>0 &&
+           susie_coverage>0 && susie_coverage<1 && susie_min_r>=0 && susie_min_r<1 &&
            max_open>=0 && max_open<=1 && phi_sparsity>=0 && quadrange>0 && init_lambda>=0 && init_cap>0,"Invalid control value.");
   }
   // Convergence between sweeps, after at least minit of them:

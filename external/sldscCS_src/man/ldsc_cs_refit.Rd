@@ -7,7 +7,7 @@
 ldsc_cs_refit(cache, control = NULL)
 }
 \arguments{
-\item{cache}{result of ldsc_cs_prepare().}
+\item{cache}{result of ldsc_cs_prepare() or ldsc_cs_prepare_susie().}
 
 \item{control}{optional named changes to the settings stored in the cache.}
 }

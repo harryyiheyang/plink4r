@@ -2,9 +2,19 @@
 % Please edit documentation in R/ldsc_stages.R
 \name{ldsc_cs_signals}
 \alias{ldsc_cs_signals}
+\alias{ldsc_cs_signals_susie}
 \title{Signals and LD shape of one block}
 \usage{
 ldsc_cs_signals(
+  z,
+  N,
+  R,
+  expected = 1,
+  pos = seq_along(z),
+  control = ldsc_cs_control()
+)
+
+ldsc_cs_signals_susie(
   z,
   N,
   R,
@@ -23,12 +33,15 @@ ldsc_cs_initial(); a single value is recycled.}
 
 \item{pos}{row of R of every z, increasing; needed when some SNPs of R have no z.}
 
-\item{control}{settings from ldsc_cs_control(); max_signals, p_signal, min_cond_var and the susie_ settings are used.}
+\item{control}{settings from ldsc_cs_control(); max_signals (stepwise search) or the
+susie_ settings, p_signal and min_cond_var are used.}
 }
 \value{
-A list: signals (rows of R, largest marginal Z^2 first), share (their shares of the
+A list: signals (rows of R, in the order chosen; largest
+  marginal Z^2 first for SuSiE), share (their shares of the
   joint h2), r (signed shape) and d = r^2 (the local design column).
 }
 \description{
-Signals and LD shape of one block
+ldsc_cs_signals() chooses the anchors as ldsc_cs_prepare() does, ldsc_cs_signals_susie() as
+ldsc_cs_prepare_susie() does.
 }

@@ -18,9 +18,12 @@ ldsc_cs_control(
   chunk = 4096L,
   ld_floor = 0.01,
   threads = 0L,
-  max_signals = 5L,
+  max_signals = 3L,
   p_signal = 5e-08,
   min_cond_var = 0.1,
+  susie_effects = 5L,
+  susie_coverage = 0.95,
+  susie_min_r = 0.5,
   susie_iter = 100L,
   susie_tol = 0.001,
   susie_grid = 25L,
@@ -59,10 +62,16 @@ SE statistic CT_b (the non-central statistic uses every SNP).}
 
 \item{threads}{OpenMP threads of ldsc_cs_prepare; 0 = all available.}
 
-\item{max_signals, p_signal, min_cond_var}{anchor SNPs that build the LD shape of a block: SuSiE with
-max_signals single effects gives one candidate per effect, the SNP with the largest posterior weight.
-Its marginal Z must pass p_signal beyond the background, no joint effect may oppose its marginal Z,
-and the variance given the other anchors must reach min_cond_var.}
+\item{max_signals}{largest number of anchor SNPs that the stepwise search of ldsc_cs_prepare() gives a block.}
+
+\item{p_signal, min_cond_var}{rules for an anchor in both searches: its Z must pass p_signal beyond the
+background, no joint effect may oppose its marginal Z, and the variance given the other anchors must
+reach min_cond_var.}
+
+\item{susie_effects}{single effects of ldsc_cs_prepare_susie(), each gives at most one anchor.}
+
+\item{susie_coverage, susie_min_r}{an effect counts if no two SNPs of its credible set of this coverage
+have |r| below susie_min_r.}
 
 \item{susie_iter, susie_tol}{largest number of SuSiE sweeps and their tolerance on the effects (Z scale).}
 

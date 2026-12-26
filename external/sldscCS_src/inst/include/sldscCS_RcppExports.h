@@ -46,6 +46,27 @@ namespace sldscCS {
         return Rcpp::as<Rcpp::List >(rcpp_result_gen);
     }
 
+    inline Rcpp::List ldsc_prepare_susie_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, Rcpp::IntegerVector panel_index, Rcpp::CharacterVector files, double thresh, double h2_init, int n_reweight, Rcpp::List control) {
+        typedef SEXP(*Ptr_ldsc_prepare_susie_cpp)(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
+        static Ptr_ldsc_prepare_susie_cpp p_ldsc_prepare_susie_cpp = NULL;
+        if (p_ldsc_prepare_susie_cpp == NULL) {
+            validateSignature("Rcpp::List(*ldsc_prepare_susie_cpp)(Rcpp::NumericVector,Rcpp::NumericVector,Rcpp::List,Rcpp::List,Rcpp::IntegerVector,Rcpp::IntegerVector,Rcpp::IntegerVector,Rcpp::CharacterVector,double,double,int,Rcpp::List)");
+            p_ldsc_prepare_susie_cpp = (Ptr_ldsc_prepare_susie_cpp)R_GetCCallable("sldscCS", "_sldscCS_ldsc_prepare_susie_cpp");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_ldsc_prepare_susie_cpp(Shield<SEXP>(Rcpp::wrap(z)), Shield<SEXP>(Rcpp::wrap(N)), Shield<SEXP>(Rcpp::wrap(L)), Shield<SEXP>(Rcpp::wrap(A)), Shield<SEXP>(Rcpp::wrap(rb_in)), Shield<SEXP>(Rcpp::wrap(index)), Shield<SEXP>(Rcpp::wrap(panel_index)), Shield<SEXP>(Rcpp::wrap(files)), Shield<SEXP>(Rcpp::wrap(thresh)), Shield<SEXP>(Rcpp::wrap(h2_init)), Shield<SEXP>(Rcpp::wrap(n_reweight)), Shield<SEXP>(Rcpp::wrap(control)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<Rcpp::List >(rcpp_result_gen);
+    }
+
     inline Rcpp::List ldsc_refit_cpp(Rcpp::List stats, Rcpp::List control) {
         typedef SEXP(*Ptr_ldsc_refit_cpp)(SEXP,SEXP);
         static Ptr_ldsc_refit_cpp p_ldsc_refit_cpp = NULL;
@@ -88,27 +109,6 @@ namespace sldscCS {
         return Rcpp::as<Rcpp::LogicalVector >(rcpp_result_gen);
     }
 
-    inline Rcpp::List ldsc_initial_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, int blocks, double h2_init, int n_reweight, Rcpp::List control) {
-        typedef SEXP(*Ptr_ldsc_initial_cpp)(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
-        static Ptr_ldsc_initial_cpp p_ldsc_initial_cpp = NULL;
-        if (p_ldsc_initial_cpp == NULL) {
-            validateSignature("Rcpp::List(*ldsc_initial_cpp)(Rcpp::NumericVector,Rcpp::NumericVector,Rcpp::List,Rcpp::List,Rcpp::IntegerVector,Rcpp::IntegerVector,int,double,int,Rcpp::List)");
-            p_ldsc_initial_cpp = (Ptr_ldsc_initial_cpp)R_GetCCallable("sldscCS", "_sldscCS_ldsc_initial_cpp");
-        }
-        RObject rcpp_result_gen;
-        {
-            RNGScope RCPP_rngScope_gen;
-            rcpp_result_gen = p_ldsc_initial_cpp(Shield<SEXP>(Rcpp::wrap(z)), Shield<SEXP>(Rcpp::wrap(N)), Shield<SEXP>(Rcpp::wrap(L)), Shield<SEXP>(Rcpp::wrap(A)), Shield<SEXP>(Rcpp::wrap(rb_in)), Shield<SEXP>(Rcpp::wrap(index)), Shield<SEXP>(Rcpp::wrap(blocks)), Shield<SEXP>(Rcpp::wrap(h2_init)), Shield<SEXP>(Rcpp::wrap(n_reweight)), Shield<SEXP>(Rcpp::wrap(control)));
-        }
-        if (rcpp_result_gen.inherits("interrupted-error"))
-            throw Rcpp::internal::InterruptedException();
-        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
-            throw Rcpp::LongjumpException(rcpp_result_gen);
-        if (rcpp_result_gen.inherits("try-error"))
-            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
-        return Rcpp::as<Rcpp::List >(rcpp_result_gen);
-    }
-
     inline Rcpp::List ldsc_signals_cpp(const std::vector<double>& z, const std::vector<double>& N, const Eigen::VectorXd& expected, const Eigen::Map<Eigen::MatrixXd> R, std::vector<int> pos, Rcpp::List control) {
         typedef SEXP(*Ptr_ldsc_signals_cpp)(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
         static Ptr_ldsc_signals_cpp p_ldsc_signals_cpp = NULL;
@@ -120,6 +120,48 @@ namespace sldscCS {
         {
             RNGScope RCPP_rngScope_gen;
             rcpp_result_gen = p_ldsc_signals_cpp(Shield<SEXP>(Rcpp::wrap(z)), Shield<SEXP>(Rcpp::wrap(N)), Shield<SEXP>(Rcpp::wrap(expected)), Shield<SEXP>(Rcpp::wrap(R)), Shield<SEXP>(Rcpp::wrap(pos)), Shield<SEXP>(Rcpp::wrap(control)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<Rcpp::List >(rcpp_result_gen);
+    }
+
+    inline Rcpp::List ldsc_signals_susie_cpp(const std::vector<double>& z, const std::vector<double>& N, const Eigen::VectorXd& expected, const Eigen::Map<Eigen::MatrixXd> R, std::vector<int> pos, Rcpp::List control) {
+        typedef SEXP(*Ptr_ldsc_signals_susie_cpp)(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
+        static Ptr_ldsc_signals_susie_cpp p_ldsc_signals_susie_cpp = NULL;
+        if (p_ldsc_signals_susie_cpp == NULL) {
+            validateSignature("Rcpp::List(*ldsc_signals_susie_cpp)(const std::vector<double>&,const std::vector<double>&,const Eigen::VectorXd&,const Eigen::Map<Eigen::MatrixXd>,std::vector<int>,Rcpp::List)");
+            p_ldsc_signals_susie_cpp = (Ptr_ldsc_signals_susie_cpp)R_GetCCallable("sldscCS", "_sldscCS_ldsc_signals_susie_cpp");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_ldsc_signals_susie_cpp(Shield<SEXP>(Rcpp::wrap(z)), Shield<SEXP>(Rcpp::wrap(N)), Shield<SEXP>(Rcpp::wrap(expected)), Shield<SEXP>(Rcpp::wrap(R)), Shield<SEXP>(Rcpp::wrap(pos)), Shield<SEXP>(Rcpp::wrap(control)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<Rcpp::List >(rcpp_result_gen);
+    }
+
+    inline Rcpp::List ldsc_initial_cpp(Rcpp::NumericVector z, Rcpp::NumericVector N, Rcpp::List L, Rcpp::List A, Rcpp::IntegerVector rb_in, Rcpp::IntegerVector index, int blocks, double h2_init, int n_reweight, Rcpp::List control) {
+        typedef SEXP(*Ptr_ldsc_initial_cpp)(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
+        static Ptr_ldsc_initial_cpp p_ldsc_initial_cpp = NULL;
+        if (p_ldsc_initial_cpp == NULL) {
+            validateSignature("Rcpp::List(*ldsc_initial_cpp)(Rcpp::NumericVector,Rcpp::NumericVector,Rcpp::List,Rcpp::List,Rcpp::IntegerVector,Rcpp::IntegerVector,int,double,int,Rcpp::List)");
+            p_ldsc_initial_cpp = (Ptr_ldsc_initial_cpp)R_GetCCallable("sldscCS", "_sldscCS_ldsc_initial_cpp");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_ldsc_initial_cpp(Shield<SEXP>(Rcpp::wrap(z)), Shield<SEXP>(Rcpp::wrap(N)), Shield<SEXP>(Rcpp::wrap(L)), Shield<SEXP>(Rcpp::wrap(A)), Shield<SEXP>(Rcpp::wrap(rb_in)), Shield<SEXP>(Rcpp::wrap(index)), Shield<SEXP>(Rcpp::wrap(blocks)), Shield<SEXP>(Rcpp::wrap(h2_init)), Shield<SEXP>(Rcpp::wrap(n_reweight)), Shield<SEXP>(Rcpp::wrap(control)));
         }
         if (rcpp_result_gen.inherits("interrupted-error"))
             throw Rcpp::internal::InterruptedException();

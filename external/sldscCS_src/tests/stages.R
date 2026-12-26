@@ -4,7 +4,7 @@ source(system.file("synthetic.R",package="sldscCS"))
 near <- function(x,y,tol=1e-10) stopifnot(length(x)==length(y),max(abs(as.numeric(x)-as.numeric(y)))<tol)
 B <- 14L; d <- synth(B=B,m=7L,p=3L); g <- d$g; ld <- d$ld; path <- tempfile(); RR <- write_panels(d,path)
 for (k in c(3,9)) { i <- which(d$b==k); g$Z[i] <- sqrt(g$Z[i]^2+2500*g$N[i]/mean(g$N)*RR[[k]][,4]^2) }
-ca <- ldsc_cs_prepare(g,ld,path); s <- ca$stats; M <- nrow(ld)
+ca <- ldsc_cs_prepare(g,ld,path); s <- ca$stats; M <- nrow(ld); ss <- ldsc_cs_prepare_susie(g,ld,path)$stats
 
 # Initial S-LDSC.
 i0 <- ldsc_cs_initial(g,ld)
@@ -13,9 +13,9 @@ near(i0$coef*c(1,rep(M,length(i0$coef)-1L)),s$init_beta); near(i0$h2_path,s$init
 i1 <- ldsc_cs_initial(g[-c(2,20),],ld); stopifnot(identical(paste(i1$expected$Block,i1$expected$Index),paste(ld$Block,ld$Index)[-c(2,20)]))
 
 # Signals of every block, also with a missing SNP.
-for (k in seq_len(B)) {
-  i <- which(d$b==k); sg <- ldsc_cs_signals(g$Z[i],g$N[i],RR[[k]],i0$expected$Expected[i]); q <- length(sg$signals)
-  stopifnot(q==s$n_signals[k],sg$signals-1L==s$signal_index[k,seq_len(q)]); near(sg$share,s$signal_share[k,seq_len(q)],1e-5); near(sum(sg$share),1)
+for (way in list(list(ldsc_cs_signals,s),list(ldsc_cs_signals_susie,ss))) for (k in seq_len(B)) {
+  i <- which(d$b==k); sg <- way[[1]](g$Z[i],g$N[i],RR[[k]],i0$expected$Expected[i]); q <- length(sg$signals); w <- way[[2]]
+  stopifnot(q==w$n_signals[k],sg$signals-1L==w$signal_index[k,seq_len(q)]); near(sg$share,w$signal_share[k,seq_len(q)],1e-5); near(sum(sg$share),1)
 }
 u <- c(1,3:7); sg <- ldsc_cs_signals(g$Z[i][u],g$N[i][u],RR[[B]],pos=u); stopifnot(sg$signals[1L]==u[which.max(abs(g$Z[i][u]))],length(sg$d)==7L)
 stopifnot(inherits(try(ldsc_cs_signals(g$Z[i],g$N[i],RR[[B]],pos=7:1),silent=TRUE),"try-error"))

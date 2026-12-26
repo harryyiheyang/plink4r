@@ -15,10 +15,13 @@
 #' @param ld_floor smallest r^2 with the lead SNP for a SNP to enter the central
 #'   SE statistic CT_b (the non-central statistic uses every SNP).
 #' @param threads OpenMP threads of ldsc_cs_prepare; 0 = all available.
-#' @param max_signals,p_signal,min_cond_var anchor SNPs that build the LD shape of a block: SuSiE with
-#'   max_signals single effects gives one candidate per effect, the SNP with the largest posterior weight.
-#'   Its marginal Z must pass p_signal beyond the background, no joint effect may oppose its marginal Z,
-#'   and the variance given the other anchors must reach min_cond_var.
+#' @param max_signals largest number of anchor SNPs that the stepwise search of ldsc_cs_prepare() gives a block.
+#' @param p_signal,min_cond_var rules for an anchor in both searches: its Z must pass p_signal beyond the
+#'   background, no joint effect may oppose its marginal Z, and the variance given the other anchors must
+#'   reach min_cond_var.
+#' @param susie_effects single effects of ldsc_cs_prepare_susie(), each gives at most one anchor.
+#' @param susie_coverage,susie_min_r an effect counts if no two SNPs of its credible set of this coverage
+#'   have |r| below susie_min_r.
 #' @param susie_iter,susie_tol largest number of SuSiE sweeps and their tolerance on the effects (Z scale).
 #' @param susie_grid,susie_vmax points and upper end of the grid of the SuSiE prior variance, in units of
 #'   the expected Z^2.
@@ -36,22 +39,23 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
                             opt_tol = 1e-7, rank_tol = 1e-12,
                             log_grid = 25L, log_range = 28,
                             chunk = 4096L, ld_floor = 0.01, threads = 0L,
-                            max_signals = 5L, p_signal = 5e-8, min_cond_var = 0.1,
+                            max_signals = 3L, p_signal = 5e-8, min_cond_var = 0.1,
+                            susie_effects = 5L, susie_coverage = 0.95, susie_min_r = 0.5,
                             susie_iter = 100L, susie_tol = 1e-3, susie_grid = 25L, susie_vmax = 1e5,
                             max_open = 0.1, init_lambda = 0.25, init_cap = 50,
                             phi_sparsity = 3, quad_grid = 400L, quad_range = 12) {
   ans <- as.list(environment())
-  for (nm in setdiff(names(ans),c("ld_floor","threads","max_open","init_lambda","phi_sparsity"))) {
+  for (nm in setdiff(names(ans),c("ld_floor","threads","max_open","init_lambda","phi_sparsity","susie_min_r"))) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x <= 0)
       stop(nm, " must be a positive finite scalar", call. = FALSE)
   }
-  for (nm in c("ld_floor","threads","max_open","init_lambda","phi_sparsity")) {
+  for (nm in c("ld_floor","threads","max_open","init_lambda","phi_sparsity","susie_min_r")) {
     x <- ans[[nm]]
     if (length(x) != 1L || !is.numeric(x) || !is.finite(x) || x < 0)
       stop(nm, " must be a nonnegative finite scalar", call. = FALSE)
   }
-  for (nm in c("min_iter","max_iter","log_grid","chunk","threads","quad_grid","max_signals","susie_iter","susie_grid")) {
+  for (nm in c("min_iter","max_iter","log_grid","chunk","threads","quad_grid","max_signals","susie_effects","susie_iter","susie_grid")) {
     x <- ans[[nm]]
     if (x > .Machine$integer.max || x != floor(x)) stop(nm, " must be an integer", call. = FALSE)
     ans[[nm]] <- as.integer(x)
@@ -59,7 +63,7 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
   if (min_iter>max_iter) stop("min_iter must not exceed max_iter", call. = FALSE)
   if (log_grid<5 || opt_tol>=0.1 || rank_tol>=1 || log_range>=300 || ld_floor>=1 ||
       quad_grid<50 || max_open>1 || p_signal>=1 || min_cond_var>=1 ||
-      susie_vmax<=1 || susie_grid<2)
+      susie_vmax<=1 || susie_grid<2 || susie_coverage>=1 || susie_min_r>=1)
     stop("Invalid optimization controls", call. = FALSE)
   ans
 }
@@ -164,8 +168,11 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
 #'
 #' One pass over the GWAS, the LD scores and one eigen file per LD block: regression rows
 #' by block, initial S-LDSC (its h2 gives the weights, its expected Z^2 the background),
-#' signals and LD shape of every block, block Gram matrices and the statistics of the
+#' anchor SNPs and LD shape of every block, block Gram matrices and the statistics of the
 #' standard errors. cache$timing lists the time of every part.
+#'
+#' The two functions differ only in how the anchor SNPs of a block are chosen: ldsc_cs_prepare() by
+#' stepwise conditional search (CoJo), ldsc_cs_prepare_susie() by SuSiE.
 #' @param gwas,ldscore data frames or file names; see README.
 #' @param ld_dir directory of block<N>.eigen.bin files.
 #' @param h2_init heritability in the weights of the first step of the initial S-LDSC.
@@ -175,7 +182,16 @@ ldsc_cs_control <- function(a_cs = 1, b_cs = 0.5, min_iter = 30L, max_iter = 200
 #' @param thresh eigenvalue share passed to the eigen reader; 0 keeps every stored one.
 #' @export
 ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1L,
-                            control = ldsc_cs_control(), thresh = 0) {
+                            control = ldsc_cs_control(), thresh = 0)
+  .scs_prepare(ldsc_prepare_cpp,"cojo",gwas,ldscore,ld_dir,h2_init,n_reweight,control,thresh)
+
+#' @rdname ldsc_cs_prepare
+#' @export
+ldsc_cs_prepare_susie <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1L,
+                                  control = ldsc_cs_control(), thresh = 0)
+  .scs_prepare(ldsc_prepare_susie_cpp,"susie",gwas,ldscore,ld_dir,h2_init,n_reweight,control,thresh)
+
+.scs_prepare <- function(build, anchors, gwas, ldscore, ld_dir, h2_init, n_reweight, control, thresh) {
   control <- .scs_check(control)
   if (!is.character(ld_dir) || length(ld_dir)!=1L || is.na(ld_dir) || !dir.exists(ld_dir))
     stop("ld_dir must be a directory of block<N>.eigen.bin files.",call.=FALSE)
@@ -186,22 +202,22 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1
   x <- .scs_match(gwas,ldscore)
   paths <- file.path(path.expand(ld_dir),paste0("block",as.integer(x$ids),".eigen.bin"))
   t1 <- proc.time()[["elapsed"]]
-  raw <- ldsc_prepare_cpp(x$z,x$N,x$L,x$A,x$block,x$row,x$index,paths,thresh,h2_init,
-                          as.integer(n_reweight),control)
+  raw <- build(x$z,x$N,x$L,x$A,x$block,x$row,x$index,paths,thresh,h2_init,
+               as.integer(n_reweight),control)
   raw$timing$table_read <- x$read
   raw$timing$match <- t1-t0-x$read
   raw$timing$cpp_total <- proc.time()[["elapsed"]]-t1
-  settings <- list(h2_init=h2_init,n_reweight=n_reweight,control=control,
+  settings <- list(anchors=anchors,h2_init=h2_init,n_reweight=n_reweight,control=control,
                    thresh=thresh, M=length(x$block))
-  structure(list(version=8L,stats=raw,ids=x$ids,annotations=x$annotations,qc=x$qc,settings=settings,
+  structure(list(version=9L,stats=raw,ids=x$ids,annotations=x$annotations,qc=x$qc,settings=settings,
                  timing=raw$timing),class="sldsc_cs_cache")
 }
 
 # Settings of a refit: those of the cache with the named changes.
 .scs_settings <- function(cache, control) {
-  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,8L) ||
+  if (!inherits(cache,"sldsc_cs_cache") || !identical(cache$version,9L) ||
       !is.list(cache$stats) || length(cache$ids)!=cache$stats$B || length(cache$annotations)!=cache$stats$p)
-    stop("Supply an intact cache from ldsc_cs_prepare() of this version.",call.=FALSE)
+    stop("Supply an intact cache from ldsc_cs_prepare() or ldsc_cs_prepare_susie() of this version.",call.=FALSE)
   settings <- cache$settings
   if (!is.null(control)) {
     .scs_check(control)
@@ -209,6 +225,7 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1
   }
   ctl <- .scs_check(settings$control)
   fixed <- c("ld_floor","max_signals","p_signal","min_cond_var",
+             "susie_effects","susie_coverage","susie_min_r",
              "susie_iter","susie_tol","susie_grid","susie_vmax","init_lambda","init_cap")
   if (!identical(unlist(ctl[fixed]),unlist(cache$settings$control[fixed])))
     stop("Changing ",paste(fixed,collapse=", ")," requires a new cache.",call.=FALSE)
@@ -220,7 +237,7 @@ ldsc_cs_prepare <- function(gwas, ldscore, ld_dir, h2_init = 0.1, n_reweight = 1
 #'
 #' Z^2/N = a/N + tau0 L2 + X'tau + d_b u_b + e by CS-REML, u_b in the open blocks only.
 #' No GWAS, LD score or eigen file is read.
-#' @param cache result of ldsc_cs_prepare().
+#' @param cache result of ldsc_cs_prepare() or ldsc_cs_prepare_susie().
 #' @param control optional named changes to the settings stored in the cache.
 #' @export
 ldsc_cs_refit <- function(cache, control=NULL) {

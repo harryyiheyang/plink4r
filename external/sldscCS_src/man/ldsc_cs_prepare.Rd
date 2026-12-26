@@ -2,9 +2,20 @@
 % Please edit documentation in R/ldsc_strat_cs.R
 \name{ldsc_cs_prepare}
 \alias{ldsc_cs_prepare}
+\alias{ldsc_cs_prepare_susie}
 \title{Read the data once and build the cache}
 \usage{
 ldsc_cs_prepare(
+  gwas,
+  ldscore,
+  ld_dir,
+  h2_init = 0.1,
+  n_reweight = 1L,
+  control = ldsc_cs_control(),
+  thresh = 0
+)
+
+ldsc_cs_prepare_susie(
   gwas,
   ldscore,
   ld_dir,
@@ -31,6 +42,10 @@ weights from the previous fit.}
 \description{
 One pass over the GWAS, the LD scores and one eigen file per LD block: regression rows
 by block, initial S-LDSC (its h2 gives the weights, its expected Z^2 the background),
-signals and LD shape of every block, block Gram matrices and the statistics of the
+anchor SNPs and LD shape of every block, block Gram matrices and the statistics of the
 standard errors. cache$timing lists the time of every part.
+}
+\details{
+The two functions differ only in how the anchor SNPs of a block are chosen: ldsc_cs_prepare() by
+stepwise conditional search (CoJo), ldsc_cs_prepare_susie() by SuSiE.
 }
