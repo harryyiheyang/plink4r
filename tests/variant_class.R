@@ -84,6 +84,19 @@ w$A1[2] <- "TC"; w$A2[2] <- "T"
 s <- suppressMessages(geno_score(pre, w, score_cols = "w", impute = "none", threads = 1L))
 stopifnot(isTRUE(all.equal(as.numeric(s$sum), 2 - M[, 1L] + M[, 2L])), nrow(s$skipped) == 0L)
 
+# ---- geno_score(): an indel written in both orders is two variants, in the weights and in the file; a SNV is one
+w2 <- data.frame(CHR = 1L, BP = c(100L, 300L, 300L), A1 = c("A", "TC", "T"), A2 = c("G", "T", "TC"), w = c(1, 1, 1))
+s <- suppressMessages(geno_score(pre, w2, score_cols = "w", impute = "none", threads = 1L))   # the file holds TC/T only
+stopifnot(isTRUE(all.equal(as.numeric(s$sum), M[, 1L] + M[, 2L])), nrow(s$skipped) == 1L, s$skipped$A1 == "T")
+M3 <- cbind(M, as.numeric(rbinom(n, 2, 0.4)))
+pre2 <- tempfile()
+geno_write(geno_construct(M3, c("1:100:A:G", "1:300:TC:T", "1:300:T:TC"), seq_len(n), scale = FALSE, threads = 1L),
+           pre2, format = "pgen", threads = 1L)
+s <- suppressMessages(geno_score(pre2, w2, score_cols = "w", impute = "none", threads = 1L))  # the file holds both
+stopifnot(isTRUE(all.equal(as.numeric(s$sum), rowSums(M3))), nrow(s$skipped) == 0L)
+w2$A1[3] <- "G"; w2$A2[3] <- "A"; w2$BP[3] <- 100L                                             # the SNV in both orders
+stopifnot(inherits(try(geno_score(pre2, w2, score_cols = "w", impute = "none", threads = 1L), silent = TRUE), "try-error"))
+
 # ---- weight_condition()'s matching (quad_match.h), compiled here
 src <- normalizePath(Sys.getenv("PLINK4R_SRC", "../src"))
 Sys.setenv(PKG_CPPFLAGS = paste0("-I", shQuote(src)))
