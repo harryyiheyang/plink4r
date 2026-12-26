@@ -74,18 +74,19 @@ sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.0
   run <- lengths(typed) > 0
   message(sum(run), " of ", length(blocks), " blocks have typed SNPs; ", sum(lengths(typed)), " typed SNPs")
   t0 <- Sys.time()
-  res <- sumstat_impute_cpp(.ld_block_file(ld_dir, blocks[run]), as.integer(blocks[run]), lapply(typed[run], as.integer),
-                            zt[run], thresh = thresh, delta = delta, threads = as.integer(threads),
-                            flip_detect = isTRUE(flip_detect), flip_delta = FP$delta, flip_t_min = FP$t_min,
-                            flip_z_min = FP$z_min, flip_max_frac = FP$max_frac)
+  files <- .ld_block_file(ld_dir, blocks[run]); bnum <- as.integer(blocks[run]); tix <- lapply(typed[run], as.integer)
+  # the two entries walk the blocks alike (each read once): the imputation alone, or the flip check before it
+  res <- if (isTRUE(flip_detect)) {
+    sumstat_flip_impute_cpp(files, bnum, tix, zt[run], thresh = thresh, delta = delta, flip_delta = FP$delta,
+                            t_min = FP$t_min, z_min = FP$z_min, max_frac = FP$max_frac, threads = as.integer(threads))
+  } else {
+    sumstat_impute_cpp(files, bnum, tix, zt[run], thresh = thresh, delta = delta, threads = as.integer(threads))
+  }
   log <- data.table::as.data.table(attr(res, "block_log"))
-  flipped <- data.table::rbindlist(lapply(seq_along(res), function(k) {
-    if (!length(res[[k]]$flip_index)) return(NULL)
-    data.table::data.table(Block = blocks[run][k], Index = res[[k]]$flip_index, Z = res[[k]]$flip_z,
-                           Zhat = res[[k]]$flip_zhat, T = res[[k]]$flip_t, order = res[[k]]$flip_order)
-  }))
   if (isTRUE(flip_detect)) {
-    message(nrow(flipped), " typed SNPs dropped as allele-flipped in ", sum(log$n_flip > 0), " blocks (imputed instead)")
+    flipped <- .flip_table(res, bnum, function(x) x$flip)
+    message(nrow(flipped), " typed SNPs dropped as allele-flipped in ", sum(log$n_flip > 0), " blocks (imputed instead; ",
+            sum(log$capped), " blocks stopped by max_frac)")
     if (nrow(flipped)) {  # they are no longer typed: their Z is imputed below, their N and A1Freq stay those of the GWAS
       fr <- r[flipped, on = .(Block, Index), which = TRUE]
       data.table::set(r, fr, "Z", NA_real_)

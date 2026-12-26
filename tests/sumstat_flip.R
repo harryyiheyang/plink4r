@@ -70,7 +70,7 @@ kept <- suppressMessages(sumstat_flip(gw, ref = panel, ld_dir = ld_dir, thresh =
 b2 <- suppressMessages(sumstat_impute(kept, ref = panel, ld_dir = ld_dir, thresh = 0, threads = 2L, flip_detect = FALSE))
 fl <- attr(a, "flipped")
 key <- function(d) paste(d$Block, d$Index)
-stopifnot(nrow(dr) >= 5L, setequal(key(fl), key(dr)),
+stopifnot(nrow(dr) >= 3L, setequal(key(fl), key(dr)),
           isTRUE(all.equal(fl$Zhat[match(key(dr), key(fl))], dr$Zhat, tolerance = 1e-6)),
           isTRUE(all.equal(fl$Z[match(key(dr), key(fl))], dr$Z, tolerance = 1e-6)),
           isTRUE(all.equal(a$Z, b2$Z, tolerance = 1e-6)), isTRUE(all.equal(a$INFO, b2$INFO, tolerance = 1e-6)),

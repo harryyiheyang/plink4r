@@ -12,8 +12,9 @@
 #' Candidates are dropped one at a time, the largest |t| first, the predictions of the SNPs left being updated
 #' after each (a flipped SNP bends the prediction of its neighbours); at most `max_frac` of the typed SNPs of a
 #' block are dropped. The SNPs are only dropped, their sign is not changed: [sumstat_impute()] imputes them as any
-#' missing SNP. All leave-one-out predictions of a block come from one factorization (eigen space, k x k), and
-#' each drop is a rank-one update; OpenMP over blocks, largest first.
+#' missing SNP. The differences z - zhat of a block come from one product with its eigenvectors, and the standard
+#' error is computed only for the few SNPs those differences leave as possible candidates; each drop is a rank-one
+#' update. OpenMP over blocks, costliest first, each block read once.
 #'
 #' What it cannot see: a flip of a SNP with a small predicted z or without close neighbours; a run of flipped SNPs
 #' in close LD that outnumber their correctly coded neighbours (the correct ones then look flipped). Where the LD
@@ -56,12 +57,10 @@ sumstat_flip <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = sumst
                           lapply(bl$z[run], as.numeric), thresh = thresh, delta = delta, t_min = t_min, z_min = z_min,
                           max_frac = max_frac, threads = as.integer(threads))
   log <- data.table::as.data.table(attr(res, "block_log"))
-  rows <- unlist(bl$rows[run])
-  ord <- unlist(lapply(res, `[[`, "order"))
-  d <- rows[ord > 0L]
+  fl <- .flip_table(res, as.integer(bl$Block[run]), identity)
+  d <- if (nrow(fl)) x[fl, on = .(Block, Index), which = TRUE] else integer()
   dropped <- x[d]
-  dropped[, `:=`(Zhat = unlist(lapply(res, `[[`, "zhat"))[ord > 0L], T = unlist(lapply(res, `[[`, "t"))[ord > 0L],
-                 order = ord[ord > 0L])]
+  if (length(d)) dropped[, `:=`(Zhat = fl$Zhat, T = fl$T, order = fl$order)]
   out <- if (length(d)) x[-d] else x
   message(sum(typed), " typed SNPs in ", sum(run), " blocks; ", length(d), " dropped as flipped in ", sum(log$n_drop > 0),
           " blocks (", sum(log$capped), " blocks stopped by max_frac); ",
@@ -78,4 +77,17 @@ sumstat_flip <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = sumst
 #' Defaults of the flip check of [sumstat_flip()] and [sumstat_impute()]
 #' @return list(delta, t_min, z_min, max_frac): see [sumstat_flip()].
 #' @export
-sumstat_flip_para <- function() list(delta = 0.1, t_min = 5, z_min = 1, max_frac = 0.01)
+sumstat_flip_para <- function() list(delta = 0.1, t_min = 5, z_min = 2, max_frac = 0.01)
+
+# The SNPs dropped by the flip check, over the blocks `blocks` of a C++ result: Block, Index, Z (the GWAS's), Zhat,
+# T, order. `get` takes the list(index, z, zhat, t, order) of a block out of its entry of `res`.
+.flip_table <- function(res, blocks, get) {
+  out <- data.table::rbindlist(lapply(seq_along(res), function(k) {
+    f <- get(res[[k]])
+    if (!length(f$index)) return(NULL)
+    data.table::data.table(Block = blocks[k], Index = f$index, Z = f$z, Zhat = f$zhat, T = f$t, order = f$order)
+  }))
+  if (!nrow(out)) out <- data.table::data.table(Block = integer(), Index = integer(), Z = numeric(), Zhat = numeric(),
+                                                T = numeric(), order = integer())
+  out
+}

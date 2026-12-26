@@ -165,8 +165,12 @@ sumstat_flip_cpp <- function(files, blocks, typed_index, z, thresh, delta, t_min
     .Call(`_plink4r_sumstat_flip_cpp`, files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads)
 }
 
-sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, threads, flip_detect, flip_delta, flip_t_min, flip_z_min, flip_max_frac) {
-    .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads, flip_detect, flip_delta, flip_t_min, flip_z_min, flip_max_frac)
+sumstat_flip_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, flip_delta, t_min, z_min, max_frac, threads) {
+    .Call(`_plink4r_sumstat_flip_impute_cpp`, files, blocks, typed_index, z, thresh, delta, flip_delta, t_min, z_min, max_frac, threads)
+}
+
+sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, threads) {
+    .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads)
 }
 
 variant_is_snv_cpp <- function(A1, A2) {

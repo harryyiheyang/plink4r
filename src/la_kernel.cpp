@@ -620,100 +620,147 @@ int sumstat_block(const float* U, int m, int k, const float* lambda, const int* 
   return method;
 }
 
+constexpr double kFlipSlack = 1.001;  // widens the screening bound of flip_block: U'U = I holds to the int16 rounding of U
+
 // Flip check of one block: the typed SNPs whose z has the sign opposite to its prediction from the other typed SNPs
-// of the block, far outside the error of that prediction. R = U diag(lam) U', V = U_O diag(lam^{1/2}) on the typed
-// rows O, Q = (V V' + delta I)^{-1}. The leave-one-out prediction of every typed SNP comes from Q at once:
+// of the block, far outside the error of that prediction. R = U diag(lam) U' (U'U = I), O the typed rows, M the
+// others, Q = (R_OO + delta I)^{-1}. The leave-one-out prediction of every typed SNP comes from Q at once:
 //   z_j - zhat_j = (Q z)_j / Q_jj,   var(z_j - zhat_j) = 1 / Q_jj,   t_j = (Q z)_j / Q_jj^{1/2}.
 // A SNP is a candidate when z_j zhat_j < 0, |t_j| > t_min and |z_j| > z_min. One candidate is dropped at a time,
 // the one of largest |t| (a flipped SNP bends the prediction of its neighbours), and Q is then that of the typed
 // SNPs left: Q <- Q - q_j q_j' / Q_jj off row and column j, so with c = q_j / Q_jj^{1/2}:
 //   Q z <- Q z - c (Q z)_j / Q_jj^{1/2},   diag(Q) <- diag(Q) - c^2.
 // The column q_j of the current Q is its column in the first Q less the c of the SNPs dropped before, c c_j each.
-// The first Q is never formed when k < nt: with V'V + delta I = L L' and X = V L^{-T} (nt x k),
-//   Q = (I - X X') / delta: Q z = (z - X X'z) / delta, Q_jj = (1 - |X_j.|^2) / delta, q_j = (e_j - X X_j.') / delta.
-// With nt <= k, Q is the inverse of V V' + delta I (nt x nt). At most max_drop SNPs are dropped.
+//
+// Q is never formed and no nt-sized system is solved: Q = (I - U_O B U_O') / delta for a k x k operator B, in
+// the cheaper of two exact spaces (as sumstat_block), W = diag(lam / (lam + delta)):
+//   missing-SNP space (few untyped rows): S = I - U_M W U_M' = L L' (the system of the imputation),
+//     B = W + W U_M' S^{-1} U_M W;
+//   eigen space: V = U_O diag(lam^{1/2}), V'V + delta I = L L', B = diag(lam^{1/2}) (L L')^{-1} diag(lam^{1/2}).
+// Q z = (z - U_O B U_O'z) / delta costs two products with U. Q_jj = (1 - u_j'B u_j) / delta costs one product
+// with U_M and one solve with L per SNP, and is taken only for the SNPs that pass a screen from Q z alone: since
+// 1 / Q_jj <= R_jj + delta, a candidate has z_j (Qz)_j > 0, |(Qz)_j| (R_jj + delta) > |z_j| and
+// |(Qz)_j| (R_jj + delta)^{1/2} > t_min. At most max_drop SNPs are dropped.
 // order (nt): 0 for a SNP kept, else its rank among the dropped (1 = first). zhat, t (nt): of a dropped SNP when it
-// was dropped, of a kept SNP at the end. Returns the number dropped, -1 on error.
+// was dropped (0 for a SNP kept). Returns the number dropped, -1 on error.
 int flip_block(const float* U, int m, int k, const float* lambda, const int* typed, int nt, const float* z, float d,
                float t_min, float z_min, int max_drop, int* order, float* zhat, float* t, char* err) {
-  using VecD = Eigen::VectorXd;
   for (int i = 0; i < nt; ++i) { order[i] = 0; zhat[i] = 0.0f; t[i] = 0.0f; }
   if (nt < 2) return 0;
   MapCM Uf(U, m, k);
   MapCV lam(lambda, k);
-  MatF V(nt, k);
-  VecF zo(nt);
-  for (int i = 0; i < nt; ++i) { V.row(i) = Uf.row(typed[i]); zo[i] = z[i]; }
+  const int nm = m - nt;
+  const VecF w = lam.array() / (lam.array() + d);
   const VecF sl = lam.array().sqrt();
-  for (int j = 0; j < k; ++j) V.col(j) *= sl[j];
-  const bool low_rank = k < nt;
-  MatF X, Q;  // X = V L^{-T} (k < nt), or Q itself (nt <= k)
-  VecD g(nt), qd(nt);
-  if (low_rank) {
-    Eigen::MatrixXd S = (V.transpose() * V).cast<double>();
-    S.diagonal().array() += d;
-    Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>, Eigen::Lower> llt(S);
-    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (eigen-space system)"); return -1; }
-    const MatF Lf = S.cast<float>();  // the factor, in the lower triangle
-    X = V;
-    Lf.triangularView<Eigen::Lower>().transpose().solveInPlace<Eigen::OnTheRight>(X);
-    const VecF Xz = X * (X.transpose() * zo);
-    for (int i = 0; i < nt; ++i) {
-      g[i] = (static_cast<double>(zo[i]) - Xz[i]) / d;
-      qd[i] = (1.0 - X.row(i).cast<double>().squaredNorm()) / d;
+  const double M = nm, K = k, T = nt;
+  const bool miss_space = M * M * K / 2 + M * M * M / 3 <= T * K * K + K * K * K / 3;
+  MatF UM;  // missing-SNP space: U_M (nm x k)
+  MatF S;   // the factor L of the system of the space taken, in the lower triangle
+  if (miss_space) {
+    if (nm > 0) {
+      UM.resize(nm, k);
+      for (int i = 0, j = 0, r = 0; r < m; ++r) {
+        if (j < nt && typed[j] == r) ++j;
+        else UM.row(i++) = Uf.row(r);
+      }
+      const VecF sw = w.array().sqrt();
+      const MatF UMs = UM * sw.asDiagonal();
+      S = MatF::Zero(nm, nm);
+      S.selfadjointView<Eigen::Lower>().rankUpdate(UMs, -1.0f);
+      S.diagonal().array() += 1.0f;
+      Eigen::LLT<Eigen::Ref<MatF>, Eigen::Lower> llt(S);
+      if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (missing-SNP system)"); return -1; }
     }
   } else {
-    MatF A = V * V.transpose();
-    A.diagonal().array() += d;
-    Eigen::LLT<Eigen::Ref<MatF>, Eigen::Lower> llt(A);
-    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (typed system)"); return -1; }
-    Q = llt.solve(MatF::Identity(nt, nt));
-    g = (Q * zo).cast<double>();
-    qd = Q.diagonal().cast<double>();
+    MatF V(nt, k);
+    for (int i = 0; i < nt; ++i) V.row(i) = Uf.row(typed[i]);
+    for (int j = 0; j < k; ++j) V.col(j) *= sl[j];
+    Eigen::MatrixXd Sd = Eigen::MatrixXd::Zero(k, k);
+    Sd.selfadjointView<Eigen::Lower>().rankUpdate(V.transpose().cast<double>());
+    Sd.diagonal().array() += d;
+    Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>, Eigen::Lower> llt(Sd);
+    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (eigen-space system)"); return -1; }
+    S = Sd.cast<float>();
   }
-  V.resize(0, 0);
-  const auto stat = [&](int i, double& zh, double& ti) {
-    zh = zo[i] - g[i] / qd[i];
-    ti = g[i] / std::sqrt(qd[i]);
+  const MatF& Sc = S;
+  const auto L = Sc.triangularView<Eigen::Lower>();
+  const auto applyB = [&](const VecF& u) -> VecF {  // B u
+    if (miss_space) {
+      VecF r = w.cwiseProduct(u);
+      if (nm > 0) {
+        VecF x = UM * r;
+        L.solveInPlace(x);
+        L.transpose().solveInPlace(x);
+        r.noalias() += w.cwiseProduct(UM.transpose() * x);
+      }
+      return r;
+    }
+    VecF v = sl.cwiseProduct(u);
+    L.solveInPlace(v);
+    L.transpose().solveInPlace(v);
+    return sl.cwiseProduct(v);
   };
+  const auto quadB = [&](int i) -> double {  // u_i' B u_i, u_i the row of U of typed SNP i
+    const VecF u = Uf.row(typed[i]).transpose();
+    if (miss_space) {
+      const VecF wu = w.cwiseProduct(u);
+      double s = wu.cast<double>().dot(u.cast<double>());
+      if (nm > 0) {
+        VecF x = UM * wu;
+        L.solveInPlace(x);
+        s += x.cast<double>().squaredNorm();
+      }
+      return s;
+    }
+    VecF v = sl.cwiseProduct(u);
+    L.solveInPlace(v);
+    return v.cast<double>().squaredNorm();
+  };
+  VecF zo(nt);
+  Eigen::VectorXd g(nt), bound(nt), q0(nt), csum = Eigen::VectorXd::Zero(nt);
+  {
+    VecF zf = VecF::Zero(m);  // z on the typed rows, 0 on the others: U'zf = U_O'z
+    for (int i = 0; i < nt; ++i) { zo[i] = z[i]; zf[typed[i]] = z[i]; }
+    const VecF UBb = Uf * applyB(Uf.transpose() * zf);
+    const VecF rjj = Uf.array().square().matrix() * lam;
+    for (int i = 0; i < nt; ++i) {
+      const int r = typed[i];
+      g[i] = (static_cast<double>(zo[i]) - UBb[r]) / d;
+      bound[i] = kFlipSlack * (static_cast<double>(rjj[r]) + d);  // >= 1 / Q_ii, of the first Q and of every later one
+      q0[i] = -1;                                                  // Q_ii of the first Q, taken when first needed
+    }
+  }
   MatF C(nt, 0);  // the c of the SNPs dropped, one column each
   int nd = 0;
   while (nd < max_drop) {
     int best = -1;
     double bt = t_min, bz = 0;
     for (int i = 0; i < nt; ++i) {
-      if (order[i] || !(qd[i] > 0) || !(std::abs(zo[i]) > z_min)) continue;
-      double zh, ti;
-      stat(i, zh, ti);
-      if (zo[i] * zh < 0 && std::abs(ti) > std::abs(bt)) { best = i; bt = ti; bz = zh; }
+      const double zi = zo[i], gi = g[i], ag = std::abs(gi);
+      if (order[i] || !(std::abs(zi) > z_min) || !(zi * gi > 0)) continue;
+      if (!(ag * bound[i] > std::abs(zi)) || !(ag * std::sqrt(bound[i]) > std::abs(bt))) continue;
+      if (q0[i] < 0) q0[i] = (1.0 - quadB(i)) / d;
+      const double q = q0[i] - csum[i];
+      if (!(q > 0)) continue;
+      const double zh = zi - gi / q, ti = gi / std::sqrt(q);
+      if (zi * zh < 0 && std::abs(ti) > std::abs(bt)) { best = i; bt = ti; bz = zh; }
     }
     if (best < 0) break;
     order[best] = ++nd;
     zhat[best] = static_cast<float>(bz);
     t[best] = static_cast<float>(bt);
-    VecF q;
-    if (low_rank) {
-      q = X * X.row(best).transpose();
-      q = -q / d;
-      q[best] += 1.0f / d;
-    } else {
-      q = Q.col(best);
-    }
+    const VecF Ub = Uf * applyB(Uf.row(typed[best]).transpose());
+    VecF q(nt);
+    for (int i = 0; i < nt; ++i) q[i] = -Ub[typed[i]] / d;
+    q[best] += 1.0f / d;
     if (nd > 1) q.noalias() -= C * C.row(best).transpose();
     const double qjj = q[best];
     if (!(qjj > 0)) { set_err(err, "the diagonal of Q is not positive"); return -1; }
     const VecF c = q / static_cast<float>(std::sqrt(qjj));
     const double gj = g[best] / std::sqrt(qjj);
-    for (int i = 0; i < nt; ++i) { g[i] -= c[i] * gj; qd[i] -= static_cast<double>(c[i]) * c[i]; }
+    for (int i = 0; i < nt; ++i) { g[i] -= c[i] * gj; csum[i] += static_cast<double>(c[i]) * c[i]; }
     C.conservativeResize(Eigen::NoChange, nd);
     C.col(nd - 1) = c;
-  }
-  for (int i = 0; i < nt; ++i) {
-    if (order[i] || !(qd[i] > 0)) continue;
-    double zh, ti;
-    stat(i, zh, ti);
-    zhat[i] = static_cast<float>(zh);
-    t[i] = static_cast<float>(ti);
   }
   return nd;
 }
