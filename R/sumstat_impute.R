@@ -15,6 +15,10 @@
 #' (P values, LDSC, instrument selection) Z / sqrt(INFO) has unit null variance, with INFO * N as its sample size.
 #' Only rows of `tidy` with `INFO == 1` (or without an `INFO` column) are used as typed, so re-running on an imputed
 #' file re-imputes its imputed rows from the typed ones.
+#'
+#' Flip check (`flip_detect`): the typed SNPs of each block first go through the check of [sumstat_flip()], on the
+#' LD of the block as read for the imputation (the panel is read once). A typed SNP it drops as allele-flipped is
+#' imputed as any missing SNP (its INFO is then below 1); the dropped SNPs are listed in the attribute `flipped`.
 #' @param tidy output of [summarystat_tidy()] with the same panel (data.table or file); its rows are placed in
 #'   the panel by Block and Index.
 #' @param ref panel SNP table (CHR, BP37 and/or BP38, A1, A2, A1Freq, Block, Index) as a data.frame or parquet
@@ -24,12 +28,23 @@
 #' @param delta diagonal added to R; must be > 0. Default 0.01 (SBayesRC uses 0.1): with a panel of hundreds of thousands
 #'   and the eigen truncation already regularising, the smaller delta imputes closer to the true Z.
 #' @param output optional output path (.parquet or text).
+#' @param flip_detect drop allele-flipped typed SNPs before the imputation (see above).
+#' @param flip_para list of the values of [sumstat_flip_para()] to change (`delta`, `t_min`, `z_min`, `max_frac`
+#'   of the flip check; its `delta` is not the `delta` of the imputation).
 #' @return data.table over the panel SNPs on the chromosomes of `tidy`, by Block and Index: CHR, BP37, BP38, A1,
-#'   A2, A1Freq (of the GWAS where typed, else the panel's), Z, BETA, SE, P, N, INFO, Block, Index.
+#'   A2, A1Freq (of the GWAS where typed, else the panel's), Z, BETA, SE, P, N, INFO, Block, Index. Attribute
+#'   `flipped` (with `flip_detect`): the typed SNPs dropped by the flip check, with the `Z` of the GWAS, `Zhat`,
+#'   `T` and `order` (rank in their block). Attribute `block_log`.
 #' @export
-sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.01, threads = 4L, output = NULL) {
+sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.01, threads = 4L, output = NULL,
+                           flip_detect = TRUE, flip_para = list()) {
   threads <- .threads(threads)
   .check_delta(delta)
+  FP <- sumstat_flip_para()
+  bad <- setdiff(names(flip_para), names(FP))
+  if (length(bad)) stop("flip_para: unknown ", paste(bad, collapse = ", "), call. = FALSE)
+  FP[names(flip_para)] <- flip_para
+  .check_delta(FP$delta)
   x <- .read_table(tidy)
   miss <- setdiff(c("CHR", "A1", "A2", "A1Freq", "Z", "N", "Block", "Index"), names(x))
   if (length(miss)) stop("tidy lacks ", paste(miss, collapse = ", "), ": give the output of summarystat_tidy()", call. = FALSE)
@@ -60,8 +75,23 @@ sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.0
   message(sum(run), " of ", length(blocks), " blocks have typed SNPs; ", sum(lengths(typed)), " typed SNPs")
   t0 <- Sys.time()
   res <- sumstat_impute_cpp(.ld_block_file(ld_dir, blocks[run]), as.integer(blocks[run]), lapply(typed[run], as.integer),
-                            zt[run], thresh = thresh, delta = delta, threads = as.integer(threads))
+                            zt[run], thresh = thresh, delta = delta, threads = as.integer(threads),
+                            flip_detect = isTRUE(flip_detect), flip_delta = FP$delta, flip_t_min = FP$t_min,
+                            flip_z_min = FP$z_min, flip_max_frac = FP$max_frac)
   log <- data.table::as.data.table(attr(res, "block_log"))
+  flipped <- data.table::rbindlist(lapply(seq_along(res), function(k) {
+    if (!length(res[[k]]$flip_index)) return(NULL)
+    data.table::data.table(Block = blocks[run][k], Index = res[[k]]$flip_index, Z = res[[k]]$flip_z,
+                           Zhat = res[[k]]$flip_zhat, T = res[[k]]$flip_t, order = res[[k]]$flip_order)
+  }))
+  if (isTRUE(flip_detect)) {
+    message(nrow(flipped), " typed SNPs dropped as allele-flipped in ", sum(log$n_flip > 0), " blocks (imputed instead)")
+    if (nrow(flipped)) {  # they are no longer typed: their Z is imputed below, their N and A1Freq stay those of the GWAS
+      fr <- r[flipped, on = .(Block, Index), which = TRUE]
+      data.table::set(r, fr, "Z", NA_real_)
+      flipped <- cbind(r[fr, .(CHR, BP37, BP38, A1, A2)], flipped)
+    }
+  }
   message("imputation: ", format(round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 2)), " s (",
           log$isa[1], ")")
   for (k in seq_along(res)) {  # res[[k]]: z and INFO of every eigen row of block blocks[run][k]
@@ -80,6 +110,7 @@ sumstat_impute <- function(tidy, ref = NULL, ld_dir, thresh = 0.995, delta = 0.0
           sum(out$INFO == 0), " with INFO = 0 (incl. blocks without typed SNPs)")
   nthr <- threads; log[, threads := nthr]
   attr(out, "block_log") <- log
+  if (isTRUE(flip_detect)) attr(out, "flipped") <- flipped[]
   if (!is.null(output)) {
     if (grepl("\\.parquet$", output)) arrow::write_parquet(out, output) else data.table::fwrite(out, output, sep = "\t")
   }

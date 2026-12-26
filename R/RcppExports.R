@@ -161,8 +161,12 @@ reml_tau_gaussian_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_eval,
     .Call(`_plink4r_reml_tau_gaussian_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, proj)
 }
 
-sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, threads) {
-    .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads)
+sumstat_flip_cpp <- function(files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads) {
+    .Call(`_plink4r_sumstat_flip_cpp`, files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads)
+}
+
+sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, threads, flip_detect, flip_delta, flip_t_min, flip_z_min, flip_max_frac) {
+    .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads, flip_detect, flip_delta, flip_t_min, flip_z_min, flip_max_frac)
 }
 
 variant_is_snv_cpp <- function(A1, A2) {

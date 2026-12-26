@@ -620,6 +620,104 @@ int sumstat_block(const float* U, int m, int k, const float* lambda, const int* 
   return method;
 }
 
+// Flip check of one block: the typed SNPs whose z has the sign opposite to its prediction from the other typed SNPs
+// of the block, far outside the error of that prediction. R = U diag(lam) U', V = U_O diag(lam^{1/2}) on the typed
+// rows O, Q = (V V' + delta I)^{-1}. The leave-one-out prediction of every typed SNP comes from Q at once:
+//   z_j - zhat_j = (Q z)_j / Q_jj,   var(z_j - zhat_j) = 1 / Q_jj,   t_j = (Q z)_j / Q_jj^{1/2}.
+// A SNP is a candidate when z_j zhat_j < 0, |t_j| > t_min and |z_j| > z_min. One candidate is dropped at a time,
+// the one of largest |t| (a flipped SNP bends the prediction of its neighbours), and Q is then that of the typed
+// SNPs left: Q <- Q - q_j q_j' / Q_jj off row and column j, so with c = q_j / Q_jj^{1/2}:
+//   Q z <- Q z - c (Q z)_j / Q_jj^{1/2},   diag(Q) <- diag(Q) - c^2.
+// The column q_j of the current Q is its column in the first Q less the c of the SNPs dropped before, c c_j each.
+// The first Q is never formed when k < nt: with V'V + delta I = L L' and X = V L^{-T} (nt x k),
+//   Q = (I - X X') / delta: Q z = (z - X X'z) / delta, Q_jj = (1 - |X_j.|^2) / delta, q_j = (e_j - X X_j.') / delta.
+// With nt <= k, Q is the inverse of V V' + delta I (nt x nt). At most max_drop SNPs are dropped.
+// order (nt): 0 for a SNP kept, else its rank among the dropped (1 = first). zhat, t (nt): of a dropped SNP when it
+// was dropped, of a kept SNP at the end. Returns the number dropped, -1 on error.
+int flip_block(const float* U, int m, int k, const float* lambda, const int* typed, int nt, const float* z, float d,
+               float t_min, float z_min, int max_drop, int* order, float* zhat, float* t, char* err) {
+  using VecD = Eigen::VectorXd;
+  for (int i = 0; i < nt; ++i) { order[i] = 0; zhat[i] = 0.0f; t[i] = 0.0f; }
+  if (nt < 2) return 0;
+  MapCM Uf(U, m, k);
+  MapCV lam(lambda, k);
+  MatF V(nt, k);
+  VecF zo(nt);
+  for (int i = 0; i < nt; ++i) { V.row(i) = Uf.row(typed[i]); zo[i] = z[i]; }
+  const VecF sl = lam.array().sqrt();
+  for (int j = 0; j < k; ++j) V.col(j) *= sl[j];
+  const bool low_rank = k < nt;
+  MatF X, Q;  // X = V L^{-T} (k < nt), or Q itself (nt <= k)
+  VecD g(nt), qd(nt);
+  if (low_rank) {
+    Eigen::MatrixXd S = (V.transpose() * V).cast<double>();
+    S.diagonal().array() += d;
+    Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>, Eigen::Lower> llt(S);
+    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (eigen-space system)"); return -1; }
+    const MatF Lf = S.cast<float>();  // the factor, in the lower triangle
+    X = V;
+    Lf.triangularView<Eigen::Lower>().transpose().solveInPlace<Eigen::OnTheRight>(X);
+    const VecF Xz = X * (X.transpose() * zo);
+    for (int i = 0; i < nt; ++i) {
+      g[i] = (static_cast<double>(zo[i]) - Xz[i]) / d;
+      qd[i] = (1.0 - X.row(i).cast<double>().squaredNorm()) / d;
+    }
+  } else {
+    MatF A = V * V.transpose();
+    A.diagonal().array() += d;
+    Eigen::LLT<Eigen::Ref<MatF>, Eigen::Lower> llt(A);
+    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky failed (typed system)"); return -1; }
+    Q = llt.solve(MatF::Identity(nt, nt));
+    g = (Q * zo).cast<double>();
+    qd = Q.diagonal().cast<double>();
+  }
+  V.resize(0, 0);
+  const auto stat = [&](int i, double& zh, double& ti) {
+    zh = zo[i] - g[i] / qd[i];
+    ti = g[i] / std::sqrt(qd[i]);
+  };
+  MatF C(nt, 0);  // the c of the SNPs dropped, one column each
+  int nd = 0;
+  while (nd < max_drop) {
+    int best = -1;
+    double bt = t_min, bz = 0;
+    for (int i = 0; i < nt; ++i) {
+      if (order[i] || !(qd[i] > 0) || !(std::abs(zo[i]) > z_min)) continue;
+      double zh, ti;
+      stat(i, zh, ti);
+      if (zo[i] * zh < 0 && std::abs(ti) > std::abs(bt)) { best = i; bt = ti; bz = zh; }
+    }
+    if (best < 0) break;
+    order[best] = ++nd;
+    zhat[best] = static_cast<float>(bz);
+    t[best] = static_cast<float>(bt);
+    VecF q;
+    if (low_rank) {
+      q = X * X.row(best).transpose();
+      q = -q / d;
+      q[best] += 1.0f / d;
+    } else {
+      q = Q.col(best);
+    }
+    if (nd > 1) q.noalias() -= C * C.row(best).transpose();
+    const double qjj = q[best];
+    if (!(qjj > 0)) { set_err(err, "the diagonal of Q is not positive"); return -1; }
+    const VecF c = q / static_cast<float>(std::sqrt(qjj));
+    const double gj = g[best] / std::sqrt(qjj);
+    for (int i = 0; i < nt; ++i) { g[i] -= c[i] * gj; qd[i] -= static_cast<double>(c[i]) * c[i]; }
+    C.conservativeResize(Eigen::NoChange, nd);
+    C.col(nd - 1) = c;
+  }
+  for (int i = 0; i < nt; ++i) {
+    if (order[i] || !(qd[i] > 0)) continue;
+    double zh, ti;
+    stat(i, zh, ti);
+    zhat[i] = static_cast<float>(zh);
+    t[i] = static_cast<float>(ti);
+  }
+  return nd;
+}
+
 // Conditional weights of one block: the effects B_M of the panel rows the target lacks, predicted from the rows O
 // that receive weight (target rows without a weight of their own; R = U diag(lam) U', A = R + d I):
 //   Delta_O = (R_OO + d I)^{-1} R_OM B_M,   lost_c = B_M' (R_MM - R_MO (R_OO + d I)^{-1} R_OM) B_M (column c),
@@ -788,4 +886,4 @@ float plane_dot(const float* col, const unsigned char* het, const unsigned char*
 #define PLINK4R_STR2(x) #x
 #define PLINK4R_STR(x) PLINK4R_STR2(x)
 extern const plink4r::LaFns PLINK4R_LA_TABLE;
-const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, build_C_chainD, PLINK4R_LA_CHAINL, sgemm_nn, sumstat_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, PLINK4R_STR(PLINK4R_LA_ISA)};
+const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, build_C_chainD, PLINK4R_LA_CHAINL, sgemm_nn, sumstat_block, flip_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, PLINK4R_STR(PLINK4R_LA_ISA)};
