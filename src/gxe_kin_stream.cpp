@@ -17,8 +17,9 @@
 // u_j = L^-1 (s_r o g_r o e_j) (S sparse triangular solves per variant with the factor of the null model). The
 // n-long sums are entries of L1' G and L2' (G o G) per block: L1 = [Q o e_j | r o e_j], L2 = [om o e_j o e_l]
 // (j <= l). A variant whose A_jj lost more than 1 - 1 / kKappaMax of Z_j' Omega Z_j to the subtraction is
-// recomputed from Z - Vb Q' Z when the null model has Vb; without it (life-table Cox model) A is kept, and the
-// variant is singular (no statistics) below kSingular of Z_j' Omega Z_j.
+// recomputed from Z - Vb Q' Z when the null model has Vb; without it (life-table Cox and Bernstein models) A is kept,
+// and A_00 is taken as 0 (no statistics) below kSingular of g' Omega g, as in gwas_kin_stream.cpp. A variant whose
+// coefficients cannot be told apart (interaction_rank.h) has the marginal test only.
 // A null model with `robust` (kin_sparse.h) also gives the sandwich variance A^-1 B A^-1, with M = Q'Z and
 //   B = sum_i (r_i Z_i - Phi_i M)'(r_i Z_i - Phi_i M) = Z'R2 Z - M2'M - M'M2 + M'(Phi'Phi)M,   M2 = (r o Phi)'Z,
 // R2 = diag(r^2), from the columns r o Phi o e_j in L1 and r^2 o e_j o e_l in L2.
@@ -32,6 +33,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "interaction_rank.h"
 #include "kin_sparse.h"
 #include "la_dispatch.h"
 #include "p_value.h"
@@ -59,6 +61,7 @@ inline int pair_index(int S, int j, int l) {
 // The null model and the interaction columns, shared by all threads.
 struct Pre {
   int n = 0, k = 0, S = 0, P = 0, m1 = 0, m2 = 0, nr = 0;
+  double int_tol = 0;          // interaction_identified()
   const plink4r::KinNull* N = nullptr;
   std::vector<double> L1;      // n x (k S + S): Q o e_j (j = 0..S-1), then r o e_j; robust: then r o Phi o e_j (k S)
   std::vector<double> L2;      // n x P: om o e_j o e_l, j <= l; robust: then r^2 o e_j o e_l (P)
@@ -117,7 +120,7 @@ void build_pre(Pre& pre, const plink4r::KinNull& NM, const Rcpp::NumericMatrix& 
 // Variants of one thread: their compact genotypes (scan_block.h) and the block products.
 struct Worker : plink4r::ScanBlock {
   std::vector<double> G, G2, C1, C2, z, Zt;
-  std::vector<int> sing;
+  std::vector<char> sing;          // the coefficients of the variant are not identified
   Eigen::MatrixXd U;               // nr x S: the related samples' scaled columns of Z, then L^-1 of them
   void init(const Pre& pre, int capacity, bool dos) {
     ScanBlock::init(capacity, pre.n, dos);
@@ -212,10 +215,9 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
       for (int j = 0; j < S; ++j)
         for (int l = 0; l < S; ++l) B(j, l) += c2[pre.P + pair_index(S, j, l)];
     }
-    if (!ill) continue;
-    if (pre.Vb) { explicit_projection(pre, wk, s, M, A); ++nexp; continue; }
-    for (int j = 0; j < S; ++j)
-      if (!(A[j + j * S] > zoz[j] * kSingular)) wk.sing[s] = 1;
+    if (ill && pre.Vb) { explicit_projection(pre, wk, s, M, A); ++nexp; }
+    if (!pre.Vb && !(A[0] > zoz[0] * kSingular)) A[0] = 0.0;
+    wk.sing[s] = !plink4r::interaction_identified(A, zoz.data(), S, pre.int_tol);
   }
   return nexp;
 }
@@ -227,7 +229,8 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
 // variant A1Freq, N, the association test of g (BETA_MARGINAL, SE_MARGINAL, P_MARGINAL), BETA and SE of G and of each interaction term
 // (the columns of Z = [g, g e_1, ...], named by the columns of E), and the Wald tests of the exposure terms (P_INT)
 // and of g with them (P_JOINT); with a robust null model also the robust standard errors and tests, in the columns
-// of gxe_stream_cpp; NA for a variant without statistics (no variation among the samples, or singular).
+// of gxe_stream_cpp; NA for a variant without statistics (no variation among the samples), and all but the
+// marginal test for one whose coefficients are not identified (int_tol: interaction_identified()).
 // sample_idx: 0-based file rows of the analysed
 // samples. null: external pointer to the plink4r::KinNull of the analysis samples (in the order of sample_idx),
 // projected. E: n x (S - 1), the n_exp exposures first, then the interaction covariates (columns of the design of
@@ -235,7 +238,7 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
 // [[Rcpp::export]]
 Rcpp::List gxe_kin_stream_cpp(SEXP file,
                              const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null,
-                             Rcpp::NumericMatrix E, int n_exp, int threads, double mem_gb, int block) {
+                             Rcpp::NumericMatrix E, int n_exp, double int_tol, int threads, double mem_gb, int block) {
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const Rcpp::XPtr<plink4r::KinNull> np(null);
@@ -253,6 +256,7 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
   const std::size_t N = ns;
   Pre pre;
   build_pre(pre, NM, E);
+  pre.int_tol = int_tol;
 
   // block size from the memory budget
   const double shared = 8.0 * N * (pre.m1 + pre.m2 + S + k + 1.0) + 16.0 * (2.0 * K.pairs + K.nr) * 3 +
@@ -324,7 +328,7 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
           if (W.mono[s]) { ++n_mono; break; }
           Eigen::Map<const Eigen::MatrixXd> A(AA + static_cast<std::size_t>(s) * S * S, S, S);
           Eigen::Map<const Eigen::VectorXd> c(cc + static_cast<std::size_t>(s) * S, S);
-          if (W.sing[s] || !(A(0, 0) > 0)) { ++n_sing; break; }
+          if (!(A(0, 0) > 0)) { ++n_sing; break; }
           // the association test of g (the model without the interaction terms)
           const double beta_m = c[0] / A(0, 0), se_m = std::sqrt(1.0 / A(0, 0));
           *v++ = beta_m; *v++ = se_m; *v++ = plink4r::p_z(beta_m / se_m);
@@ -332,8 +336,8 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
             const double se_r = std::sqrt(BB[static_cast<std::size_t>(s) * S * S]) / A(0, 0);
             *v++ = se_r; *v++ = plink4r::p_z(beta_m / se_r);
           }
-          Eigen::LDLT<Eigen::MatrixXd> ldlt(A);
-          if (ldlt.info() != Eigen::Success || !ldlt.isPositive() || !(ldlt.vectorD().minCoeff() > 0)) { ++n_sing; break; }
+          if (W.sing[s]) { ++n_sing; break; }
+          const Eigen::LDLT<Eigen::MatrixXd> ldlt(A);
           const Eigen::MatrixXd Ainv = ldlt.solve(Eigen::MatrixXd::Identity(S, S));
           const Eigen::VectorXd bt = Ainv * c;
           Eigen::MatrixXd Vr;

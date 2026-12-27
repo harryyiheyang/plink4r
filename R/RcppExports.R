@@ -5,8 +5,8 @@ gwas_stream_cpp <- function(file, out, sample_idx, X, resid, w, robust, threads,
     .Call(`_plink4r_gwas_stream_cpp`, file, out, sample_idx, X, resid, w, robust, threads, mem_gb, block)
 }
 
-gxe_stream_cpp <- function(file, out, sample_idx, X, S, n_exp, terms, resid, w, robust, threads, mem_gb, block) {
-    .Call(`_plink4r_gxe_stream_cpp`, file, out, sample_idx, X, S, n_exp, terms, resid, w, robust, threads, mem_gb, block)
+gxe_stream_cpp <- function(file, out, sample_idx, X, S, n_exp, terms, resid, w, robust, int_tol, threads, mem_gb, block) {
+    .Call(`_plink4r_gxe_stream_cpp`, file, out, sample_idx, X, S, n_exp, terms, resid, w, robust, int_tol, threads, mem_gb, block)
 }
 
 bernstein_null_cpp <- function(y, X, order, tail, max_iter, tol, rank_tol, proj, robust) {
@@ -133,8 +133,8 @@ gwas_kin_stream_cpp <- function(file, out, statistic, sample_idx, null, threads,
     .Call(`_plink4r_gwas_kin_stream_cpp`, file, out, statistic, sample_idx, null, threads, mem_gb, block)
 }
 
-gxe_kin_stream_cpp <- function(file, out, sample_idx, null, E, n_exp, threads, mem_gb, block) {
-    .Call(`_plink4r_gxe_kin_stream_cpp`, file, out, sample_idx, null, E, n_exp, threads, mem_gb, block)
+gxe_kin_stream_cpp <- function(file, out, sample_idx, null, E, n_exp, int_tol, threads, mem_gb, block) {
+    .Call(`_plink4r_gxe_kin_stream_cpp`, file, out, sample_idx, null, E, n_exp, int_tol, threads, mem_gb, block)
 }
 
 hap_open_cpp <- function(file, variants, samples, threads) {

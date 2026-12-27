@@ -89,7 +89,7 @@ bernstein_para <- function()
 
 # gxe() with family = "bernstein": the null model of .gwas_bernstein, c = Z' r and A (S x S) for Z = [g, g e_1, ...].
 .gxe_bernstein <- function(formula, data, exposure, out, int_covar, gf, kinship, robust, id_col, center,
-                           threads, mem_gb, block, para) {
+                           int_tol, threads, mem_gb, block, para) {
   if (isTRUE(robust) && !is.null(kinship)) stop("Robust standard errors are not available with kinship.", call. = FALSE)
   if (is.null(robust)) robust <- is.null(kinship)
   t0 <- proc.time()[["elapsed"]]
@@ -99,7 +99,7 @@ bernstein_para <- function()
   I <- .gxe_terms(D, exposure, int_covar, center)
   nl <- .bernstein_fit(D, kinship, P, proj = TRUE, robust = robust)
   t1 <- proc.time()[["elapsed"]]
-  res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp,
+  res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp, int_tol,
                             threads, mem_gb, as.integer(block))
   t2 <- proc.time()[["elapsed"]]
   invisible(c(list(out = out, variants = res$variants, bytes = res$bytes), .kin_value(nl, "bernstein", res),

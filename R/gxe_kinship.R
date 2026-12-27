@@ -6,7 +6,7 @@
 # c_1, A_11 (that of gwas()), and beta = A^-1 c with covariance A^-1 gives the main effect, the interactions and
 # their Wald tests (generalised least squares; one step from the null model for the logistic and Cox models).
 .gxe_kinship <- function(formula, data, exposure, out, int_covar, gf, kinship, family, id_col, center,
-                         threads, mem_gb, block, para) {
+                         int_tol, threads, mem_gb, block, para) {
   t0 <- proc.time()[["elapsed"]]
   P <- .reml_para(para)
   threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
@@ -14,7 +14,7 @@
   I <- .gxe_terms(D, exposure, int_covar, center)
   nl <- .reml_null(D, kinship, family, P, proj = TRUE)
   t1 <- proc.time()[["elapsed"]]
-  res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp,
+  res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp, int_tol,
                             threads, mem_gb, as.integer(block))
   t2 <- proc.time()[["elapsed"]]
   invisible(c(list(out = out, variants = res$variants, bytes = res$bytes),

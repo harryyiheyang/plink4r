@@ -14,7 +14,8 @@
 // to doubles kScanRowChunk rows at a time from the 2-bit codes (hard calls) or 0.01 dosages, so a thread holds
 // b variants as n/4 (or 2n) bytes each plus 2 x kScanRowChunk x b doubles. A variant whose A_jj lost more than
 // 1 - 1/kKappaMax of Z_j'W Z_j to the subtraction (strong collinearity with the covariates) is recomputed by
-// explicit projection. The block size b follows from mem_gb (shared L1, L2, V; then per thread).
+// explicit projection. With interactions, a variant whose coefficients cannot be told apart (interaction_rank.h) has
+// the marginal test only. The block size b follows from mem_gb (shared L1, L2, V; then per thread).
 // Products: la().dgemm_tn (SIMD dispatch of la_kernel.cpp); small S x S algebra: Eigen.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
@@ -26,6 +27,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "interaction_rank.h"
 #include "la_dispatch.h"
 #include "p_value.h"
 #include "scan_block.h"
@@ -53,6 +55,7 @@ inline double dot(const double* a, const double* b, int len) {
 // Null-model quantities shared by all threads.
 struct Pre {
   int n = 0, kX = 0, k = 0, S = 0, P = 0, m1 = 0, m2 = 0;
+  double int_tol = 0;  // interaction_identified()
   bool logistic = false, robust = false;
   std::vector<double> L1, L2, V, E, w, r, Vr, HV;
 };
@@ -139,8 +142,10 @@ void build_pre(Pre& pre, const Rcpp::NumericMatrix& X, int S, const Rcpp::Numeri
 // Variants of one thread: their compact genotypes (scan_block.h) and the block products.
 struct Worker : plink4r::ScanBlock {
   std::vector<double> G, G2, C1, C2, z, Z, Zt;
+  std::vector<char> sing;  // S > 1: the coefficients of the variant are not identified
   void init(const Pre& pre, int capacity, bool dos) {
     ScanBlock::init(capacity, pre.n, dos);
+    sing.assign(cap, 0);
     const std::size_t R = std::min(kScanRowChunk, n);
     G.assign(R * cap, 0.0); G2.assign(R * cap, 0.0);
     C1.assign(static_cast<std::size_t>(pre.m1) * cap, 0.0);
@@ -199,12 +204,13 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
     LA.dgemm_tn(&pre.L1[row0], rows, m1, n, wk.G.data(), nb, rows, wk.C1.data(), m1, beta);
     LA.dgemm_tn(&pre.L2[row0], rows, m2, n, wk.G2.data(), nb, rows, wk.C2.data(), m2, beta);
   }
-  std::vector<double> HM(static_cast<std::size_t>(k) * S);
+  std::vector<double> HM(static_cast<std::size_t>(k) * S), zz(S);
   int nexp = 0;
   for (int s = 0; s < nb; ++s) {
     double* c = cc + static_cast<std::size_t>(s) * S;
     double* A = AA + static_cast<std::size_t>(s) * S * S;
     double* B = pre.robust ? BB + static_cast<std::size_t>(s) * S * S : nullptr;
+    wk.sing[s] = 0;
     if (wk.mono[s]) continue;
     const double* c1 = &wk.C1[static_cast<std::size_t>(s) * m1];
     const double* c2 = &wk.C2[static_cast<std::size_t>(s) * m2];
@@ -214,9 +220,12 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
     bool ill = false;
     for (int j = 0; j < S; ++j) {
       for (int l = 0; l < S; ++l) A[j + l * S] = c2[pair_index(S, j, l)] - dot(M + j * k, M + l * k, k);
-      if (!(A[j + j * S] > c2[pair_index(S, j, j)] / kKappaMax)) ill = true;
+      zz[j] = c2[pair_index(S, j, j)];
+      if (!(A[j + j * S] > zz[j] / kKappaMax)) ill = true;
     }
-    if (ill) { explicit_projection(pre, wk, s, c, A, B); ++nexp; continue; }
+    if (ill) { explicit_projection(pre, wk, s, c, A, B); ++nexp; }
+    if (S > 1) wk.sing[s] = !plink4r::interaction_identified(A, zz.data(), S, pre.int_tol);
+    if (ill) continue;
     for (int j = 0; j < S; ++j) c[j] = zr[j] - dot(M + j * k, pre.Vr.data(), k);
     if (pre.robust) {
       for (int l = 0; l < S; ++l)
@@ -254,12 +263,13 @@ struct Run {
 // column 5, a PGEN the ALT allele of each variant. out: the text file to write. sample_idx: 0-based file rows of the analysed samples. X: n x kX
 // covariates, columns 0..S-1 = intercept and the interaction variables (the n_exp exposures first, then the
 // interaction covariates). resid: null residual y - mu. w: mu (1 - mu) for a logistic null, empty for linear.
-// block: variants per thread (0 = from mem_gb).
+// int_tol: interaction_identified() (S > 1). block: variants per thread (0 = from mem_gb).
 template <class Row>
 Rcpp::List scan(SEXP file, const std::string& out,
                 const std::vector<std::string>& statistics, const Rcpp::IntegerVector& sample_idx,
                 const Rcpp::NumericMatrix& X, int S, int n_exp, const Rcpp::NumericVector& resid,
-                const Rcpp::NumericVector& w, bool robust, int threads, double mem_gb, int block, Row row) {
+                const Rcpp::NumericVector& w, bool robust, double int_tol, int threads, double mem_gb, int block,
+                Row row) {
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const int ns = sample_idx.size();
@@ -274,6 +284,7 @@ Rcpp::List scan(SEXP file, const std::string& out,
 
   Pre pre;
   build_pre(pre, X, S, resid, w, robust);
+  pre.int_tol = int_tol;
   const int k = pre.k;
   double rr = 0.0;
   for (double v : pre.r) rr += v * v;
@@ -348,6 +359,7 @@ Rcpp::List scan(SEXP file, const std::string& out,
           if (pre.logistic) st.se_m = std::sqrt(1.0 / a00);
           else st.se_m = std::sqrt(std::max(0.0, rr - c0v * c0v / a00) / df_m / a00);
           if (robust) st.se_m_rob = std::sqrt(BB[static_cast<std::size_t>(s) * S * S] / (a00 * a00));
+          if (W.sing[s]) { ++n_sing; break; }
           Eigen::LDLT<Eigen::MatrixXd> ldlt(A);
           if (ldlt.info() != Eigen::Success) { ++n_sing; break; }
           const Eigen::MatrixXd Ainv = ldlt.solve(Eigen::MatrixXd::Identity(S, S));
@@ -404,7 +416,7 @@ Rcpp::List gwas_stream_cpp(SEXP file,
                            int block) {
   std::vector<std::string> statistics = {"A1Freq", "N", "BETA", "SE", w.size() ? "Z" : "T", "P"};
   if (robust) { statistics.push_back("SE_ROBUST"); statistics.push_back("P_ROBUST"); }
-  return scan(file, out, statistics, sample_idx, X, 1, 0, resid, w, robust, threads, mem_gb,
+  return scan(file, out, statistics, sample_idx, X, 1, 0, resid, w, robust, 0.0, threads, mem_gb,
               block, [](const Run& g, const Stat& s, double* v) {
                 const double z = s.beta[0] / s.se[0];
                 v[0] = s.a1_sum / (2 * s.n_obs); v[1] = s.beta[0]; v[2] = s.se[0]; v[3] = z;
@@ -422,7 +434,7 @@ Rcpp::List gwas_stream_cpp(SEXP file,
 Rcpp::List gxe_stream_cpp(SEXP file,
                           const std::string& out, Rcpp::IntegerVector sample_idx, Rcpp::NumericMatrix X, int S,
                           int n_exp, Rcpp::CharacterVector terms, Rcpp::NumericVector resid, Rcpp::NumericVector w,
-                          bool robust, int threads, double mem_gb, int block) {
+                          bool robust, double int_tol, int threads, double mem_gb, int block) {
   if (terms.size() != S - 1) Rcpp::stop("terms do not match S");
   std::vector<std::string> statistics = {"A1Freq", "N", "BETA_MARGINAL", "SE_MARGINAL", "P_MARGINAL"};
   if (robust) { statistics.push_back("SE_MARGINAL_ROBUST"); statistics.push_back("P_MARGINAL_ROBUST"); }
@@ -433,7 +445,7 @@ Rcpp::List gxe_stream_cpp(SEXP file,
   }
   statistics.push_back("P_INT"); statistics.push_back("P_JOINT");
   if (robust) { statistics.push_back("P_INT_ROBUST"); statistics.push_back("P_JOINT_ROBUST"); }
-  return scan(file, out, statistics, sample_idx, X, S, n_exp, resid, w, robust, threads,
+  return scan(file, out, statistics, sample_idx, X, S, n_exp, resid, w, robust, int_tol, threads,
               mem_gb, block, [](const Run& g, const Stat& s, double* v) {
                 const double zm = s.beta_m / s.se_m;
                 *v++ = s.a1_sum / (2 * s.n_obs); *v++ = s.beta_m; *v++ = s.se_m;
