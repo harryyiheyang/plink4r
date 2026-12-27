@@ -101,6 +101,9 @@ sbayesrc_outlier <- function(sumstat, ld_dir, ref = NULL, annot = NULL, bin_file
 #' @param cs_cover,purity_min credible-set coverage and the smallest purity kept.
 #' @param pratt_min,gamma_ratio_max,outlier_max outlier rule (Pratt index, joint / marginal coefficient bound, count).
 #' @param vg_start_mult sigma2 starts at vg_start_mult * (h2_start - h2 of the outliers) / (M sum pi0 gam).
+#' @param miss_floor panel SNPs without a row in `sumstat` leave the model, and the LD of their block is decomposed again on
+#'   the SNPs left (the likelihood of their z-scores stays exact, nothing is imputed); directions with an eigenvalue below
+#'   `miss_floor` x the smallest one the panel stores for the block are dropped.
 #' @param h2_start heritability giving the start of sigma2, h2_start / (M sum_k pi0_k gam_k); <= 0: start from the data.
 #' @param adapt_from the one-step adjustment averages over iterations (adapt_from * main_burn, main_burn] of the main fit.
 #' @param noise_every update the noise every this many iterations (0: never).
@@ -115,7 +118,7 @@ sbayesrc_outlier_control <- function(..., e_grid = c(1, 1.2, 1.6, 2, 4, 8, 16, 3
                                        h2_start = 0, adapt_from = 0.5, susie_L = 5L, susie_width = 3000L, susie_e = 1,
                                        susie_z = 5.45, susie_maxit = 100L, susie_tol = 1e-4, susie_V_lo = 1e-8, susie_V_hi = 1,
                                        cs_cover = 0.95, purity_min = 0.5, pratt_min = 0.005, gamma_ratio_max = 2,
-                                       outlier_max = 10L, vg_start_mult = 1) {
+                                       outlier_max = 10L, vg_start_mult = 1, miss_floor = 1) {
   c(sbayesrc_control(...), list(e_grid = as.numeric(e_grid), weights = as.numeric(weights),
                                 tau2_grid = as.numeric(tau2_grid), tau2_weights = as.numeric(tau2_weights),
                                 class_prob = isTRUE(class_prob),
@@ -127,5 +130,6 @@ sbayesrc_outlier_control <- function(..., e_grid = c(1, 1.2, 1.6, 2, 4, 8, 16, 3
                                 susie_V_lo = as.numeric(susie_V_lo), susie_V_hi = as.numeric(susie_V_hi), cs_cover = as.numeric(cs_cover),
                                 purity_min = as.numeric(purity_min), pratt_min = as.numeric(pratt_min),
                                 gamma_ratio_max = as.numeric(gamma_ratio_max), outlier_max = as.integer(outlier_max),
-                                vg_start_mult = as.numeric(vg_start_mult)))
+                                vg_start_mult = as.numeric(vg_start_mult),
+                                miss_floor = as.numeric(miss_floor)))
 }

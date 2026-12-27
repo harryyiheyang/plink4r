@@ -60,6 +60,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "block_restrict.h"
 #include "eigen_int16.h"
 #include "eigen_noise.h"
 #include "eigen_noise_fit.h"
@@ -1338,11 +1339,18 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
     // panel
     std::vector<Block16> P(nb);
     std::vector<std::string> err(nb);
+    std::vector<Eigen::MatrixXf> turn(nb);  // rotation of the blocks with SNPs without data (block_restrict.h)
+    std::vector<int> ld0(nb);               // eigen dimension stored in the file
+    const double miss_floor = Rcpp::as<double>(control["miss_floor"]);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(T)
 #endif
     for (int b = 0; b < nb; ++b) {
-      try { P[b] = plink4r::read_block16(files[b], kv[b]); }
+      try {
+        P[b] = plink4r::read_block16(files[b], kv[b]);
+        ld0[b] = P[b].ld;
+        turn[b] = plink4r::restrict_block16(P[b], miss_floor);
+      }
       catch (const std::exception& e) { err[b] = e.what(); }
     }
     for (int b = 0; b < nb; ++b) if (!err[b].empty()) Rcpp::stop("block %d: %s", blocks[b], err[b].c_str());
@@ -1357,7 +1365,8 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
       if (cross[b].empty()) continue;
       try {
         ch.H[b] = read_cross(cross[b], blocks[b], blocks[b + 1]);
-        if (ch.H[b].ka < P[b].ld || ch.H[b].kb < P[b + 1].ld) throw std::runtime_error("H smaller than the eigen blocks: " + cross[b]);
+        if (ch.H[b].ka < ld0[b] || ch.H[b].kb < ld0[b + 1]) throw std::runtime_error("H smaller than the eigen blocks: " + cross[b]);
+        plink4r::restrict_cross(ch.H[b], ld0[b], ld0[b + 1], turn[b], turn[b + 1]);
       } catch (const std::exception& e) { err[b] = e.what(); }
     }
     for (int b = 0; b < nb; ++b) if (!err[b].empty()) Rcpp::stop("block %d: %s", blocks[b], err[b].c_str());
