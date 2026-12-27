@@ -165,8 +165,20 @@ reml_tau_gaussian_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_eval,
     .Call(`_plink4r_reml_tau_gaussian_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, proj)
 }
 
+sumstat_flip_cpp <- function(files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads) {
+    .Call(`_plink4r_sumstat_flip_cpp`, files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads)
+}
+
+sumstat_flip_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, flip_delta, t_min, z_min, max_frac, threads) {
+    .Call(`_plink4r_sumstat_flip_impute_cpp`, files, blocks, typed_index, z, thresh, delta, flip_delta, t_min, z_min, max_frac, threads)
+}
+
 sumstat_impute_cpp <- function(files, blocks, typed_index, z, thresh, delta, threads) {
     .Call(`_plink4r_sumstat_impute_cpp`, files, blocks, typed_index, z, thresh, delta, threads)
+}
+
+variant_is_snv_cpp <- function(A1, A2) {
+    .Call(`_plink4r_variant_is_snv_cpp`, A1, A2)
 }
 
 weight_condition_cpp <- function(p_chr, p_bp37, p_bp38, p_a1, p_a2, p_freq, p_block, p_index, blocks, files, t_chr, t_bp, t_a1, t_a2, w_chr, w_bp, w_a1, w_a2, W, thresh, delta, slice, dup, threads) {

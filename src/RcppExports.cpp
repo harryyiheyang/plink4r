@@ -673,6 +673,47 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sumstat_flip_cpp
+Rcpp::List sumstat_flip_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector blocks, Rcpp::List typed_index, Rcpp::List z, double thresh, double delta, double t_min, double z_min, double max_frac, int threads);
+RcppExport SEXP _plink4r_sumstat_flip_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP typed_indexSEXP, SEXP zSEXP, SEXP threshSEXP, SEXP deltaSEXP, SEXP t_minSEXP, SEXP z_minSEXP, SEXP max_fracSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type typed_index(typed_indexSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
+    Rcpp::traits::input_parameter< double >::type t_min(t_minSEXP);
+    Rcpp::traits::input_parameter< double >::type z_min(z_minSEXP);
+    Rcpp::traits::input_parameter< double >::type max_frac(max_fracSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sumstat_flip_cpp(files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// sumstat_flip_impute_cpp
+Rcpp::List sumstat_flip_impute_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector blocks, Rcpp::List typed_index, Rcpp::List z, double thresh, double delta, double flip_delta, double t_min, double z_min, double max_frac, int threads);
+RcppExport SEXP _plink4r_sumstat_flip_impute_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP typed_indexSEXP, SEXP zSEXP, SEXP threshSEXP, SEXP deltaSEXP, SEXP flip_deltaSEXP, SEXP t_minSEXP, SEXP z_minSEXP, SEXP max_fracSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type blocks(blocksSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type typed_index(typed_indexSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type z(zSEXP);
+    Rcpp::traits::input_parameter< double >::type thresh(threshSEXP);
+    Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
+    Rcpp::traits::input_parameter< double >::type flip_delta(flip_deltaSEXP);
+    Rcpp::traits::input_parameter< double >::type t_min(t_minSEXP);
+    Rcpp::traits::input_parameter< double >::type z_min(z_minSEXP);
+    Rcpp::traits::input_parameter< double >::type max_frac(max_fracSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(sumstat_flip_impute_cpp(files, blocks, typed_index, z, thresh, delta, flip_delta, t_min, z_min, max_frac, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // sumstat_impute_cpp
 Rcpp::List sumstat_impute_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector blocks, Rcpp::List typed_index, Rcpp::List z, double thresh, double delta, int threads);
 RcppExport SEXP _plink4r_sumstat_impute_cpp(SEXP filesSEXP, SEXP blocksSEXP, SEXP typed_indexSEXP, SEXP zSEXP, SEXP threshSEXP, SEXP deltaSEXP, SEXP threadsSEXP) {
@@ -687,6 +728,18 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     rcpp_result_gen = Rcpp::wrap(sumstat_impute_cpp(files, blocks, typed_index, z, thresh, delta, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
+// variant_is_snv_cpp
+Rcpp::LogicalVector variant_is_snv_cpp(Rcpp::CharacterVector A1, Rcpp::CharacterVector A2);
+RcppExport SEXP _plink4r_variant_is_snv_cpp(SEXP A1SEXP, SEXP A2SEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type A1(A1SEXP);
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type A2(A2SEXP);
+    rcpp_result_gen = Rcpp::wrap(variant_is_snv_cpp(A1, A2));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -793,7 +846,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 15},
     {"_plink4r_reml_tau_gaussian_cpp", (DL_FUNC) &_plink4r_reml_tau_gaussian_cpp, 11},
+    {"_plink4r_sumstat_flip_cpp", (DL_FUNC) &_plink4r_sumstat_flip_cpp, 10},
+    {"_plink4r_sumstat_flip_impute_cpp", (DL_FUNC) &_plink4r_sumstat_flip_impute_cpp, 11},
     {"_plink4r_sumstat_impute_cpp", (DL_FUNC) &_plink4r_sumstat_impute_cpp, 7},
+    {"_plink4r_variant_is_snv_cpp", (DL_FUNC) &_plink4r_variant_is_snv_cpp, 2},
     {"_plink4r_weight_condition_cpp", (DL_FUNC) &_plink4r_weight_condition_cpp, 24},
     {"_plink4r_xqtl_stream_cpp", (DL_FUNC) &_plink4r_xqtl_stream_cpp, 16},
     {NULL, NULL, 0}

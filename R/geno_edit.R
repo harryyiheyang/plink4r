@@ -38,14 +38,14 @@ geno_subset <- function(X, sample_vec = NULL, snp_vec = NULL, threads = X$thread
 
 #' Put geno objects on one counted allele per variant
 #'
-#' Variants are matched across objects by chromosome, position and the unordered allele pair. Without `ref`, the counted allele of each variant is that of the first object holding it, and
+#' Variants are matched across objects by chromosome, position and the allele pair: unordered for a SNV, as
+#' written for a nonSNV ([variant_class()]; TC/T and T/TC are two variants, never flipped onto each other). Without `ref`, the counted allele of each variant is that of the first object holding it, and
 #' every other object is flipped there exactly (stored x -> 2 - x on the 2-bit and int16 parts, so the
 #' values, missing cells and fills of a flipped column are 2 minus the old ones). With `ref`, only `ref`
 #' decides: columns matching a `ref` row are put on its A1, and columns absent from `ref` (or whose allele
 #' pair does not match) are left as they are in every object (remove them with [geno_subset()]; the
-#' `ref_row` column of the `variants` table is `NA` for them). A variant whose unordered pair occurs twice
-#' at one position in any object or in `ref` (e.g. TC/T and T/TC) is matched by its ordered alleles and
-#' never flipped. A flipped column of one ALT allele of a `.pvar` line with several holds 2 minus the count of that
+#' `ref_row` column of the `variants` table is `NA` for them). A SNV whose unordered pair occurs twice
+#' at one position in any object or in `ref` is matched by its ordered alleles and never flipped. A flipped column of one ALT allele of a `.pvar` line with several holds 2 minus the count of that
 #' allele, i.e. the count of every other allele of the line, not of REF alone (as after `plink2` splits such a
 #' line). Nothing is dropped and no sample or fill is changed; strand is not considered
 #' (palindromic variants are only marked).
@@ -82,7 +82,9 @@ geno_harmonise <- function(X, ref = NULL, build = NULL, threads = NULL) {
   r <- if (!is.null(ref)) .harm_ref(ref, build)[unique(data.table::rbindlist(metas)[, .(CHR, BP)]), on = .(CHR, BP),
                                                  nomatch = NULL][order(ref_row)]
   all_m <- c(if (!is.null(r)) list(r), metas)
-  for (m in all_m) m[, cid := paste(CHR, BP, pmin(A1, A2), pmax(A1, A2), sep = ":")]
+  # a SNV is one variant in either order of its alleles; a nonSNV only as written
+  for (m in all_m) m[, cid := ifelse(.is_snv(A1, A2), paste(CHR, BP, pmin(A1, A2), pmax(A1, A2), sep = ":"),
+                                     paste(CHR, BP, A1, A2, sep = ":"))]
   amb <- unique(unlist(lapply(all_m, function(m) m$cid[duplicated(m$cid)])))
   for (m in all_m) m[, mk := ifelse(cid %in% amb, paste(CHR, BP, A1, A2, sep = ":"), cid)]
   # target allele per column: from ref (if given; columns not in ref keep their own), else from the first object
