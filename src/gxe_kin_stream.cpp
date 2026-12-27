@@ -19,6 +19,9 @@
 // (j <= l). A variant whose A_jj lost more than 1 - 1 / kKappaMax of Z_j' Omega Z_j to the subtraction is
 // recomputed from Z - Vb Q' Z when the null model has Vb; without it (life-table Cox model) A is kept, and the
 // variant is singular (no statistics) below kSingular of Z_j' Omega Z_j.
+// A null model with `robust` (kin_sparse.h) also gives the sandwich variance A^-1 B A^-1, with M = Q'Z and
+//   B = sum_i (r_i Z_i - Phi_i M)'(r_i Z_i - Phi_i M) = Z'R2 Z - M2'M - M'M2 + M'(Phi'Phi)M,   M2 = (r o Phi)'Z,
+// R2 = diag(r^2), from the columns r o Phi o e_j in L1 and r^2 o e_j o e_l in L2.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <algorithm>
@@ -57,8 +60,8 @@ inline int pair_index(int S, int j, int l) {
 struct Pre {
   int n = 0, k = 0, S = 0, P = 0, m1 = 0, m2 = 0, nr = 0;
   const plink4r::KinNull* N = nullptr;
-  std::vector<double> L1;      // n x (k S + S): Q o e_j (j = 0..S-1), then r o e_j
-  std::vector<double> L2;      // n x P: om o e_j o e_l, j <= l
+  std::vector<double> L1;      // n x (k S + S): Q o e_j (j = 0..S-1), then r o e_j; robust: then r o Phi o e_j (k S)
+  std::vector<double> L2;      // n x P: om o e_j o e_l, j <= l; robust: then r^2 o e_j o e_l (P)
   std::vector<double> E;       // n x S: 1, e_1, ..., e_{S-1}
   Eigen::MatrixXd Er;          // nr x S: s_q e_j of the related samples, in the order of the factor
   const double* Vb = nullptr;  // n x k; nullptr when the null model has no sample-level basis of its columns
@@ -69,6 +72,7 @@ void build_pre(Pre& pre, const plink4r::KinNull& NM, const Rcpp::NumericMatrix& 
   const int n = NM.n, k = NM.p, S = Ex.ncol() + 1;
   const std::size_t N = n;
   pre.n = n; pre.k = k; pre.S = S; pre.P = S * (S + 1) / 2; pre.m1 = k * S + S; pre.m2 = pre.P;
+  if (NM.robust) { pre.m1 += k * S; pre.m2 += pre.P; }
   pre.nr = NM.K.nr; pre.N = &NM;
   pre.Vb = NM.Vb.empty() ? nullptr : NM.Vb.data(); pre.om = NM.om.data();
   pre.E.resize(N * S);
@@ -87,6 +91,12 @@ void build_pre(Pre& pre, const plink4r::KinNull& NM, const Rcpp::NumericMatrix& 
     }
     double* d = &pre.L1[static_cast<std::size_t>(k * S + j) * N];
     for (std::size_t i = 0; i < N; ++i) d[i] = r[i] * e[i];
+    if (!NM.robust) continue;
+    for (int c = 0; c < k; ++c) {
+      double* d2 = &pre.L1[static_cast<std::size_t>(k * S + S + j * k + c) * N];
+      const double* f = Q + static_cast<std::size_t>(k + 1 + c) * N;
+      for (std::size_t i = 0; i < N; ++i) d2[i] = f[i] * e[i];
+    }
   }
   pre.L2.resize(N * pre.m2);
   for (int j = 0; j < S; ++j)
@@ -95,6 +105,9 @@ void build_pre(Pre& pre, const plink4r::KinNull& NM, const Rcpp::NumericMatrix& 
       const double* el = &pre.E[l * N];
       double* d = &pre.L2[static_cast<std::size_t>(pair_index(S, j, l)) * N];
       for (std::size_t i = 0; i < N; ++i) d[i] = pre.om[i] * ej[i] * el[i];
+      if (!NM.robust) continue;
+      double* d2 = &pre.L2[static_cast<std::size_t>(pre.P + pair_index(S, j, l)) * N];
+      for (std::size_t i = 0; i < N; ++i) d2[i] = r[i] * r[i] * ej[i] * el[i];
     }
   pre.Er.resize(pre.nr, S);
   for (int q = 0; q < pre.nr; ++q)
@@ -156,8 +169,8 @@ void explicit_projection(const Pre& pre, Worker& wk, int s, const double* M, dou
   Am.noalias() += wk.U.transpose() * wk.U;
 }
 
-// c (S) and A (S x S) of the nb slots of the worker; returns the number of explicit projections.
-int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
+// c (S), A (S x S) and (robust) B (S x S) of the nb slots of the worker; returns the number of explicit projections.
+int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, double* BB) {
   const int n = pre.n, k = pre.k, S = pre.S, m1 = pre.m1, m2 = pre.m2, kS = k * S;
   const plink4r::LaFns& LA = plink4r::la();
   for (int row0 = 0; row0 < n; row0 += kScanRowChunk) {
@@ -190,6 +203,15 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
       if (!(A[j + j * S] > zoz[j] / kKappaMax)) ill = true;
     }
     for (int j = 0; j < S; ++j) c[j] = M[kS + j];
+    if (pre.N->robust) {
+      const Eigen::Map<const Eigen::MatrixXd> Mm(M, k, S), M2(M + kS + S, k, S);
+      Eigen::Map<Eigen::MatrixXd> B(BB + static_cast<std::size_t>(s) * S * S, S, S);
+      const Eigen::MatrixXd cross = M2.transpose() * Mm;
+      B.noalias() = Mm.transpose() * (pre.N->PhiPhi * Mm);
+      B -= cross + cross.transpose();
+      for (int j = 0; j < S; ++j)
+        for (int l = 0; l < S; ++l) B(j, l) += c2[pre.P + pair_index(S, j, l)];
+    }
     if (!ill) continue;
     if (pre.Vb) { explicit_projection(pre, wk, s, M, A); ++nexp; continue; }
     for (int j = 0; j < S; ++j)
@@ -204,7 +226,8 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
 // column 5, a PGEN the ALT allele of each variant. out: the text file to write: after CHR, BP, A1, A2 of each
 // variant A1Freq, N, the association test of g (BETA_MARGINAL, SE_MARGINAL, P_MARGINAL), BETA and SE of G and of each interaction term
 // (the columns of Z = [g, g e_1, ...], named by the columns of E), and the Wald tests of the exposure terms (P_INT)
-// and of g with them (P_JOINT); NA for a variant without statistics (no variation among the samples, or singular).
+// and of g with them (P_JOINT); with a robust null model also the robust standard errors and tests, in the columns
+// of gxe_stream_cpp; NA for a variant without statistics (no variation among the samples, or singular).
 // sample_idx: 0-based file rows of the analysed
 // samples. null: external pointer to the plink4r::KinNull of the analysis samples (in the order of sample_idx),
 // projected. E: n x (S - 1), the n_exp exposures first, then the interaction covariates (columns of the design of
@@ -219,7 +242,7 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
   const plink4r::KinNull& NM = *np;
   const plink4r::Kin& K = NM.K;
   const int ns = sample_idx.size(), k = NM.p, S = E.ncol() + 1;
-  if (NM.n != ns || NM.L1.size() != static_cast<std::size_t>(ns) * (k + 1) || E.nrow() != ns)
+  if (NM.n != ns || NM.L1.size() != static_cast<std::size_t>(ns) * (NM.robust ? 2 * k + 1 : k + 1) || E.nrow() != ns)
     Rcpp::stop("the null model does not match the samples");
   if (n_exp < 1 || n_exp > S - 1) Rcpp::stop("n_exp out of range");
   const plink4r::GenoTable& gt = plink4r::geno_table(file);
@@ -235,11 +258,13 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
   const double shared = 8.0 * N * (pre.m1 + pre.m2 + S + k + 1.0) + 16.0 * (2.0 * K.pairs + K.nr) * 3 +
                         8.0 * K.nr * S;
   const double per_var = plink4r::ScanBlock::var_bytes(ns, dos) + 16.0 * std::min<int>(kScanRowChunk, ns) +
-                         8.0 * (pre.m1 + pre.m2) + 8.0 * (S + S * S + 4) + kRowBytes;
+                         8.0 * (pre.m1 + pre.m2) + 8.0 * (S + 2 * S * S + 4) + kRowBytes;
   const double per_thread = 8.0 * N * (1 + S) + 8.0 * K.nr * S + F.thread_bytes();
   const int b = plink4r::scan_block_size(block, mem_gb, shared, per_thread, per_var, p, ns, T);
 
   std::vector<std::string> statistics = {"A1Freq", "N", "BETA_MARGINAL", "SE_MARGINAL", "P_MARGINAL"};
+  const bool robust = NM.robust;
+  if (robust) { statistics.push_back("SE_MARGINAL_ROBUST"); statistics.push_back("P_MARGINAL_ROBUST"); }
   {
     const Rcpp::List dn = E.attr("dimnames");
     if (dn.size() != 2 || Rf_isNull(dn[1])) Rcpp::stop("E has no column names");
@@ -247,18 +272,21 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
     for (int q = 0; q < S; ++q) {
       const std::string nm = q == 0 ? std::string("G") : "GxE_" + Rcpp::as<std::string>(terms[q - 1]);
       statistics.push_back("BETA_" + nm); statistics.push_back("SE_" + nm);
+      if (robust) statistics.push_back("SE_ROBUST_" + nm);
     }
   }
   statistics.push_back("P_INT"); statistics.push_back("P_JOINT");
+  if (robust) { statistics.push_back("P_INT_ROBUST"); statistics.push_back("P_JOINT_ROBUST"); }
   const std::size_t nv = statistics.size() - 1;
   plink4r::ResultText text(gt.variants, out, statistics);
   std::vector<Worker> wk(T);
-  std::vector<std::vector<double>> cbuf(T), abuf(T), nbuf(T), sbuf(T), vbuf(T);
+  std::vector<std::vector<double>> cbuf(T), abuf(T), bbuf(T), nbuf(T), sbuf(T), vbuf(T);
   std::vector<std::string> rows(T);
   for (int t = 0; t < T; ++t) {
     wk[t].init(pre, b, dos);
     cbuf[t].resize(static_cast<std::size_t>(b) * S);
     abuf[t].resize(static_cast<std::size_t>(b) * S * S);
+    if (robust) bbuf[t].resize(static_cast<std::size_t>(b) * S * S);
     nbuf[t].resize(b); sbuf[t].resize(b);
     vbuf[t].resize(nv);
   }
@@ -284,32 +312,47 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
       if (failed >= 0) bad[th] = static_cast<int>(failed);
       double* cc = cbuf[th].data();
       double* AA = abuf[th].data();
-      nexp += block_stats(pre, W, nb, cc, AA);
-      double* v = vbuf[th].data();  // A1Freq, BETA_MARGINAL, SE_MARGINAL, P_MARGINAL, (BETA, SE) x S, P_INT, P_JOINT
+      double* BB = robust ? bbuf[th].data() : nullptr;
+      nexp += block_stats(pre, W, nb, cc, AA, BB);
+      double* v0 = vbuf[th].data();  // A1Freq, then the columns `statistics` after N
       for (int s = 0; s < nb; ++s) {
         const long long j = j0 + s;
-        std::fill(v, v + nv, NA_REAL);
-        v[0] = a1_sum[s] / (2 * n_obs[s]);
+        std::fill(v0, v0 + nv, NA_REAL);
+        double* v = v0;
+        *v++ = a1_sum[s] / (2 * n_obs[s]);
         for (;;) {  // the statistics of the variant, as far as they can be computed
           if (W.mono[s]) { ++n_mono; break; }
           Eigen::Map<const Eigen::MatrixXd> A(AA + static_cast<std::size_t>(s) * S * S, S, S);
           Eigen::Map<const Eigen::VectorXd> c(cc + static_cast<std::size_t>(s) * S, S);
           if (W.sing[s] || !(A(0, 0) > 0)) { ++n_sing; break; }
-          v[1] = c[0] / A(0, 0);  // the association test of g (the model without the interaction terms)
-          v[2] = std::sqrt(1.0 / A(0, 0));
-          v[3] = plink4r::p_z(v[1] / v[2]);
+          // the association test of g (the model without the interaction terms)
+          const double beta_m = c[0] / A(0, 0), se_m = std::sqrt(1.0 / A(0, 0));
+          *v++ = beta_m; *v++ = se_m; *v++ = plink4r::p_z(beta_m / se_m);
+          if (robust) {
+            const double se_r = std::sqrt(BB[static_cast<std::size_t>(s) * S * S]) / A(0, 0);
+            *v++ = se_r; *v++ = plink4r::p_z(beta_m / se_r);
+          }
           Eigen::LDLT<Eigen::MatrixXd> ldlt(A);
           if (ldlt.info() != Eigen::Success || !ldlt.isPositive() || !(ldlt.vectorD().minCoeff() > 0)) { ++n_sing; break; }
           const Eigen::MatrixXd Ainv = ldlt.solve(Eigen::MatrixXd::Identity(S, S));
           const Eigen::VectorXd bt = Ainv * c;
-          for (int q = 0; q < S; ++q) { v[4 + 2 * q] = bt[q]; v[5 + 2 * q] = std::sqrt(Ainv(q, q)); }
+          Eigen::MatrixXd Vr;
+          if (robust) Vr = Ainv * Eigen::Map<const Eigen::MatrixXd>(BB + static_cast<std::size_t>(s) * S * S, S, S) * Ainv;
+          for (int q = 0; q < S; ++q) {
+            *v++ = bt[q]; *v++ = std::sqrt(Ainv(q, q));
+            if (robust) *v++ = std::sqrt(Vr(q, q));
+          }
           // Wald tests of the exposure interactions (terms 1..n_exp) and of g with them (0..n_exp)
           const Eigen::VectorXd bi = bt.segment(1, n_exp), bj = bt.head(n_exp + 1);
-          v[4 + 2 * S] = plink4r::p_chisq(bi.dot(Ainv.block(1, 1, n_exp, n_exp).ldlt().solve(bi)), n_exp);
-          v[5 + 2 * S] = plink4r::p_chisq(bj.dot(Ainv.topLeftCorner(n_exp + 1, n_exp + 1).ldlt().solve(bj)), n_exp + 1);
+          auto tests = [&](const Eigen::MatrixXd& Var) {
+            *v++ = plink4r::p_chisq(bi.dot(Var.block(1, 1, n_exp, n_exp).ldlt().solve(bi)), n_exp);
+            *v++ = plink4r::p_chisq(bj.dot(Var.topLeftCorner(n_exp + 1, n_exp + 1).ldlt().solve(bj)), n_exp + 1);
+          };
+          tests(Ainv);
+          if (robust) tests(Vr);
           break;
         }
-        text.row(o, static_cast<std::size_t>(F.vi[j]), static_cast<long long>(n_obs[s]), v);
+        text.row(o, static_cast<std::size_t>(F.vi[j]), static_cast<long long>(n_obs[s]), v0);
       }
     }
     for (int t = 0; t < T; ++t)

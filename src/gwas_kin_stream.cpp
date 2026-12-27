@@ -19,6 +19,9 @@
 // variant whose A lost more than 1 - 1 / kKappaMax of g' Omega g to the subtraction is recomputed from
 // g - Vb Q' g. The life-table Cox model has no Vb (its columns vary within a sample): there A is kept, and taken
 // as 0 (the variant has no statistics) below kSingular of g' Omega g.
+// A null model with `robust` (kin_sparse.h) also gives the sandwich variance B / A^2,
+//   B = sum_i (r_i g_i - Phi_i M)^2 = sum_i r_i^2 g_i^2 - 2 M2'M + M' (Phi'Phi) M,   M = Q'g,  M2 = (r o Phi)'g,
+// from p more columns in L1 and the column r^2 in L2.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <algorithm>
@@ -50,9 +53,10 @@ inline double dot(const double* a, const double* b, int len) {
 
 // The null model, shared by all threads.
 struct Pre {
-  int n = 0, k = 0, m1 = 0, nr = 0;
+  int n = 0, k = 0, m1 = 0, m2 = 1, nr = 0;
   const plink4r::KinNull* N = nullptr;
-  const double* L1 = nullptr;  // n x (k + 1): Q, r
+  const double* L1 = nullptr;  // n x (k + 1): Q, r; robust: and r o Phi, n x (2 k + 1)
+  const double* L2 = nullptr;  // n x 1: om; robust: and r^2, n x 2
   const double* Vb = nullptr;  // n x k; nullptr when the null model has no sample-level basis of its columns
   const double* om = nullptr;  // n
 };
@@ -66,7 +70,7 @@ struct Worker : plink4r::ScanBlock {
     const std::size_t R = std::min(kScanRowChunk, n);
     G.assign(R * cap, 0.0); G2.assign(R * cap, 0.0);
     C1.assign(static_cast<std::size_t>(pre.m1) * cap, 0.0);
-    C2.assign(cap, 0.0);
+    C2.assign(static_cast<std::size_t>(pre.m2) * cap, 0.0);
     gr.resize(pre.nr);
   }
   // the related samples' centred values of slot s, scaled, into gr (in the order of the factor)
@@ -95,9 +99,9 @@ double explicit_projection(const Pre& pre, Worker& wk, int s, const double* M) {
   return a + pre.N->quad_rel(wk.gr);
 }
 
-// c and A of the nb slots of the worker; returns the number of explicit projections.
-int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
-  const int n = pre.n, k = pre.k, m1 = pre.m1;
+// c, A and (robust) B of the nb slots of the worker; returns the number of explicit projections.
+int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, double* BB) {
+  const int n = pre.n, k = pre.k, m1 = pre.m1, m2 = pre.m2;
   const plink4r::LaFns& LA = plink4r::la();
   for (int row0 = 0; row0 < n; row0 += kScanRowChunk) {
     const int rows = std::min(kScanRowChunk, n - row0);
@@ -109,13 +113,14 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
     }
     const int beta = row0 > 0;
     LA.dgemm_tn(&pre.L1[row0], rows, m1, n, wk.G.data(), nb, rows, wk.C1.data(), m1, beta);
-    LA.dgemm_tn(pre.om + row0, rows, 1, n, wk.G2.data(), nb, rows, wk.C2.data(), 1, beta);
+    LA.dgemm_tn(pre.L2 + row0, rows, m2, n, wk.G2.data(), nb, rows, wk.C2.data(), m2, beta);
   }
   int nexp = 0;
   for (int s = 0; s < nb; ++s) {
     if (wk.mono[s]) continue;
     const double* M = &wk.C1[static_cast<std::size_t>(s) * m1];
-    double gog = wk.C2[s];
+    const double* c2 = &wk.C2[static_cast<std::size_t>(s) * m2];
+    double gog = c2[0];
     if (pre.nr > 0) {
       wk.related(pre, s);
       gog += pre.N->quad_rel(wk.gr);
@@ -127,6 +132,9 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
     }
     cc[s] = M[k];
     AA[s] = A;
+    if (!pre.N->robust) continue;
+    const Eigen::Map<const Eigen::VectorXd> Mv(M, k), M2(M + k + 1, k);
+    BB[s] = c2[1] - 2.0 * M2.dot(Mv) + Mv.dot(pre.N->PhiPhi * Mv);
   }
   return nexp;
 }
@@ -135,7 +143,8 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA) {
 
 // file: the genotype file as opened (geno_table.h; the external pointer of geno_file()): a BED counts A1 = .bim
 // column 5, a PGEN the ALT allele of each variant. out: the text file to write: after CHR, BP, A1, A2 of each
-// variant A1Freq, N, BETA, SE, the statistic BETA / SE under the name `statistic` (T or Z) and its normal P; NA for
+// variant A1Freq, N, BETA, SE, the statistic BETA / SE under the name `statistic` (T or Z) and its normal P, and with a
+// robust null model SE_ROBUST and P_ROBUST (normal); NA for
 // a variant without statistics (no variation among the samples, or A <= 0). sample_idx: 0-based file rows of the analysed samples. null: external pointer to the plink4r::KinNull of
 // the analysis samples (in the order of sample_idx), projected. block: variants per thread (0 = from mem_gb).
 // [[Rcpp::export]]
@@ -148,7 +157,7 @@ Rcpp::List gwas_kin_stream_cpp(SEXP file,
   const plink4r::KinNull& NM = *np;
   const plink4r::Kin& K = NM.K;
   const int ns = sample_idx.size(), k = NM.p;
-  if (NM.n != ns || NM.L1.size() != static_cast<std::size_t>(ns) * (k + 1))
+  if (NM.n != ns || NM.L1.size() != static_cast<std::size_t>(ns) * (NM.robust ? 2 * k + 1 : k + 1))
     Rcpp::stop("the null model does not match the samples");
   const plink4r::GenoTable& gt = plink4r::geno_table(file);
   plink4r::ScanFile F(gt, sample_idx, T);
@@ -157,24 +166,37 @@ Rcpp::List gwas_kin_stream_cpp(SEXP file,
 
   const std::size_t N = ns;
   Pre pre;
-  pre.n = ns; pre.k = k; pre.m1 = k + 1; pre.nr = K.nr; pre.N = &NM;
+  pre.n = ns; pre.k = k; pre.m1 = NM.robust ? 2 * k + 1 : k + 1; pre.nr = K.nr; pre.N = &NM;
   pre.L1 = NM.L1.data(); pre.Vb = NM.Vb.empty() ? nullptr : NM.Vb.data(); pre.om = NM.om.data();
+  pre.L2 = pre.om;
+  std::vector<double> L2;
+  if (NM.robust) {
+    pre.m2 = 2;
+    L2.resize(2 * N);
+    std::copy(NM.om.begin(), NM.om.end(), L2.begin());
+    const double* r = pre.L1 + k * N;
+    for (std::size_t i = 0; i < N; ++i) L2[N + i] = r[i] * r[i];
+    pre.L2 = L2.data();
+  }
 
   // block size from the memory budget
-  const double shared = 8.0 * N * (pre.m1 + k + 1.0) + 16.0 * (2.0 * K.pairs + K.nr) * 3;
+  const double shared = 8.0 * N * (pre.m1 + k + pre.m2) + 16.0 * (2.0 * K.pairs + K.nr) * 3;
   const double per_var = plink4r::ScanBlock::var_bytes(ns, dos) + 16.0 * std::min<int>(kScanRowChunk, ns) +
-                         8.0 * (pre.m1 + 1) + 8.0 * 4 + kRowBytes;
+                         8.0 * (pre.m1 + pre.m2) + 8.0 * 5 + kRowBytes;
   const double per_thread = 8.0 * N + 8.0 * K.nr + F.thread_bytes();
   const int b = plink4r::scan_block_size(block, mem_gb, shared, per_thread, per_var, p, ns, T);
 
-  plink4r::ResultText text(gt.variants, out, {"A1Freq", "N", "BETA", "SE", statistic, "P"});
+  std::vector<std::string> statistics = {"A1Freq", "N", "BETA", "SE", statistic, "P"};
+  if (NM.robust) { statistics.push_back("SE_ROBUST"); statistics.push_back("P_ROBUST"); }
+  plink4r::ResultText text(gt.variants, out, statistics);
   std::vector<Worker> wk(T);
-  std::vector<std::vector<double>> cbuf(T), abuf(T), nbuf(T), sbuf(T);
+  std::vector<std::vector<double>> cbuf(T), abuf(T), bbuf(T), nbuf(T), sbuf(T);
   std::vector<std::string> rows(T);
   for (int t = 0; t < T; ++t) {
     wk[t].init(pre, b, dos);
     cbuf[t].resize(b);
     abuf[t].resize(b);
+    bbuf[t].resize(b);
     nbuf[t].resize(b); sbuf[t].resize(b);
   }
   std::vector<int> bad(T, -1);
@@ -199,10 +221,12 @@ Rcpp::List gwas_kin_stream_cpp(SEXP file,
       if (failed >= 0) bad[th] = static_cast<int>(failed);
       double* cc = cbuf[th].data();
       double* AA = abuf[th].data();
-      nexp += block_stats(pre, W, nb, cc, AA);
+      double* BB = bbuf[th].data();
+      nexp += block_stats(pre, W, nb, cc, AA, BB);
       for (int s = 0; s < nb; ++s) {
         const long long j = j0 + s;
-        double v[5] = {a1_sum[s] / (2 * n_obs[s]), NA_REAL, NA_REAL, NA_REAL, NA_REAL};  // A1Freq BETA SE T|Z P
+        // A1Freq BETA SE T|Z P (SE_ROBUST P_ROBUST)
+        double v[7] = {a1_sum[s] / (2 * n_obs[s]), NA_REAL, NA_REAL, NA_REAL, NA_REAL, NA_REAL, NA_REAL};
         if (W.mono[s]) ++n_mono;
         else if (!(AA[s] > 0)) ++n_sing;
         else {
@@ -210,6 +234,7 @@ Rcpp::List gwas_kin_stream_cpp(SEXP file,
           v[2] = std::sqrt(1.0 / AA[s]);
           v[3] = v[1] / v[2];
           v[4] = plink4r::p_z(v[3]);
+          if (NM.robust) { v[5] = std::sqrt(BB[s]) / AA[s]; v[6] = plink4r::p_z(v[1] / v[5]); }
         }
         text.row(o, static_cast<std::size_t>(F.vi[j]), static_cast<long long>(n_obs[s]), v);
       }

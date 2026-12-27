@@ -29,7 +29,7 @@
 #' @export
 bernstein_null <- function(formula, data, kinship = NULL, id_col = "IID", para = list()) {
   D <- .mm_design(formula, data, "bernstein", id_col, NULL)
-  nl <- .bernstein_fit(D, kinship, .override(bernstein_para(), para), proj = FALSE)
+  nl <- .bernstein_fit(D, kinship, .override(bernstein_para(), para), proj = FALSE, robust = FALSE)
   c(nl$est, list(h = data.frame(id = D$ids, y = D$y, h = nl$h)))
 }
 
@@ -47,8 +47,9 @@ bernstein_para <- function()
        h_max = 0.999, h_tol = 1e-6, max_eval = 100L, kin_scale = 2, diag = 1)
 
 # The fit of a design D (.mm_design): the estimates (est), the transformed phenotype (h) and, with proj, the null-model
-# object of the association streams (null: external pointer, made and read in compiled code only).
-.bernstein_fit <- function(D, kinship, P, proj) {
+# object of the association streams (null: external pointer, made and read in compiled code only), with robust what the
+# sandwich variance needs (without kinship only).
+.bernstein_fit <- function(D, kinship, P, proj, robust) {
   kin <- if (is.null(kinship)) NULL else .kin_prepare(kinship, D$ids, P$kin_scale)
   if (length(kin$i)) {
     f <- reml_tau_bernstein_cpp(D$y, D$X, kin$i, kin$j, kin$v, P$diag, as.integer(P$order), P$tail,
@@ -57,7 +58,7 @@ bernstein_para <- function()
     kv <- list(h2 = f$h, lrt = lrt, p_lrt = if (lrt > 0) 0.5 * stats::pchisq(lrt, 1, lower.tail = FALSE) else 1,
                n_related = f$n_related, pairs = f$pairs, evals = f$evals, h_bound = f$h_bound)
   } else {  # no related pair
-    f <- bernstein_null_cpp(D$y, D$X, as.integer(P$order), P$tail, as.integer(P$max_iter), P$tol, P$rank_tol, proj)
+    f <- bernstein_null_cpp(D$y, D$X, as.integer(P$order), P$tail, as.integer(P$max_iter), P$tol, P$rank_tol, proj, robust)
     kv <- NULL
   }
   if (!f$converged) warning("The null model did not converge.", call. = FALSE)
@@ -71,14 +72,14 @@ bernstein_para <- function()
 
 # gwas() with family = "bernstein": the null model is fitted once, then the variants are streamed against it. With r
 # the residual h(y) - X beta and A the information of g given the covariates and the transformation
-# (bernstein_null.cpp; with kinship reml_tau_bernstein.cpp), BETA = g' r / A and SE = A^-1/2.
+# (bernstein_null.cpp; with kinship reml_tau_bernstein.cpp), BETA = g' r / A and SE = A^-1/2; robust: SE_ROBUST = B^1/2 / A.
 .gwas_bernstein <- function(formula, data, out, gf, kinship, robust, id_col, threads, mem_gb, block, para) {
-  if (isTRUE(robust)) stop("Robust standard errors are not available with family = \"bernstein\".", call. = FALSE)
+  if (isTRUE(robust) && !is.null(kinship)) stop("Robust standard errors are not available with kinship.", call. = FALSE)
   t0 <- proc.time()[["elapsed"]]
   P <- .override(bernstein_para(), para)
   threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
   D <- .mm_design(formula, data, "bernstein", id_col, gf$samples$iid)
-  nl <- .bernstein_fit(D, kinship, P, proj = TRUE)
+  nl <- .bernstein_fit(D, kinship, P, proj = TRUE, robust = isTRUE(robust))
   t1 <- proc.time()[["elapsed"]]
   res <- gwas_kin_stream_cpp(gf$ptr, out, "Z", as.integer(D$srow - 1L), nl$null, threads, mem_gb, as.integer(block))
   t2 <- proc.time()[["elapsed"]]
@@ -89,13 +90,14 @@ bernstein_para <- function()
 # gxe() with family = "bernstein": the null model of .gwas_bernstein, c = Z' r and A (S x S) for Z = [g, g e_1, ...].
 .gxe_bernstein <- function(formula, data, exposure, out, int_covar, gf, kinship, robust, id_col, center,
                            threads, mem_gb, block, para) {
-  if (isTRUE(robust)) stop("Robust standard errors are not available with family = \"bernstein\".", call. = FALSE)
+  if (isTRUE(robust) && !is.null(kinship)) stop("Robust standard errors are not available with kinship.", call. = FALSE)
+  if (is.null(robust)) robust <- is.null(kinship)
   t0 <- proc.time()[["elapsed"]]
   P <- .override(bernstein_para(), para)
   threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
   D <- .mm_design(formula, data, "bernstein", id_col, gf$samples$iid)
   I <- .gxe_terms(D, exposure, int_covar, center)
-  nl <- .bernstein_fit(D, kinship, P, proj = TRUE)
+  nl <- .bernstein_fit(D, kinship, P, proj = TRUE, robust = robust)
   t1 <- proc.time()[["elapsed"]]
   res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp,
                             threads, mem_gb, as.integer(block))

@@ -95,6 +95,10 @@ struct KinNull {
 
   // ---- for the association stream
   std::vector<double> om, L1, Vb;       // n; n x (p + 1): Q, r; n x p
+  // Sandwich variance (robust; no related sample): sample i adds u_i = r_i g_i - Phi_i Q'g to the score of g, and
+  // L1 goes on with the p columns r o Phi. PhiPhi = Phi' Phi (p x p).
+  bool robust = false;
+  Eigen::MatrixXd PhiPhi;
   std::vector<int> rs;                  // related samples in the order of the factor
   std::vector<double> ss;               // their scale s
 

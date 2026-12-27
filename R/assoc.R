@@ -59,9 +59,10 @@
 #'   `h(y) = covariates + g + e`, `e ~ N(0, 1)`, whose increasing transformation `h` is estimated in the null model
 #'   (see [bernstein_null()]); every variant is then tested one step from it, with the estimation of `h` accounted
 #'   for in the standard error. `BETA` is in standard deviations of the residual of `h(y)`; `Z` and its normal `P`.
-#'   With `kinship` `h(y)` follows the linear mixed model, `h` and the kinship variance estimated together. Not with `robust`.
+#'   With `kinship` `h(y)` follows the linear mixed model, `h` and the kinship variance estimated together. `robust = TRUE` (not with
+#'   `kinship`) adds `SE_ROBUST` and `P_ROBUST` from the sandwich variance, the estimation of `h` included.
 #' @param id_col Column of `data` with the sample IDs (.psam / .fam IID).
-#' @param robust Linear only: add sandwich standard errors (not with `kinship`).
+#' @param robust Linear and `"bernstein"` only: add sandwich standard errors (not with `kinship`).
 #' @param kinship `NULL` (default: the samples are taken as unrelated), or the related pairs as a three-column
 #'   data.frame: ID, ID, kinship coefficient (see [reml_tau()]). With `kinship` the null model accounts for the
 #'   similarity of relatives through a sparse kinship matrix `K` and is fitted once ([reml_tau()]). Linear: the
@@ -141,7 +142,7 @@ gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gau
 #' `family = "bernstein"`: the same with the null model of [bernstein_null()]. An interaction is then one on the scale of
 #' the transformed phenotype. One that only reflects the scale on which `y` is recorded is removed as far as the
 #' polynomial can follow the true transformation; for a strongly skewed phenotype give its logarithm (`log(y) ~ ...`)
-#' or raise `order`.
+#' or raise `order`. `robust` adds the columns of the linear model.
 #'
 #' Common variants, as [gwas()]: use variants with a minor allele frequency above 0.01.
 #'
@@ -150,7 +151,10 @@ gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gau
 #'   `y ~ age + smoke`, `"log(bmi)"` for `y ~ age + log(bmi)`.
 #' @param int_covar Names of interaction covariates (adjusted for, not tested), terms of `formula`, or `NULL`.
 #' @param center Centre the exposures and interaction covariates.
-#' @param robust Linear model without `kinship` only: add sandwich standard errors (default `TRUE` there).
+#' @param robust Linear and `"bernstein"` models without `kinship` only: add sandwich standard errors (default `TRUE`
+#'   there). They stay valid when the residual variance differs between exposure groups, but need enough minor alleles
+#'   among the exposed: with a rare binary exposure and few of them the middle of the distribution of the robust
+#'   P values is too small (genomic inflation above 1) while the small P values are too rare.
 #' @return Invisibly, a list as that of [gwas()], with `df_marginal` (of the t distribution of `P_MARGINAL`, linear
 #'   model) and the columns of the design used as `exposure_terms` and `int_covar_terms`.
 #' @export

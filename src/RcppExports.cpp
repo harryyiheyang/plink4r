@@ -55,8 +55,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // bernstein_null_cpp
-Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, int order, double tail, int max_iter, double tol, double rank_tol, bool proj);
-RcppExport SEXP _plink4r_bernstein_null_cpp(SEXP ySEXP, SEXP XSEXP, SEXP orderSEXP, SEXP tailSEXP, SEXP max_iterSEXP, SEXP tolSEXP, SEXP rank_tolSEXP, SEXP projSEXP) {
+Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, int order, double tail, int max_iter, double tol, double rank_tol, bool proj, bool robust);
+RcppExport SEXP _plink4r_bernstein_null_cpp(SEXP ySEXP, SEXP XSEXP, SEXP orderSEXP, SEXP tailSEXP, SEXP max_iterSEXP, SEXP tolSEXP, SEXP rank_tolSEXP, SEXP projSEXP, SEXP robustSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -68,7 +68,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
     Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
     Rcpp::traits::input_parameter< bool >::type proj(projSEXP);
-    rcpp_result_gen = Rcpp::wrap(bernstein_null_cpp(y, X, order, tail, max_iter, tol, rank_tol, proj));
+    Rcpp::traits::input_parameter< bool >::type robust(robustSEXP);
+    rcpp_result_gen = Rcpp::wrap(bernstein_null_cpp(y, X, order, tail, max_iter, tol, rank_tol, proj, robust));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -832,7 +833,7 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 10},
     {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 13},
-    {"_plink4r_bernstein_null_cpp", (DL_FUNC) &_plink4r_bernstein_null_cpp, 8},
+    {"_plink4r_bernstein_null_cpp", (DL_FUNC) &_plink4r_bernstein_null_cpp, 9},
     {"_plink4r_cox_null_cpp", (DL_FUNC) &_plink4r_cox_null_cpp, 8},
     {"_plink4r_simd_isa_cpp", (DL_FUNC) &_plink4r_simd_isa_cpp, 0},
     {"_plink4r_resources_cpp", (DL_FUNC) &_plink4r_resources_cpp, 2},

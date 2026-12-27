@@ -20,6 +20,12 @@
 // of plink4r::KinNull with no related sample, om = 1 and Q = [V | Ct R^-1], so the variants are streamed by
 // gwas_kin_stream.cpp / gxe_kin_stream.cpp. Vb stays empty: (Ct R^-1) is not orthonormal, A is not the square of a
 // projected g.
+//
+// Sandwich variance of the score (robust), for residuals whose variance or shape is not that of the model: sample i
+// adds r_i x_i to the score of beta and d_i - r_i Ct_i to that of delta, d_i = D_i / h'_i, so it adds
+//   u_i = r_i (g_i - V_i V'g - Ct_i R^-1 a) + d_i R^-1 a,   a = (Ct R^-1)'g,
+// to c given the nuisance parameters, u_i = r_i g_i - Phi_i Q'g with Phi_i = [r_i V_i | r_i Ct_i R^-1 - d_i R^-1].
+// B = sum_i u_i^2 and Var(beta) = B / A^2: the form of the linear model (assoc_stream.cpp), where Phi = r o V.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <algorithm>
@@ -31,12 +37,12 @@
 // y: n phenotypes; X: n x p covariates with the intercept as the first column; order: the degree M; tail: a and b are
 // the quantiles tail and 1 - tail of y; max_iter: Newton steps; tol: the fit has converged when the next step is
 // expected to raise the log-likelihood by less than tol; rank_tol: as reml_tau_gaussian_cpp. proj: also the null model
-// for the association stream.
+// for the association stream; robust: with what the sandwich variance needs.
 // Returns delta, support (a, b), loglik (of y), beta, keep (1-based columns of X used), iterations, converged, hy (the
 // transformed phenotype, without a constant) and null (external pointer to the plink4r::KinNull).
 // [[Rcpp::export]]
 Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, int order, double tail,
-                              int max_iter, double tol, double rank_tol, bool proj) {
+                              int max_iter, double tol, double rank_tol, bool proj, bool robust) {
   const int n = y.size(), M = order;
   int p = X.ncol();
   const std::size_t N = n;
@@ -101,6 +107,20 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
     std::copy(F.L1.begin() + p * N, F.L1.begin() + (p + 1) * N, F.L1.begin() + (p + q) * N);
     Eigen::Map<Eigen::MatrixXd>(F.L1.data() + p * N, n, q).noalias() = Cf * Ri;
     F.p = p + q;
+    if (robust) {  // L1 = [V | Ct R^-1 | r | r o Phi]
+      F.robust = true;
+      F.L1.resize(N * (2 * F.p + 1));
+      const Eigen::Map<const Eigen::MatrixXd> Q(F.L1.data(), n, F.p);
+      const Eigen::Map<const Eigen::ArrayXd> r(F.L1.data() + F.p * N, n);
+      Eigen::Map<Eigen::MatrixXd> Phi(F.L1.data() + (F.p + 1) * N, n, F.p);
+      Phi = Q.array().colwise() * r;
+      const Eigen::ArrayXd slope = (h_y.D * delta).array();
+      Eigen::MatrixXd Df(n, q);
+      for (int u = 0; u < q; ++u) Df.col(u) = h_y.D.col(fr[u]).array() / slope;
+      Phi.rightCols(q).noalias() -= Df * Ri;
+      F.PhiPhi.noalias() = Phi.transpose() * Phi;
+      Phi.array().colwise() *= r;
+    }
   }
   std::vector<double>().swap(F.Vb);
 
