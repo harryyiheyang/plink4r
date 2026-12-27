@@ -601,6 +601,31 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// reml_tau_bernstein_cpp
+Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv, double kdiag, int order, double tail, int max_iter, double tol, double h_max, double h_tol, int max_eval, double rank_tol, bool proj);
+RcppExport SEXP _plink4r_reml_tau_bernstein_cpp(SEXP ySEXP, SEXP XSEXP, SEXP kiSEXP, SEXP kjSEXP, SEXP kvSEXP, SEXP kdiagSEXP, SEXP orderSEXP, SEXP tailSEXP, SEXP max_iterSEXP, SEXP tolSEXP, SEXP h_maxSEXP, SEXP h_tolSEXP, SEXP max_evalSEXP, SEXP rank_tolSEXP, SEXP projSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type ki(kiSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type kj(kjSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type kv(kvSEXP);
+    Rcpp::traits::input_parameter< double >::type kdiag(kdiagSEXP);
+    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
+    Rcpp::traits::input_parameter< double >::type tail(tailSEXP);
+    Rcpp::traits::input_parameter< int >::type max_iter(max_iterSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    Rcpp::traits::input_parameter< double >::type h_max(h_maxSEXP);
+    Rcpp::traits::input_parameter< double >::type h_tol(h_tolSEXP);
+    Rcpp::traits::input_parameter< int >::type max_eval(max_evalSEXP);
+    Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
+    Rcpp::traits::input_parameter< bool >::type proj(projSEXP);
+    rcpp_result_gen = Rcpp::wrap(reml_tau_bernstein_cpp(y, X, ki, kj, kv, kdiag, order, tail, max_iter, tol, h_max, h_tol, max_eval, rank_tol, proj));
+    return rcpp_result_gen;
+END_RCPP
+}
 // reml_tau_binomial_cpp
 Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv, double kdiag, double h_max, double tol, int max_iter, int max_eval, double mu_eps, int start_iter, double h_window, double f_tol, double rank_tol, bool proj);
 RcppExport SEXP _plink4r_reml_tau_binomial_cpp(SEXP ySEXP, SEXP XSEXP, SEXP kiSEXP, SEXP kjSEXP, SEXP kvSEXP, SEXP kdiagSEXP, SEXP h_maxSEXP, SEXP tolSEXP, SEXP max_iterSEXP, SEXP max_evalSEXP, SEXP mu_epsSEXP, SEXP start_iterSEXP, SEXP h_windowSEXP, SEXP f_tolSEXP, SEXP rank_tolSEXP, SEXP projSEXP) {
@@ -843,6 +868,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_hap_table_cpp", (DL_FUNC) &_plink4r_hap_table_cpp, 2},
     {"_plink4r_geno_haplotype_cpp", (DL_FUNC) &_plink4r_geno_haplotype_cpp, 4},
     {"_plink4r_ld_block_k_cpp", (DL_FUNC) &_plink4r_ld_block_k_cpp, 2},
+    {"_plink4r_reml_tau_bernstein_cpp", (DL_FUNC) &_plink4r_reml_tau_bernstein_cpp, 15},
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 15},
     {"_plink4r_reml_tau_gaussian_cpp", (DL_FUNC) &_plink4r_reml_tau_gaussian_cpp, 11},

@@ -59,7 +59,7 @@
 #'   `h(y) = covariates + g + e`, `e ~ N(0, 1)`, whose increasing transformation `h` is estimated in the null model
 #'   (see [bernstein_null()]); every variant is then tested one step from it, with the estimation of `h` accounted
 #'   for in the standard error. `BETA` is in standard deviations of the residual of `h(y)`; `Z` and its normal `P`.
-#'   Not with `kinship` or `robust`.
+#'   With `kinship` `h(y)` follows the linear mixed model, `h` and the kinship variance estimated together. Not with `robust`.
 #' @param id_col Column of `data` with the sample IDs (.psam / .fam IID).
 #' @param robust Linear only: add sandwich standard errors (not with `kinship`).
 #' @param kinship `NULL` (default: the samples are taken as unrelated), or the related pairs as a three-column

@@ -17,14 +17,19 @@
 #'
 #' @param formula The null model, `phenotype ~ covariates`, as in [gwas()].
 #' @param data data.frame with one row per sample: `id_col` and the columns named in `formula`.
+#' @param kinship `NULL`, or the related pairs as in [reml_tau()]. Then `h(y) = X beta + b + e` with
+#'   `Var(b + e) = (1 - h2) I + h2 K`: a Gaussian mixed model of the transformed phenotype. The transformation and `h2` are
+#'   the joint maximiser of its one restricted likelihood; for a given `h2` the transformation is again a convex problem.
+#'   The scale of `h` is that of the variance 1 of `b + e` (for a diagonal of `K` of 1).
 #' @param id_col Column of `data` with the sample IDs.
 #' @param para Named list overriding [bernstein_para()].
 #' @return list(delta, support = c(a, b), loglik = log-likelihood of the phenotype, beta, converged, iterations, n,
-#'   h = data.frame(id, y, h): the transformed phenotype of the analysed samples, without a constant).
+#'   h = data.frame(id, y, h): the transformed phenotype of the analysed samples, without a constant); with a related pair also h2, lrt (the
+#'   restricted likelihood-ratio statistic of h2 = 0), p_lrt (half chi-square 1), n_related, pairs, evals, h_bound, as [reml_tau()].
 #' @export
-bernstein_null <- function(formula, data, id_col = "IID", para = list()) {
+bernstein_null <- function(formula, data, kinship = NULL, id_col = "IID", para = list()) {
   D <- .mm_design(formula, data, "bernstein", id_col, NULL)
-  nl <- .bernstein_fit(D, .override(bernstein_para(), para), proj = FALSE)
+  nl <- .bernstein_fit(D, kinship, .override(bernstein_para(), para), proj = FALSE)
   c(nl$est, list(h = data.frame(id = D$ids, y = D$y, h = nl$h)))
 }
 
@@ -34,38 +39,46 @@ bernstein_null <- function(formula, data, id_col = "IID", para = list()) {
 #' transformation is a polynomial between the `tail` and `1 - tail` quantiles of the phenotype and a straight line outside
 #' them; max_iter 100 Newton steps; tol 1e-5 the fit has converged when the next step is expected to raise the
 #' log-likelihood by less; rank_tol 1e-10 a covariate column is aliased (dropped with a warning) when its residual sum
-#' of squares on the earlier columns is below rank_tol x its own sum of squares.
+#' of squares on the earlier columns is below rank_tol x its own sum of squares. With kinship: h_max 0.999, h_tol 1e-6, max_eval 100, kin_scale 2 and diag 1
+#' are h_max, tol, max_eval, kin_scale and diag of [reml_tau_para()].
 #' @export
-bernstein_para <- function() list(order = 6L, tail = 0.005, max_iter = 100L, tol = 1e-5, rank_tol = 1e-10)
+bernstein_para <- function()
+  list(order = 6L, tail = 0.005, max_iter = 100L, tol = 1e-5, rank_tol = 1e-10,
+       h_max = 0.999, h_tol = 1e-6, max_eval = 100L, kin_scale = 2, diag = 1)
 
 # The fit of a design D (.mm_design): the estimates (est), the transformed phenotype (h) and, with proj, the null-model
 # object of the association streams (null: external pointer, made and read in compiled code only).
-.bernstein_fit <- function(D, P, proj) {
-  f <- bernstein_null_cpp(D$y, D$X, as.integer(P$order), P$tail, as.integer(P$max_iter), P$tol, P$rank_tol, proj)
+.bernstein_fit <- function(D, kinship, P, proj) {
+  kin <- if (is.null(kinship)) NULL else .kin_prepare(kinship, D$ids, P$kin_scale)
+  if (length(kin$i)) {
+    f <- reml_tau_bernstein_cpp(D$y, D$X, kin$i, kin$j, kin$v, P$diag, as.integer(P$order), P$tail,
+                                as.integer(P$max_iter), P$tol, P$h_max, P$h_tol, as.integer(P$max_eval), P$rank_tol, proj)
+    lrt <- max(0, f$m2l_0 - f$m2l)
+    kv <- list(h2 = f$h, lrt = lrt, p_lrt = if (lrt > 0) 0.5 * stats::pchisq(lrt, 1, lower.tail = FALSE) else 1,
+               n_related = f$n_related, pairs = f$pairs, evals = f$evals, h_bound = f$h_bound)
+  } else {  # no related pair
+    f <- bernstein_null_cpp(D$y, D$X, as.integer(P$order), P$tail, as.integer(P$max_iter), P$tol, P$rank_tol, proj)
+    kv <- NULL
+  }
   if (!f$converged) warning("The null model did not converge.", call. = FALSE)
   if (length(f$keep) < ncol(D$X))
     warning("Aliased covariate column(s) dropped: ", paste(colnames(D$X)[-f$keep], collapse = ", "), call. = FALSE)
-  list(est = list(delta = f$delta, support = f$support, loglik = f$loglik,
-                  beta = stats::setNames(f$beta, colnames(D$X)[f$keep]), converged = f$converged,
-                  iterations = f$iterations, n = length(D$y)),
-       h = f$h, null = f$null)
-}
-
-.bernstein_only <- function(kinship, robust) {
-  if (!is.null(kinship)) stop("family = \"bernstein\" is not available with kinship.", call. = FALSE)
-  if (isTRUE(robust)) stop("Robust standard errors are not available with family = \"bernstein\".", call. = FALSE)
+  list(est = c(list(delta = f$delta, support = f$support, loglik = f$loglik,
+                    beta = stats::setNames(f$beta, colnames(D$X)[f$keep]), converged = f$converged,
+                    iterations = f$iterations, n = length(D$y)), kv),
+       h = f$hy, null = f$null)
 }
 
 # gwas() with family = "bernstein": the null model is fitted once, then the variants are streamed against it. With r
 # the residual h(y) - X beta and A the information of g given the covariates and the transformation
-# (bernstein_null.cpp), BETA = g' r / A and SE = A^-1/2.
+# (bernstein_null.cpp; with kinship reml_tau_bernstein.cpp), BETA = g' r / A and SE = A^-1/2.
 .gwas_bernstein <- function(formula, data, out, gf, kinship, robust, id_col, threads, mem_gb, block, para) {
-  .bernstein_only(kinship, robust)
+  if (isTRUE(robust)) stop("Robust standard errors are not available with family = \"bernstein\".", call. = FALSE)
   t0 <- proc.time()[["elapsed"]]
   P <- .override(bernstein_para(), para)
   threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
   D <- .mm_design(formula, data, "bernstein", id_col, gf$samples$iid)
-  nl <- .bernstein_fit(D, P, proj = TRUE)
+  nl <- .bernstein_fit(D, kinship, P, proj = TRUE)
   t1 <- proc.time()[["elapsed"]]
   res <- gwas_kin_stream_cpp(gf$ptr, out, "Z", as.integer(D$srow - 1L), nl$null, threads, mem_gb, as.integer(block))
   t2 <- proc.time()[["elapsed"]]
@@ -76,13 +89,13 @@ bernstein_para <- function() list(order = 6L, tail = 0.005, max_iter = 100L, tol
 # gxe() with family = "bernstein": the null model of .gwas_bernstein, c = Z' r and A (S x S) for Z = [g, g e_1, ...].
 .gxe_bernstein <- function(formula, data, exposure, out, int_covar, gf, kinship, robust, id_col, center,
                            threads, mem_gb, block, para) {
-  .bernstein_only(kinship, robust)
+  if (isTRUE(robust)) stop("Robust standard errors are not available with family = \"bernstein\".", call. = FALSE)
   t0 <- proc.time()[["elapsed"]]
   P <- .override(bernstein_para(), para)
   threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
   D <- .mm_design(formula, data, "bernstein", id_col, gf$samples$iid)
   I <- .gxe_terms(D, exposure, int_covar, center)
-  nl <- .bernstein_fit(D, P, proj = TRUE)
+  nl <- .bernstein_fit(D, kinship, P, proj = TRUE)
   t1 <- proc.time()[["elapsed"]]
   res <- gxe_kin_stream_cpp(gf$ptr, out, as.integer(D$srow - 1L), nl$null, I$E, I$n_exp,
                             threads, mem_gb, as.integer(block))
