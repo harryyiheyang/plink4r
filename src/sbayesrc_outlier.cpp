@@ -1340,8 +1340,9 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
     std::vector<Block16> P(nb);
     std::vector<std::string> err(nb);
     std::vector<Eigen::MatrixXf> turn(nb);  // rotation of the blocks with SNPs without data (block_restrict.h)
-    std::vector<int> ld0(nb);               // eigen dimension stored in the file
+    std::vector<int> ld0(nb);               // eigen dimension before the rotation
     const double miss_floor = Rcpp::as<double>(control["miss_floor"]);
+    const double cut_max = *std::max_element(cutoffs.begin(), cutoffs.end());
 #ifdef _OPENMP
 #pragma omp parallel for schedule(dynamic, 1) num_threads(T)
 #endif
@@ -1349,7 +1350,8 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
       try {
         P[b] = plink4r::read_block16(files[b], kv[b]);
         ld0[b] = P[b].ld;
-        turn[b] = plink4r::restrict_block16(P[b], miss_floor);
+        turn[b] = plink4r::restrict_block16(P[b], miss_floor, cut_max);
+        if (turn[b].size() > 0) ld0[b] = (int)turn[b].rows();
       }
       catch (const std::exception& e) { err[b] = e.what(); }
     }
@@ -1370,6 +1372,7 @@ Rcpp::List sbayesrc_outlier_cpp(const std::vector<std::string>& files, const std
       } catch (const std::exception& e) { err[b] = e.what(); }
     }
     for (int b = 0; b < nb; ++b) if (!err[b].empty()) Rcpp::stop("block %d: %s", blocks[b], err[b].c_str());
+    std::vector<Eigen::MatrixXf>().swap(turn);
     for (int b = 0; b < nb; ++b) {
       if (b == 0 || ch.H[b - 1].ka == 0) ch.runs.emplace_back();
       ch.runs.back().push_back(b);

@@ -7,6 +7,7 @@
 // The latent coordinates turn with it, z -> Q' z, so a cross factor H_ab = Cov(z_a, z_b) becomes Q_a' H_ab Q_b.
 // Leaving out rows makes some eigenvalues smaller than any the panel stores: directions below floor * (smallest stored
 // eigenvalue of the block) are dropped. A block with all its rows is not touched.
+// The stored directions beyond the largest cutoff of the fit are never used, so they are left out first.
 #ifndef PLINK4R_BLOCK_RESTRICT_H
 #define PLINK4R_BLOCK_RESTRICT_H
 
@@ -20,14 +21,21 @@
 
 namespace plink4r {
 
-// B: as read by read_block16(); returns Q (stored k x new k), or a 0 x 0 matrix when the block has all its rows.
+// B: as read by read_block16(); cut: the largest eigen variance cutoff of the fit; returns Q (k at cut x new k), or a
+// 0 x 0 matrix when the block has all its rows.
 // slice: SNPs converted to floating point at a time.
-inline Eigen::MatrixXf restrict_block16(Block16& B, double floor, int slice = 1024) {
+inline Eigen::MatrixXf restrict_block16(Block16& B, double floor, double cut, int slice = 1024) {
   if (B.nk == B.m) return Eigen::MatrixXf();
   if (!(floor > 0)) throw std::runtime_error("miss_floor must be > 0");
   using RowMat16 = Eigen::Matrix<int16_t, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-  const int k = B.ld, m = B.nk;
-  const Eigen::Map<const RowMat16> q(B.Q.data(), m, k);
+  const int m = B.nk;
+  int k = B.ld;
+  if (cut < B.file_cut) {
+    double cum = 0;
+    for (k = 0; k < B.ld && cum < cut * B.sum_lambda; ++k) cum += B.lambda[k];
+    B.file_cut = static_cast<float>(cut);
+  }
+  const Eigen::Map<const RowMat16, 0, Eigen::OuterStride<>> q(B.Q.data(), m, k, Eigen::OuterStride<>(B.ld));
   const Eigen::Map<const Eigen::VectorXf> c(B.c.data(), k);
   Eigen::MatrixXd G = Eigen::MatrixXd::Zero(k, k);
   for (int j = 0; j < m; j += slice) {
