@@ -17,8 +17,8 @@
 // sums of the first part, Q' g and g' r are entries of L1' G and L2' (G o G) per block of variants, L1 = [Q | r],
 // L2 = [om] (0 at related samples), as in assoc_stream.cpp, from which the reading and blocking are taken. A
 // variant whose A lost more than 1 - 1 / kKappaMax of g' Omega g to the subtraction is recomputed from
-// g - Vb Q' g. The life-table Cox model has no Vb (its columns vary within a sample): there A is kept, and taken
-// as 0 (the variant has no statistics) below kSingular of g' Omega g.
+// g - Vb Q' g. The life-table Cox model has no Vb (its columns vary within a sample): there A is kept.
+// A variant with A at most rank_tol x g' Omega g is a linear combination of the covariates and has no statistics.
 // A null model with `robust` (kin_sparse.h) also gives the sandwich variance B / A^2,
 //   B = sum_i (r_i g_i - Phi_i M)^2 = sum_i r_i^2 g_i^2 - 2 M2'M + M' (Phi'Phi) M,   M = Q'g,  M2 = (r o Phi)'g,
 // from p more columns in L1 and the column r^2 in L2.
@@ -42,7 +42,6 @@ namespace {
 
 using plink4r::kScanRowChunk;
 constexpr double kKappaMax = 1e4;        // explicit projection when g' Omega g / A exceeds this
-constexpr double kSingular = 1e-9;       // without Vb: A below this share of g' Omega g is taken as 0
 constexpr double kRowBytes = 512.0;      // text of a variant while its block is written, for the memory budget
 
 inline double dot(const double* a, const double* b, int len) {
@@ -54,6 +53,7 @@ inline double dot(const double* a, const double* b, int len) {
 // The null model, shared by all threads.
 struct Pre {
   int n = 0, k = 0, m1 = 0, m2 = 1, nr = 0;
+  double rank_tol = 0;         // share of g' Omega g at which A is taken as 0
   const plink4r::KinNull* N = nullptr;
   const double* L1 = nullptr;  // n x (k + 1): Q, r; robust: and r o Phi, n x (2 k + 1)
   const double* L2 = nullptr;  // n x 1: om; robust: and r^2, n x 2
@@ -126,10 +126,8 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
       gog += pre.N->quad_rel(wk.gr);
     }
     double A = gog - dot(M, M, k);
-    if (!(A > gog / kKappaMax)) {
-      if (pre.Vb) { A = explicit_projection(pre, wk, s, M); ++nexp; }
-      else if (!(A > gog * kSingular)) A = 0.0;
-    }
+    if (pre.Vb && !(A > gog / kKappaMax)) { A = explicit_projection(pre, wk, s, M); ++nexp; }
+    if (!(A > pre.rank_tol * gog)) A = 0.0;
     cc[s] = M[k];
     AA[s] = A;
     if (!pre.N->robust) continue;
@@ -150,7 +148,7 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
 // [[Rcpp::export]]
 Rcpp::List gwas_kin_stream_cpp(SEXP file,
                               const std::string& out, const std::string& statistic, Rcpp::IntegerVector sample_idx,
-                              SEXP null, int threads, double mem_gb, int block) {
+                              SEXP null, double rank_tol, int threads, double mem_gb, int block) {
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const Rcpp::XPtr<plink4r::KinNull> np(null);
@@ -166,7 +164,7 @@ Rcpp::List gwas_kin_stream_cpp(SEXP file,
 
   const std::size_t N = ns;
   Pre pre;
-  pre.n = ns; pre.k = k; pre.m1 = NM.robust ? 2 * k + 1 : k + 1; pre.nr = K.nr; pre.N = &NM;
+  pre.n = ns; pre.k = k; pre.m1 = NM.robust ? 2 * k + 1 : k + 1; pre.nr = K.nr; pre.N = &NM; pre.rank_tol = rank_tol;
   pre.L1 = NM.L1.data(); pre.Vb = NM.Vb.empty() ? nullptr : NM.Vb.data(); pre.om = NM.om.data();
   pre.L2 = pre.om;
   std::vector<double> L2;

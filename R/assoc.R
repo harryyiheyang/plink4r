@@ -82,6 +82,11 @@
 #'   its block of genotypes to doubles 2048 samples at a time, and a few hundred variants keep that within the
 #'   cache: 256 took 0.4 to 0.6 of the time of 4096 for 1,000 and 20,000 samples (linear, logistic, kinship, Cox;
 #'   0.5 to 0.65 for [gxe()]).
+#' @param rank_tol A variant that is a linear combination of the covariates (e.g. itself a covariate) has `NA` for all its
+#'   statistics; in [gxe()] one whose interactions cannot be told apart from its main effect or from one another (e.g. no
+#'   exposed sample carries the allele) has `NA` in all columns but those of the marginal test. Both are counted in
+#'   `singular`. This is so when, given the covariates (and, in [gxe()], the terms before it), at most `rank_tol` of the
+#'   sum of squares of the variant (or of an interaction term) is left.
 #' @return Invisibly, a list: `out` (the file), `variants` (its rows), `bytes` (size of the file), and the run:
 #'   samples, covariate rank, whether the null model converged, `df` (of the t distribution of the linear model),
 #'   block size, threads, memory budget, SIMD set, whether dosages were read, variants recomputed by explicit
@@ -89,22 +94,22 @@
 #' @export
 gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gaussian", "binomial", "cox", "bernstein"),
                  id_col = "IID", robust = FALSE, threads = 0L, mem_gb = 0, block = 256L,
-                 kinship = NULL, para = list(), file = NULL) {
+                 kinship = NULL, para = list(), file = NULL, rank_tol = 1e-10) {
   family <- match.arg(family)
   out <- .result_path(out)
   gf <- .as_geno_file(file, bfile, pfile)
   if (family == "bernstein")
-    return(.gwas_bernstein(formula, data, out, gf, kinship, robust, id_col, threads, mem_gb, block, para))
+    return(.gwas_bernstein(formula, data, out, gf, kinship, robust, id_col, rank_tol, threads, mem_gb, block, para))
   if (family == "cox" && is.null(kinship))  # the Cox model has one route: its null model with no related pair
     kinship <- data.frame(ID1 = character(0), ID2 = character(0), kinship = numeric(0))
   if (!is.null(kinship)) {
     if (robust) stop("Robust standard errors are not available with kinship or for the Cox model.", call. = FALSE)
-    return(.gwas_kinship(formula, data, out, gf, kinship, family, id_col, threads, mem_gb, block, para))
+    return(.gwas_kinship(formula, data, out, gf, kinship, family, id_col, rank_tol, threads, mem_gb, block, para))
   }
   if (length(para)) stop("para is used with kinship or family = \"bernstein\" only.", call. = FALSE)
   nl <- .assoc_null(formula, data, gf$samples$iid, exposure = NULL, int_covar = NULL, family, id_col, robust, center = FALSE,
                     threads, mem_gb)
-  res <- gwas_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$resid, nl$w, robust,
+  res <- gwas_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$resid, nl$w, robust, rank_tol,
                          nl$threads, nl$mem_gb, as.integer(block))
   invisible(.assoc_value(out, nl, res))
 }
@@ -155,36 +160,32 @@ gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gau
 #'   there). They stay valid when the residual variance differs between exposure groups, but need enough minor alleles
 #'   among the exposed: with a rare binary exposure and few of them the middle of the distribution of the robust
 #'   P values is too small (genomic inflation above 1) while the small P values are too rare.
-#' @param int_tol A variant whose interactions cannot be told apart from its main effect or from one another (e.g. no
-#'   exposed sample carries the allele) has `NA` in all columns but those of the marginal test, and is counted in
-#'   `singular`. This is so when, given the covariates and the terms before it, at most `int_tol` of the sum of squares
-#'   of a term is left.
 #' @return Invisibly, a list as that of [gwas()], with `df_marginal` (of the t distribution of `P_MARGINAL`, linear
 #'   model) and the columns of the design used as `exposure_terms` and `int_covar_terms`.
 #' @export
 gxe <- function(formula, data, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL,
                 family = c("gaussian", "binomial", "cox", "bernstein"), id_col = "IID", center = TRUE, robust = NULL,
                 threads = 0L, mem_gb = 0, block = 256L, kinship = NULL, para = list(), file = NULL,
-                int_tol = 1e-10) {
+                rank_tol = 1e-10) {
   family <- match.arg(family)
   if (missing(exposure) || !length(exposure)) stop("Give at least one exposure.", call. = FALSE)
   out <- .result_path(out)
   gf <- .as_geno_file(file, bfile, pfile)
   if (family == "bernstein")
     return(.gxe_bernstein(formula, data, exposure, out, int_covar, gf, kinship, robust, id_col, center,
-                          int_tol, threads, mem_gb, block, para))
+                          rank_tol, threads, mem_gb, block, para))
   if (family == "cox" && is.null(kinship))  # the Cox model has one route: its null model with no related pair
     kinship <- data.frame(ID1 = character(0), ID2 = character(0), kinship = numeric(0))
   if (!is.null(kinship)) {
     if (isTRUE(robust)) stop("Robust standard errors are not available with kinship or for the Cox model.", call. = FALSE)
     return(.gxe_kinship(formula, data, exposure, out, int_covar, gf, kinship, family, id_col, center,
-                        int_tol, threads, mem_gb, block, para))
+                        rank_tol, threads, mem_gb, block, para))
   }
   if (length(para)) stop("para is used with kinship or family = \"bernstein\" only.", call. = FALSE)
   if (is.null(robust)) robust <- family == "gaussian"
   nl <- .assoc_null(formula, data, gf$samples$iid, exposure, int_covar, family, id_col, robust, center, threads, mem_gb)
   res <- gxe_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$S, nl$n_exp, nl$terms,
-                        nl$resid, nl$w, robust, int_tol, nl$threads, nl$mem_gb, as.integer(block))
+                        nl$resid, nl$w, robust, rank_tol, nl$threads, nl$mem_gb, as.integer(block))
   invisible(c(.assoc_value(out, nl, res),
               list(df_marginal = res$df_marginal, exposure_terms = nl$terms[seq_len(nl$n_exp)],
                    int_covar_terms = nl$terms[-seq_len(nl$n_exp)])))

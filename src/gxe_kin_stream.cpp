@@ -18,7 +18,7 @@
 // n-long sums are entries of L1' G and L2' (G o G) per block: L1 = [Q o e_j | r o e_j], L2 = [om o e_j o e_l]
 // (j <= l). A variant whose A_jj lost more than 1 - 1 / kKappaMax of Z_j' Omega Z_j to the subtraction is
 // recomputed from Z - Vb Q' Z when the null model has Vb; without it (life-table Cox and Bernstein models) A is kept,
-// and A_00 is taken as 0 (no statistics) below kSingular of g' Omega g, as in gwas_kin_stream.cpp. A variant whose
+// as in gwas_kin_stream.cpp. A variant with A_00 at most rank_tol x g' Omega g has no statistics; one whose
 // coefficients cannot be told apart (interaction_rank.h) has the marginal test only.
 // A null model with `robust` (kin_sparse.h) also gives the sandwich variance A^-1 B A^-1, with M = Q'Z and
 //   B = sum_i (r_i Z_i - Phi_i M)'(r_i Z_i - Phi_i M) = Z'R2 Z - M2'M - M'M2 + M'(Phi'Phi)M,   M2 = (r o Phi)'Z,
@@ -44,7 +44,6 @@ namespace {
 
 using plink4r::kScanRowChunk;
 constexpr double kKappaMax = 1e4;        // explicit projection when g' Omega g / A exceeds this
-constexpr double kSingular = 1e-9;       // without Vb: A below this share of g' Omega g is taken as 0
 constexpr double kRowBytes = 512.0;      // text of a variant while its block is written, for the memory budget
 
 inline double dot(const double* a, const double* b, int len) {
@@ -61,7 +60,7 @@ inline int pair_index(int S, int j, int l) {
 // The null model and the interaction columns, shared by all threads.
 struct Pre {
   int n = 0, k = 0, S = 0, P = 0, m1 = 0, m2 = 0, nr = 0;
-  double int_tol = 0;          // interaction_identified()
+  double rank_tol = 0;         // share of a column's sum of squares at which it is taken as aliased
   const plink4r::KinNull* N = nullptr;
   std::vector<double> L1;      // n x (k S + S): Q o e_j (j = 0..S-1), then r o e_j; robust: then r o Phi o e_j (k S)
   std::vector<double> L2;      // n x P: om o e_j o e_l, j <= l; robust: then r^2 o e_j o e_l (P)
@@ -216,8 +215,8 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
         for (int l = 0; l < S; ++l) B(j, l) += c2[pre.P + pair_index(S, j, l)];
     }
     if (ill && pre.Vb) { explicit_projection(pre, wk, s, M, A); ++nexp; }
-    if (!pre.Vb && !(A[0] > zoz[0] * kSingular)) A[0] = 0.0;
-    wk.sing[s] = !plink4r::interaction_identified(A, zoz.data(), S, pre.int_tol);
+    if (!(A[0] > pre.rank_tol * zoz[0])) A[0] = 0.0;
+    wk.sing[s] = !plink4r::interaction_identified(A, zoz.data(), S, pre.rank_tol);
   }
   return nexp;
 }
@@ -229,8 +228,9 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
 // variant A1Freq, N, the association test of g (BETA_MARGINAL, SE_MARGINAL, P_MARGINAL), BETA and SE of G and of each interaction term
 // (the columns of Z = [g, g e_1, ...], named by the columns of E), and the Wald tests of the exposure terms (P_INT)
 // and of g with them (P_JOINT); with a robust null model also the robust standard errors and tests, in the columns
-// of gxe_stream_cpp; NA for a variant without statistics (no variation among the samples), and all but the
-// marginal test for one whose coefficients are not identified (int_tol: interaction_identified()).
+// of gxe_stream_cpp; NA for a variant without statistics (no variation among the samples, or a linear
+// combination of the covariates), and all but the marginal test for one whose coefficients are not identified
+// (rank_tol: see the top).
 // sample_idx: 0-based file rows of the analysed
 // samples. null: external pointer to the plink4r::KinNull of the analysis samples (in the order of sample_idx),
 // projected. E: n x (S - 1), the n_exp exposures first, then the interaction covariates (columns of the design of
@@ -238,7 +238,7 @@ int block_stats(const Pre& pre, Worker& wk, int nb, double* cc, double* AA, doub
 // [[Rcpp::export]]
 Rcpp::List gxe_kin_stream_cpp(SEXP file,
                              const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null,
-                             Rcpp::NumericMatrix E, int n_exp, double int_tol, int threads, double mem_gb, int block) {
+                             Rcpp::NumericMatrix E, int n_exp, double rank_tol, int threads, double mem_gb, int block) {
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const Rcpp::XPtr<plink4r::KinNull> np(null);
@@ -256,7 +256,7 @@ Rcpp::List gxe_kin_stream_cpp(SEXP file,
   const std::size_t N = ns;
   Pre pre;
   build_pre(pre, NM, E);
-  pre.int_tol = int_tol;
+  pre.rank_tol = rank_tol;
 
   // block size from the memory budget
   const double shared = 8.0 * N * (pre.m1 + pre.m2 + S + k + 1.0) + 16.0 * (2.0 * K.pairs + K.nr) * 3 +
