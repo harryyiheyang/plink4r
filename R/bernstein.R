@@ -32,11 +32,11 @@ bernstein_null <- function(formula, data, id_col = "IID", para = list()) {
 #'
 #' order 6 degree of the Bernstein polynomial, the number of free parameters of the transformation; tail 0.005 the
 #' transformation is a polynomial between the `tail` and `1 - tail` quantiles of the phenotype and a straight line outside
-#' them; max_iter 100 Newton steps; tol 1e-8 the fit has converged when the next step is expected to raise the
+#' them; max_iter 100 Newton steps; tol 1e-5 the fit has converged when the next step is expected to raise the
 #' log-likelihood by less; rank_tol 1e-10 a covariate column is aliased (dropped with a warning) when its residual sum
 #' of squares on the earlier columns is below rank_tol x its own sum of squares.
 #' @export
-bernstein_para <- function() list(order = 6L, tail = 0.005, max_iter = 100L, tol = 1e-8, rank_tol = 1e-10)
+bernstein_para <- function() list(order = 6L, tail = 0.005, max_iter = 100L, tol = 1e-5, rank_tol = 1e-10)
 
 # The fit of a design D (.mm_design): the estimates (est), the transformed phenotype (h) and, with proj, the null-model
 # object of the association streams (null: external pointer, made and read in compiled code only).
