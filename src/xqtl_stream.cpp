@@ -47,48 +47,28 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 #include <limits>
+#include "covariates.h"
+#include "dense_ops.h"
+#include "identified.h"
 #include "la_dispatch.h"
 #include "parquet_write.h"
-#include "scan_block.h"
 #include "resources.h"
+#include "scan_block.h"
+#include "scan_run.h"
 
 namespace {
 
 using plink4r::kScanRowChunk;
-constexpr double kKappaMax = 1e4;        // explicit projection when g'g / A exceeds this
-constexpr double kRankTol = 1.4901161193847656e-08;  // sqrt(DBL_EPSILON), as mgcv: rank of X, and g in span(X)
-
-inline double dot(const double* a, const double* b, int len) {
-  double s = 0.0;
-  for (int i = 0; i < len; ++i) s += a[i] * b[i];
-  return s;
-}
+using plink4r::dot;
+using plink4r::kKappaMax;
+using plink4r::kRankTol;  // rank of X, and g in span(X)
 
 // What all threads share: the covariate basis V (n x k), the residual traits R (n x q) and rr[t] = R_t'R_t.
 struct Pre {
   int n = 0, k = 0, q = 0;
   std::vector<double> V, R, rr;
 };
-
-// V: an orthonormal basis of the covariates (thin SVD; singular values below kRankTol x the largest dropped).
-void build_basis(Pre& pre, const Rcpp::NumericMatrix& X) {
-  const int n = X.nrow(), kX = X.ncol();
-  const std::size_t N = n;
-  pre.n = n;
-  Eigen::MatrixXd A(n, kX);
-  std::copy(X.begin(), X.end(), A.data());
-  Eigen::BDCSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeThinU);
-  const Eigen::VectorXd& sig = svd.singularValues();
-  int k = 0;
-  while (k < sig.size() && sig[k] > 0 && sig[k] >= kRankTol * sig[0]) ++k;  // min(n, kX) singular values
-  if (k == 0) Rcpp::stop("The covariate matrix is zero.");
-  pre.k = k;
-  pre.V.assign(svd.matrixU().data(), svd.matrixU().data() + N * k);
-}
 
 // A column of the table of traits as R holds it: doubles or integers.
 struct Column {
@@ -129,11 +109,7 @@ void fill_residuals(Pre& pre, const std::vector<Column>& cols, const int* row, i
       if (!ok) { missing[t] = 1; continue; }
       for (int pass = 0; pass < 2; ++pass) {  // the second pass removes what rounding left of V in r
         for (int c = 0; c < k; ++c) coef[c] = dot(V + c * N, r, n);
-        for (int c = 0; c < k; ++c) {
-          const double m = coef[c];
-          const double* v = V + c * N;
-          for (std::size_t i = 0; i < N; ++i) r[i] -= v[i] * m;
-        }
+        plink4r::subtract_combination(r, V, coef.data(), n, k);
       }
       pre.rr[t] = dot(r, r, n);
     }
@@ -259,6 +235,7 @@ Scan place(const plink4r::VariantTable& vt, const std::vector<std::string>& name
 // Variants of one thread: their compact genotypes (scan_block.h) and the block products.
 struct Worker : plink4r::ScanBlock {
   std::vector<double> G, M, C, gg, z, zt;
+  double n_products = 0;  // trait x variant products made
   void init(const Pre& pre, int capacity, bool dos, int most_active) {
     ScanBlock::init(capacity, pre.n, dos);
     const std::size_t R = std::min(kScanRowChunk, n);
@@ -296,11 +273,9 @@ double explicit_projection(const Pre& pre, Worker& wk, int s) {
   if (wk.z.empty()) { wk.z.resize(N); wk.zt.resize(N); }
   wk.centred(s, 0, n, wk.z.data());
   wk.zt = wk.z;
-  for (int c = 0; c < k; ++c) {
-    const double* v = &pre.V[c * N];
-    const double m = dot(v, wk.z.data(), n);
-    for (std::size_t i = 0; i < N; ++i) wk.zt[i] -= v[i] * m;
-  }
+  std::vector<double> m(k);
+  for (int c = 0; c < k; ++c) m[c] = dot(&pre.V[c * N], wk.z.data(), n);
+  plink4r::subtract_combination(wk.zt.data(), pre.V.data(), m.data(), n, k);
   return dot(wk.zt.data(), wk.zt.data(), n);
 }
 
@@ -382,7 +357,12 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
 
   // ---- what the threads share: the covariate basis, and the traits of the scan read from the table
   Pre pre;
-  build_basis(pre, X);
+  pre.n = ns;
+  {
+    plink4r::Basis basis = plink4r::column_basis(Rcpp::as<Eigen::MatrixXd>(X));
+    pre.k = basis.k;
+    pre.V.swap(basis.V);
+  }
   const int k = pre.k;
   const double df = static_cast<double>(ns) - k - 1;
   if (df < 1) Rcpp::stop("No residual degree of freedom: %d samples, covariate rank %d.", ns, k);
@@ -436,93 +416,80 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
              {"covariate_rank", std::to_string(k)}},
             created_by);
 
-  std::vector<double> nobs(p, 0.0), asum(p, 0.0);
+  std::vector<double> nobs(p, 0.0);
   rows.n_obs = nobs.data();
   Rcpp::IntegerVector active((p + b - 1) / b);
   std::vector<Worker> wk(T);
   for (int t = 0; t < T; ++t) wk[t].init(pre, b, dos, most);
-  std::vector<int> bad(T, -1);
   Pending pend;
   const float kNone = std::numeric_limits<float>::quiet_NaN();
-  int nexp = 0, n_mono = 0, n_sing = 0;
-  double products = 0.0;
-  std::size_t written = 0, waiting_most = 0;
+  std::size_t written = 0, waiting_most = 0, base = 0;  // base: the place of pend's first pair among all pairs
 
-  for (long long c0 = 0; c0 < p; c0 += static_cast<long long>(b) * T) {
-    const long long c1 = std::min<long long>(p, c0 + static_cast<long long>(b) * T);
-    // room for the pairs of every trait this round of blocks can meet
+  // room for the pairs of every trait this round of blocks can meet
+  const auto make_room = [&](long long, long long c1) {
     const int reach = static_cast<int>(std::lower_bound(win.lo.begin(), win.lo.end(), c1) - win.lo.begin());
-    const std::size_t base = win.off[pend.first];
+    base = win.off[pend.first];
     if (reach > pend.first && pend.beta.size() < win.off[reach] - base) {
       pend.beta.resize(win.off[reach] - base, kNone);
       pend.se.resize(win.off[reach] - base, kNone);
     }
     waiting_most = std::max(waiting_most, pend.beta.size());
+  };
+  const auto test_block = [&](Worker& W, int th, int, long long j0, int nb) {
     float* bt = pend.beta.data();
     float* st = pend.se.data();
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static, 1) num_threads(T) reduction(+ : nexp, n_mono, n_sing, products)
-#endif
-    for (int t = 0; t < T; ++t) {
-      const int th = plink4r::thread_id();
-      Worker& W = wk[th];
-      const long long j0 = c0 + static_cast<long long>(t) * b;
-      if (j0 >= p) continue;
-      const int nb = static_cast<int>(std::min<long long>(b, p - j0));
-      int first, last;
-      win.active(j0, j0 + nb, first, last);
-      active[j0 / b] = last - first;
-      if (first == last) continue;
-      const long long failed = W.read(F, j0, nb, th, &nobs[j0], &asum[j0]);
-      if (failed >= 0) bad[th] = static_cast<int>(failed);
-      block_products(pre, W, nb, first, last);
-      const int qa = last - first;
-      products += static_cast<double>(qa) * nb;
-      for (int s = 0; s < nb; ++s) {
-        const int j = static_cast<int>(j0 + s);
-        if (W.mono[s]) { ++n_mono; continue; }
-        const double* m = &W.M[static_cast<std::size_t>(s) * k];
-        const double* c = &W.C[static_cast<std::size_t>(s) * qa];
-        double A = W.gg[s] - dot(m, m, k);
-        const bool ill = !(A > W.gg[s] / kKappaMax);
-        if (ill) { A = explicit_projection(pre, W, s); ++nexp; }
-        if (!(A > kRankTol * kRankTol * W.gg[s])) { ++n_sing; continue; }  // g is in the span of the covariates
-        for (int u = first; u < last; ++u) {
-          if (j < win.lo[u] || j >= win.hi[u]) continue;
-          const double cu = ill ? dot(W.zt.data(), &pre.R[u * N], ns) : c[u - first];
-          const std::size_t o = win.off[u] - base + static_cast<std::size_t>(j - win.lo[u]);
-          bt[o] = static_cast<float>(cu / A);
-          st[o] = static_cast<float>(std::sqrt(std::max(0.0, pre.rr[u] - cu * cu / A) / df / A));
-        }
+    int first, last;
+    win.active(j0, j0 + nb, first, last);
+    active[j0 / b] = last - first;
+    if (first == last) return;
+    W.read(F, j0, nb, th);
+    std::copy(W.n_obs.begin(), W.n_obs.begin() + nb, nobs.begin() + j0);
+    block_products(pre, W, nb, first, last);
+    const int qa = last - first;
+    W.n_products += static_cast<double>(qa) * nb;
+    for (int s = 0; s < nb; ++s) {
+      const int j = static_cast<int>(j0 + s);
+      if (W.mono[s]) { ++W.n_mono; continue; }
+      const double* m = &W.M[static_cast<std::size_t>(s) * k];
+      const double* c = &W.C[static_cast<std::size_t>(s) * qa];
+      double A = W.gg[s] - dot(m, m, k);
+      const bool ill = !(A > W.gg[s] / kKappaMax);
+      if (ill) { A = explicit_projection(pre, W, s); ++W.n_explicit; }
+      if (plink4r::aliased(A, W.gg[s], kRankTol * kRankTol)) { ++W.n_sing; continue; }  // g is in the span of the covariates
+      for (int u = first; u < last; ++u) {
+        if (j < win.lo[u] || j >= win.hi[u]) continue;
+        const double cu = ill ? dot(W.zt.data(), &pre.R[u * N], ns) : c[u - first];
+        const std::size_t o = win.off[u] - base + static_cast<std::size_t>(j - win.lo[u]);
+        bt[o] = static_cast<float>(cu / A);
+        st[o] = static_cast<float>(std::sqrt(std::max(0.0, pre.rr[u] - cu * cu / A) / df / A));
       }
     }
-    for (int t = 0; t < T; ++t)
-      if (bad[t] >= 0) Rcpp::stop(F.failure(bad[t]));
-    // the traits whose last variant the scan has passed are written and leave memory
+  };
+  // the traits whose last variant the scan has passed are written and leave memory
+  const auto write_done = [&](long long, long long c1) {
     const int done = std::min(q, static_cast<int>(std::upper_bound(win.top.begin(), win.top.end(),
                                                                    static_cast<int>(c1)) - win.top.begin()));
     if (done > pend.first) {
       for (int t = pend.first; t < done; ++t)
-        written += rows.write(writer, win, t, bt + (win.off[t] - base), st + (win.off[t] - base));
+        written += rows.write(writer, win, t, pend.beta.data() + (win.off[t] - base), pend.se.data() + (win.off[t] - base));
       const std::size_t gone = std::min(pend.beta.size(), win.off[done] - base);
       pend.beta.erase(pend.beta.begin(), pend.beta.begin() + gone);
       pend.se.erase(pend.se.begin(), pend.se.begin() + gone);
       pend.first = done;
     }
-    Rcpp::checkUserInterrupt();
-  }
+  };
+  plink4r::scan_rounds(F, wk, b, make_room, test_block, write_done);
   writer.close();
 
-  Rcpp::List res;
+  Rcpp::List res = plink4r::scan_report(F, wk, b, mem_gb);
+  double products = 0.0;
+  for (const Worker& W : wk) products += W.n_products;
   res["rows"] = static_cast<double>(written); res["pairs"] = static_cast<double>(win.off[q]);
   res["bytes"] = static_cast<double>(writer.bytes()); res["row_groups"] = static_cast<double>(writer.groups());
-  res["monomorphic"] = n_mono; res["singular"] = n_sing;
   res["waiting_most"] = static_cast<double>(waiting_most);
-  res["df"] = df; res["rank"] = k; res["explicit"] = nexp; res["block"] = b; res["active"] = active;
-  res["products"] = products; res["threads"] = T; res["mem_gb"] = mem_gb;
-  res["dosage"] = dos; res["simd"] = std::string(plink4r::la().isa);
+  res["df"] = df; res["rank"] = k; res["active"] = active; res["products"] = products;
   Rcpp::LogicalVector tested(q_in, false);
   for (int t : sc.trait) tested[t] = true;
-  res["tested"] = tested; res["outcomes"] = q; res["variants"] = p;
+  res["tested"] = tested; res["outcomes"] = q;
   return res;
 }

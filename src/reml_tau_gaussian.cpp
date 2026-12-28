@@ -10,6 +10,7 @@
 #include <cmath>
 #include <vector>
 #include "brent.h"
+#include "covariates.h"
 #include "kin_sparse.h"
 
 // y: n; X: n x p (with the intercept); ki, kj, kv: off-diagonal kinship entries (0-based samples, each pair
@@ -38,11 +39,8 @@ Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   const std::vector<int> keep = N.independent(rank_tol);
   std::vector<double> Xc;
   if (static_cast<int>(keep.size()) < p) {
+    Xp = plink4r::take_columns(Xp, n, p, keep, Xc);
     p = static_cast<int>(keep.size());
-    Xc.resize(static_cast<std::size_t>(n) * p);
-    for (int c = 0; c < p; ++c) std::copy(Xp + static_cast<std::size_t>(keep[c]) * n,
-                                          Xp + static_cast<std::size_t>(keep[c] + 1) * n, &Xc[static_cast<std::size_t>(c) * n]);
-    Xp = Xc.data();
     N.set_data(Xp, y.begin(), p);
   }
   if (n <= p) Rcpp::stop("more covariates than samples");
@@ -62,12 +60,10 @@ Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   const double s2 = N.quad / df;
   if (proj) N.project(Xp, y.begin(), nullptr, 1.0 / std::sqrt(s2));
 
-  Rcpp::IntegerVector kp(keep.begin(), keep.end());
-  kp = kp + 1;
   return Rcpp::List::create(
       Rcpp::Named("tau") = h * s2, Rcpp::Named("s2e") = (1.0 - h) * s2, Rcpp::Named("h") = h,
       Rcpp::Named("h_bound") = h_top, Rcpp::Named("m2l") = fh, Rcpp::Named("m2l_0") = f0, Rcpp::Named("evals") = br.evals + 1,
-      Rcpp::Named("beta") = Rcpp::NumericVector(N.beta.data(), N.beta.data() + p), Rcpp::Named("keep") = kp,
+      Rcpp::Named("beta") = Rcpp::NumericVector(N.beta.data(), N.beta.data() + p), Rcpp::Named("keep") = plink4r::one_based(keep),
       Rcpp::Named("n_related") = N.K.nr, Rcpp::Named("pairs") = static_cast<double>(N.K.pairs),
       Rcpp::Named("null") = null);
 }

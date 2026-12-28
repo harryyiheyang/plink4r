@@ -41,6 +41,7 @@
 #include <cmath>
 #include <vector>
 #include "brent.h"
+#include "covariates.h"
 #include "kin_sparse.h"
 #include "la_dispatch.h"
 
@@ -217,11 +218,8 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     }
     if (nd < J) Rcpp::stop("an interval of the life table carries no information");
     if (static_cast<int>(kc.size()) < pc) {
-      const int pk = static_cast<int>(kc.size());
-      Xc.resize(N * std::max(pk, 1));
-      for (int c = 0; c < pk; ++c) std::copy(Xp + kc[c] * N, Xp + (kc[c] + 1) * N, &Xc[c * N]);
-      Xp = Xc.data();
-      pc = pk;
+      Xp = plink4r::take_columns(Xp, N, pc, kc, Xc);
+      pc = static_cast<int>(kc.size());
       P = J + pc;
       par.resize(P);
       working();
@@ -307,12 +305,10 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     bt[j] = j < J - 1 ? cuts[j] : tmax;
     bh[j] = cum;
   }
-  Rcpp::IntegerVector kp(keepx.begin(), keepx.end());
-  kp = kp + 1;
   return Rcpp::List::create(
       Rcpp::Named("tau") = h, Rcpp::Named("h_bound") = top, Rcpp::Named("m2l") = fh, Rcpp::Named("m2l_0") = f0,
       Rcpp::Named("iterations") = iters, Rcpp::Named("evals") = evals, Rcpp::Named("converged") = conv,
-      Rcpp::Named("beta") = Rcpp::NumericVector(M.beta.data(), M.beta.data() + P), Rcpp::Named("keep") = kp,
+      Rcpp::Named("beta") = Rcpp::NumericVector(M.beta.data(), M.beta.data() + P), Rcpp::Named("keep") = plink4r::one_based(keepx),
       Rcpp::Named("n_interval") = J, Rcpp::Named("base_time") = bt, Rcpp::Named("base_cumhaz") = bh,
       Rcpp::Named("n_related") = nr, Rcpp::Named("pairs") = static_cast<double>(M.K.pairs),
       Rcpp::Named("null") = null);

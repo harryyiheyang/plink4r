@@ -32,6 +32,7 @@
 #include <cmath>
 #include <vector>
 #include "bernstein_fit.h"
+#include "covariates.h"
 #include "kin_sparse.h"
 
 // y: n phenotypes; X: n x p covariates with the intercept as the first column; order: the degree M; tail: a and b are
@@ -61,10 +62,8 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
   const std::vector<int> keep = F.independent(rank_tol);
   std::vector<double> Xc;
   if (static_cast<int>(keep.size()) < p) {
+    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
     p = static_cast<int>(keep.size());
-    Xc.resize(N * p);
-    for (int c = 0; c < p; ++c) std::copy(Xp + keep[c] * N, Xp + (keep[c] + 1) * N, &Xc[c * N]);
-    Xp = Xc.data();
     F.set_data(Xp, yv.data(), p);
   }
   if (n <= p + M) Rcpp::stop("more parameters than samples");
@@ -124,13 +123,11 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
   }
   std::vector<double>().swap(F.Vb);
 
-  Rcpp::IntegerVector kp(keep.begin(), keep.end());
-  kp = kp + 1;
   const double loglik = -h_y.f - n * (std::log(h_y.b - h_y.a) + 0.5 * std::log(2.0 * M_PI));
   return Rcpp::List::create(
       Rcpp::Named("delta") = Rcpp::NumericVector(delta.data(), delta.data() + M),
       Rcpp::Named("support") = Rcpp::NumericVector::create(h_y.a, h_y.b), Rcpp::Named("loglik") = loglik,
-      Rcpp::Named("beta") = beta, Rcpp::Named("keep") = kp, Rcpp::Named("iterations") = h_y.steps,
+      Rcpp::Named("beta") = beta, Rcpp::Named("keep") = plink4r::one_based(keep), Rcpp::Named("iterations") = h_y.steps,
       Rcpp::Named("converged") = h_y.converged, Rcpp::Named("hy") = Rcpp::NumericVector(h.data(), h.data() + n),
       Rcpp::Named("null") = null);
 }

@@ -25,6 +25,7 @@
 #include <vector>
 #include "bernstein_fit.h"
 #include "brent.h"
+#include "covariates.h"
 #include "kin_sparse.h"
 
 // y, X, order, tail, max_iter, tol, rank_tol: as bernstein_null_cpp; ki, kj, kv, kdiag: the kinship, h_max, h_tol and
@@ -59,10 +60,8 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
   const std::vector<int> keep = F.independent(rank_tol);
   std::vector<double> Xc;
   if (static_cast<int>(keep.size()) < p) {
+    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
     p = static_cast<int>(keep.size());
-    Xc.resize(N * p);
-    for (int c = 0; c < p; ++c) std::copy(Xp + keep[c] * N, Xp + (keep[c] + 1) * N, &Xc[c * N]);
-    Xp = Xc.data();
     F.set_data(Xp, yv.data(), p);
   }
   if (n <= p + M) Rcpp::stop("more parameters than samples");
@@ -131,13 +130,11 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
   }
   std::vector<double>().swap(F.Vb);
 
-  Rcpp::IntegerVector kp(keep.begin(), keep.end());
-  kp = kp + 1;
   return Rcpp::List::create(
       Rcpp::Named("delta") = Rcpp::NumericVector(h_y.delta.data(), h_y.delta.data() + M),
       Rcpp::Named("support") = Rcpp::NumericVector::create(h_y.a, h_y.b), Rcpp::Named("loglik") = loglik,
       Rcpp::Named("h") = rho, Rcpp::Named("h_bound") = h_top, Rcpp::Named("m2l") = fh, Rcpp::Named("m2l_0") = f0,
-      Rcpp::Named("evals") = br.evals + 1, Rcpp::Named("beta") = beta, Rcpp::Named("keep") = kp,
+      Rcpp::Named("evals") = br.evals + 1, Rcpp::Named("beta") = beta, Rcpp::Named("keep") = plink4r::one_based(keep),
       Rcpp::Named("iterations") = h_y.steps, Rcpp::Named("converged") = h_y.converged,
       Rcpp::Named("hy") = Rcpp::NumericVector(hy.data(), hy.data() + n), Rcpp::Named("n_related") = F.K.nr,
       Rcpp::Named("pairs") = static_cast<double>(F.K.pairs), Rcpp::Named("null") = null);

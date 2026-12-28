@@ -25,6 +25,7 @@
 #include <cmath>
 #include <vector>
 #include "brent.h"
+#include "covariates.h"
 #include "kin_sparse.h"
 
 // y: n values 0 / 1; X: n x p (with the intercept); kinship and rank_tol as reml_tau_gaussian_cpp.
@@ -102,10 +103,8 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   working();
   const std::vector<int> keep = M.independent(rank_tol);
   if (static_cast<int>(keep.size()) < p) {
+    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
     p = static_cast<int>(keep.size());
-    Xc.resize(N * p);
-    for (int c = 0; c < p; ++c) std::copy(Xp + keep[c] * N, Xp + (keep[c] + 1) * N, &Xc[c * N]);
-    Xp = Xc.data();
     working();
   }
   if (n <= p) Rcpp::stop("more covariates than samples");
@@ -157,12 +156,10 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   if (fh >= big) Rcpp::stop("the model cannot be fitted at the estimate");
   if (proj) M.project(Xp, yt.data(), sw.data(), 1.0);
 
-  Rcpp::IntegerVector kp(keep.begin(), keep.end());
-  kp = kp + 1;
   return Rcpp::List::create(
       Rcpp::Named("tau") = h, Rcpp::Named("h_bound") = h_top, Rcpp::Named("m2l") = fh, Rcpp::Named("m2l_0") = f0,
       Rcpp::Named("iterations") = steps, Rcpp::Named("evals") = evals, Rcpp::Named("converged") = conv,
-      Rcpp::Named("beta") = Rcpp::NumericVector(M.beta.data(), M.beta.data() + p), Rcpp::Named("keep") = kp,
+      Rcpp::Named("beta") = Rcpp::NumericVector(M.beta.data(), M.beta.data() + p), Rcpp::Named("keep") = plink4r::one_based(keep),
       Rcpp::Named("n_related") = M.K.nr, Rcpp::Named("pairs") = static_cast<double>(M.K.pairs),
       Rcpp::Named("null") = null);
 }

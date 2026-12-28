@@ -269,10 +269,16 @@ struct KinNull {
     for (int q = 0; q < nr; ++q) om[rs[q]] = 0.0;
   }
 
-  // |L^-1 x|^2 for the related samples' scaled values x (in the order of rs; overwritten).
-  double quad_rel(Eigen::VectorXd& x) const {
-    llt.matrixL().solveInPlace(x);
-    return x.squaredNorm();
+  // What a stream reads of L1; r_phi: nullptr unless robust. projected(): the null model has been given to project().
+  bool projected() const { return p > 0 && L1.size() == static_cast<std::size_t>(n) * (robust ? 2 * p + 1 : p + 1); }
+  const double* Q() const { return L1.data(); }
+  const double* r() const { return L1.data() + static_cast<std::size_t>(n) * p; }
+  const double* r_phi() const { return robust ? r() + n : nullptr; }
+
+  // R = U'U of U := L^-1 U, U the related samples' scaled values (in the order of rs), one column per vector.
+  void related_cross(Eigen::MatrixXd& U, Eigen::MatrixXd& R) const {
+    llt.matrixL().solveInPlace(U);
+    R.noalias() = U.transpose() * U;
   }
 };
 

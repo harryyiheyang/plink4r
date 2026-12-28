@@ -20,6 +20,7 @@
 #include <cmath>
 #include <numeric>
 #include <vector>
+#include "covariates.h"
 #include "kin_sparse.h"
 
 // time, status: n follow-up times and event indicators 0 / 1; X: n x p with the intercept as its first column.
@@ -98,10 +99,8 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
   working();
   const std::vector<int> keep = M.independent(rank_tol);
   if (static_cast<int>(keep.size()) < p) {
+    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
     p = static_cast<int>(keep.size());
-    Xc.resize(N * p);
-    for (int c = 0; c < p; ++c) std::copy(Xp + keep[c] * N, Xp + (keep[c] + 1) * N, &Xc[c * N]);
-    Xp = Xc.data();
     working();
   }
   if (n <= p) Rcpp::stop("more covariates than samples");
@@ -134,10 +133,8 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
     bh[ng - 1 - g] = cum * std::exp(-emax);
   }
 
-  Rcpp::IntegerVector kp(keep.begin(), keep.end());
-  kp = kp + 1;
   return Rcpp::List::create(
       Rcpp::Named("m2l") = cur, Rcpp::Named("iterations") = steps, Rcpp::Named("converged") = conv,
-      Rcpp::Named("beta") = Rcpp::NumericVector(M.beta.data(), M.beta.data() + p), Rcpp::Named("keep") = kp,
+      Rcpp::Named("beta") = Rcpp::NumericVector(M.beta.data(), M.beta.data() + p), Rcpp::Named("keep") = plink4r::one_based(keep),
       Rcpp::Named("base_time") = bt, Rcpp::Named("base_cumhaz") = bh, Rcpp::Named("null") = null);
 }

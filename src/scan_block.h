@@ -1,7 +1,8 @@
 // The reading layer of the association scans (assoc_stream.cpp, gwas_kin_stream.cpp, gxe_kin_stream.cpp,
 // xqtl_stream.cpp): the genotype file of a scan and its variants, the genotypes of one thread's block of variants in
-// compact form, and the block size that fits the memory budget. Each scan computes its own statistics from the centred
-// genotypes this layer hands out.
+// compact form, and the block size that fits the memory budget. Above it: the loop over the blocks (scan_run.h) and the
+// scores of a block (score_block.h). Each scan computes its own statistics from the centred genotypes this layer hands
+// out.
 #ifndef PLINK4R_SCAN_BLOCK_H
 #define PLINK4R_SCAN_BLOCK_H
 
@@ -19,6 +20,8 @@ namespace plink4r {
 
 constexpr int kScanRowChunk = 2048;   // rows of G expanded at a time (multiple of 4)
 constexpr int kScanBlockMax = 4096;   // largest automatic block per thread
+constexpr double kKappaMax = 1e4;     // a variant is projected explicitly when g'Wg / A exceeds this
+constexpr double kRowBytes = 512.0;   // text of a variant while its block is written, for the memory budget
 
 // The genotype file of a scan: an opened BED (A1 = .bim column 5 counted) or PGEN (the ALT of each variant counted;
 // hard calls or dosages), the variants of its table to scan (vi, 0-based) and the file rows of the analysis samples.
@@ -70,6 +73,10 @@ struct ScanBlock {
   std::vector<std::uint16_t> g16;  // cap x n: dosage in steps of 0.01 (dosage_grid), PgenFile::kMissing = missing
   std::vector<double> mean;
   std::vector<int> mono;
+  std::vector<double> n_obs, a1_sum;  // observed count and sum of each variant
+  long long failed = -1;              // the last variant of the scan whose read failed
+  long long n_mono = 0, n_sing = 0, n_explicit = 0;  // variants of this thread without variation, with coefficients not
+                                                     // identified, and projected explicitly: counted by the scan
 
   // Bytes of one variant of a block over n samples.
   static double var_bytes(int n, bool dos) {
@@ -80,7 +87,7 @@ struct ScanBlock {
     cap = capacity; n = n_; dosage = dos;
     sb = (static_cast<std::size_t>(n) + 3) / 4;
     if (dosage) g16.assign(static_cast<std::size_t>(cap) * n, 0); else g8.assign(cap * sb, 0);
-    mean.assign(cap, 0.0); mono.assign(cap, 0);
+    mean.assign(cap, 0.0); mono.assign(cap, 0); n_obs.assign(cap, 0.0); a1_sum.assign(cap, 0.0);
   }
   // Centred values of rows row0 .. row0 + rows - 1 of slot s (row0 a multiple of 4).
   void centred(int s, int row0, int rows, double* out) const {
@@ -109,16 +116,14 @@ struct ScanBlock {
     const unsigned code = (g8[s * sb + (i >> 2)] >> ((i & 3) << 1)) & 3;
     return code == 3 ? 0.0 : static_cast<double>(code) - mu;
   }
-  // Reads variants j0 .. j0 + nb - 1 of the scan (thread th) into slots 0 .. nb - 1 and writes the observed count and
-  // sum of slot s to n_obs[s] and a1_sum[s]. Returns the last variant whose read failed, or -1.
-  long long read(ScanFile& F, long long j0, int nb, int th, double* n_obs, double* a1_sum) {
-    long long bad = -1;
+  // Reads variants j0 .. j0 + nb - 1 of the scan (thread th) into slots 0 .. nb - 1.
+  void read(ScanFile& F, long long j0, int nb, int th) {
     for (int s = 0; s < nb; ++s) {
       const long long j = j0 + s;
       double no = 0, sum = 0, sq = 0;
       if (dosage) {
         const std::uint16_t* d = F.pf->read_dosage(F.line(j), F.alt(j), th);
-        if (!d) { bad = j; mono[s] = 1; continue; }
+        if (!d) { failed = j; mono[s] = 1; continue; }
         std::uint16_t* o = &g16[static_cast<std::size_t>(s) * n];
         for (int i = 0; i < n; ++i) {
           const std::uint16_t v = d[F.si[i]];
@@ -130,7 +135,7 @@ struct ScanBlock {
         }
       } else {
         const unsigned char* gv = F.bf ? F.bf->read_counts(F.line(j), th) : F.pf->read(F.line(j), F.alt(j), th);
-        if (!gv) { bad = j; mono[s] = 1; continue; }
+        if (!gv) { failed = j; mono[s] = 1; continue; }
         unsigned char* dst = &g8[s * sb];
         compact_genovec(gv, F.si.data(), n, F.ident, dst);
         long long cnt[4];
@@ -145,7 +150,6 @@ struct ScanBlock {
       mean[s] = mu;
       mono[s] = (no < 2 || !(v > 1e-12 * std::max(1.0, sq / std::max(no, 1.0)))) ? 1 : 0;
     }
-    return bad;
   }
 };
 
