@@ -38,6 +38,7 @@ namespace geno_store {
 using namespace geno_planes;
 
 using plink4r::PgenFile;
+using plink4r::resolve_threads;
 
 constexpr std::size_t kGroup = 64;          // variants per read group
 constexpr std::size_t kDBlock = 8;          // mask words per prefix count (512 rows)
@@ -145,15 +146,6 @@ inline double d_at(const DCol& c, std::size_t i) {
 inline unsigned int h_at(const Planes& G, std::size_t j, std::size_t i) {
   const u64 bit = u64(1) << (i % 64);
   return (G.lo(j)[i / 64] & bit) ? 1u : (G.hi(j)[i / 64] & bit) ? 2u : 0u;
-}
-
-
-inline int resolve_threads(int threads) {
-#ifdef _OPENMP
-  return plink4r::resolve_threads(threads);
-#else
-  return 1;
-#endif
 }
 
 // Sum of the stored values of column j over all cells, in int16 steps of the column's unit (k per allele).

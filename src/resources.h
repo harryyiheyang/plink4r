@@ -18,6 +18,9 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #if defined(__linux__)
 #include <sched.h>
 #include <unistd.h>
@@ -158,7 +161,33 @@ inline Resources detect_resources(int threads = 0, double mem_gb = 0) {
   return r;
 }
 
-inline int resolve_threads(int threads) { return threads > 0 ? threads : detect_resources(threads, 1).threads; }
+// The threads to run on: `threads` when positive, else those detected; 1 in a build without OpenMP.
+inline int resolve_threads(int threads) {
+#ifdef _OPENMP
+  return threads > 0 ? threads : detect_resources(threads, 1).threads;
+#else
+  return 1;
+#endif
+}
+
+// OpenMP thread number inside a parallel region (0 without OpenMP).
+inline int thread_id() {
+#ifdef _OPENMP
+  return omp_get_thread_num();
+#else
+  return 0;
+#endif
+}
+
+// Size of the current OpenMP team (1 without OpenMP; may be below num_threads(T) when the runtime limits it).
+inline int thread_team() {
+#ifdef _OPENMP
+  return omp_get_num_threads();
+#else
+  return 1;
+#endif
+}
+
 inline double resolve_mem_gb(double mem_gb, int threads) { return mem_gb > 0 ? mem_gb : detect_resources(threads, mem_gb).mem_gb; }
 
 }  // namespace plink4r

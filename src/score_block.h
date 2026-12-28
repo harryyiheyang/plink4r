@@ -33,21 +33,19 @@ struct ScoreBlock : ScanBlock {
            8.0 * (L.S + 2 * L.S * L.S + 4) + kRowBytes;
   }
 
-  // L1'G and L2'(G o G) of the first nb slots, G expanded kScanRowChunk rows at a time.
+  // L1'G and L2'(G o G) of the first nb slots.
   void products(const ScanMatrices& L, int nb) {
     const LaFns& LA = la();
-    for (int row0 = 0; row0 < n; row0 += kScanRowChunk) {
-      const int rows = std::min(kScanRowChunk, n - row0);
-      for (int s = 0; s < nb; ++s) {
-        double* g = &G_[static_cast<std::size_t>(s) * rows];
-        double* g2 = &G2_[static_cast<std::size_t>(s) * rows];
-        centred(s, row0, rows, g);
-        for (int i = 0; i < rows; ++i) g2[i] = g[i] * g[i];
-      }
-      const int beta = row0 > 0;
-      LA.dgemm_tn(L.L1 + row0, rows, m1, n, G_.data(), nb, rows, C1_.data(), m1, beta);
-      LA.dgemm_tn(L.L2 + row0, rows, m2, n, G2_.data(), nb, rows, C2_.data(), m2, beta);
-    }
+    chunks(nb, G_.data(),
+           [&](int s, int rows, const double* g) {
+             double* g2 = &G2_[static_cast<std::size_t>(s) * rows];
+             for (int i = 0; i < rows; ++i) g2[i] = g[i] * g[i];
+           },
+           [&](int row0, int rows) {
+             const int beta = row0 > 0;
+             LA.dgemm_tn(L.L1 + row0, rows, m1, n, G_.data(), nb, rows, C1_.data(), m1, beta);
+             LA.dgemm_tn(L.L2 + row0, rows, m2, n, G2_.data(), nb, rows, C2_.data(), m2, beta);
+           });
   }
   const double* c1(int s) const { return &C1_[static_cast<std::size_t>(s) * m1]; }
   const double* c2(int s) const { return &C2_[static_cast<std::size_t>(s) * m2]; }
@@ -82,7 +80,7 @@ inline bool information(const double* zwz, const double* R, const double* M, int
       A[j + l * S] = a - dot(M + j * k, M + l * k, k);
       if (l == j) zz[j] = a;
     }
-    if (!(A[j + j * S] > zz[j] / kKappaMax)) ill = true;
+    if (ill_conditioned(A[j + j * S], zz[j])) ill = true;
   }
   return ill;
 }

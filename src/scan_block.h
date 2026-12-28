@@ -20,7 +20,6 @@ namespace plink4r {
 
 constexpr int kScanRowChunk = 2048;   // rows of G expanded at a time (multiple of 4)
 constexpr int kScanBlockMax = 4096;   // largest automatic block per thread
-constexpr double kKappaMax = 1e4;     // a variant is projected explicitly when g'Wg / A exceeds this
 constexpr double kRowBytes = 512.0;   // text of a variant while its block is written, for the memory budget
 
 // The genotype file of a scan: an opened BED (A1 = .bim column 5 counted) or PGEN (the ALT of each variant counted;
@@ -105,6 +104,20 @@ struct ScanBlock {
       out[i] = lut[b & 3]; out[i + 1] = lut[(b >> 2) & 3]; out[i + 2] = lut[(b >> 4) & 3]; out[i + 3] = lut[b >> 6];
     }
     for (; i < rows; ++i) out[i] = lut[(p[i >> 2] >> ((i & 3) << 1)) & 3];
+  }
+  // The centred genotypes of slots 0 .. nb - 1, kScanRowChunk rows at a time in G (rows x nb): each(s, rows, g) for every
+  // slot g of a chunk, then chunk(row0, rows).
+  template <class Each, class Chunk>
+  void chunks(int nb, double* G, Each each, Chunk chunk) const {
+    for (int row0 = 0; row0 < n; row0 += kScanRowChunk) {
+      const int rows = std::min(kScanRowChunk, n - row0);
+      for (int s = 0; s < nb; ++s) {
+        double* g = G + static_cast<std::size_t>(s) * rows;
+        centred(s, row0, rows, g);
+        each(s, rows, g);
+      }
+      chunk(row0, rows);
+    }
   }
   // Centred value of sample i of slot s.
   double value(int s, int i) const {

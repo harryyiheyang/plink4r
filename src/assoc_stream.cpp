@@ -48,8 +48,7 @@ struct GlmScores {
     if (logistic) for (std::size_t i = 0; i < N; ++i) sw[i] = std::sqrt(w[i]);
     {
       Eigen::MatrixXd A(n, X.ncol());
-      for (int c = 0; c < X.ncol(); ++c)
-        for (int i = 0; i < n; ++i) A(i, c) = X(i, c) * sw[i];
+      plink4r::scale_rows(X.begin(), sw.data(), N, X.ncol(), A.data());
       V = plink4r::column_basis(A);
     }
     const int k = V.k;

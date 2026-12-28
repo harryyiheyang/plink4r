@@ -27,22 +27,14 @@ Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   const int n = y.size();
   int p = X.ncol();
   if (X.nrow() != n) Rcpp::stop("y / X do not match");
-  if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
+  plink4r::require_pairs(ki, kj, kv);
   if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
-  Rcpp::XPtr<plink4r::KinNull> null(new plink4r::KinNull, true);
+  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
   plink4r::KinNull& N = *null;
-  try {
-    N.init(plink4r::build_kin(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag));
-  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
   const double* Xp = X.begin();
-  N.set_data(Xp, y.begin(), p);
-  const std::vector<int> keep = N.independent(rank_tol);
   std::vector<double> Xc;
-  if (static_cast<int>(keep.size()) < p) {
-    Xp = plink4r::take_columns(Xp, n, p, keep, Xc);
-    p = static_cast<int>(keep.size());
-    N.set_data(Xp, y.begin(), p);
-  }
+  const std::vector<int> keep =
+      plink4r::drop_aliased(N, Xp, p, Xc, rank_tol, [&]() { N.set_data(Xp, y.begin(), p); });
   if (n <= p) Rcpp::stop("more covariates than samples");
   const double big = 1e300;
   const double h_top = N.h_bound(h_max, tol);  // H(h) is positive definite on [0, h_top]

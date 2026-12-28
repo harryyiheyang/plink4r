@@ -26,6 +26,7 @@
 #include <vector>
 #include "brent.h"
 #include "covariates.h"
+#include "dense_ops.h"
 #include "kin_sparse.h"
 
 // y: n values 0 / 1; X: n x p (with the intercept); kinship and rank_tol as reml_tau_gaussian_cpp.
@@ -45,18 +46,15 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   int p = X.ncol();
   const std::size_t N = n;
   if (X.nrow() != n) Rcpp::stop("y / X do not match");
-  if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
+  plink4r::require_pairs(ki, kj, kv);
   if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
   if (!(h_window > 0)) Rcpp::stop("h_window must be > 0");
   double ybar = 0;
   for (int i = 0; i < n; ++i) ybar += y[i];
   ybar /= n;
   if (!(ybar > 0 && ybar < 1)) Rcpp::stop("the phenotype has one class only");
-  Rcpp::XPtr<plink4r::KinNull> null(new plink4r::KinNull, true);
+  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
   plink4r::KinNull& M = *null;
-  try {
-    M.init(plink4r::build_kin(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag));
-  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
 
   const double big = 1e300;
   const double h_top = M.h_bound(h_max, tol);  // H(h) is positive definite on [0, h_top]
@@ -75,11 +73,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
       yt[i] = eta[i] + (y[i] - m) / w;
       ys[i] = sw[i] * yt[i];
     }
-    for (int c = 0; c < p; ++c) {
-      const double* x = Xp + c * N;
-      double* xs = &Xs[c * N];
-      for (std::size_t i = 0; i < N; ++i) xs[i] = sw[i] * x[i];
-    }
+    plink4r::scale_rows(Xp, sw.data(), N, p, Xs.data());
     M.set_data(Xs.data(), ys.data(), p);
   };
   auto m2l = [&](double h) {
@@ -100,13 +94,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   };
 
   // aliased columns: the weights of the first working data are constant, so its X block is X'X up to a factor
-  working();
-  const std::vector<int> keep = M.independent(rank_tol);
-  if (static_cast<int>(keep.size()) < p) {
-    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
-    p = static_cast<int>(keep.size());
-    working();
-  }
+  const std::vector<int> keep = plink4r::drop_aliased(M, Xp, p, Xc, rank_tol, working);
   if (n <= p) Rcpp::stop("more covariates than samples");
 
   // f(h): scoring from the current eta to beta_hat(h); the fit, eta and working data are left at it

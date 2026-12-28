@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
+#include "covariates.h"
 #include "la_dispatch.h"
 
 namespace plink4r {
@@ -182,27 +183,8 @@ struct KinNull {
     if (K.nr > 0) Gu.noalias() -= Zr.transpose() * Zr;
   }
 
-  // Columns of X that are not a linear combination of earlier ones (residual sum of squares above tol x its own).
-  std::vector<int> independent(double tol) const {
-    std::vector<int> keep;
-    Eigen::MatrixXd L = Eigen::MatrixXd::Zero(p, p);
-    Eigen::VectorXd v(p);
-    for (int j = 0; j < p; ++j) {
-      const int m = static_cast<int>(keep.size());
-      double d = Gall(j, j);
-      for (int a = 0; a < m; ++a) {
-        double s = Gall(keep[a], j);
-        for (int b = 0; b < a; ++b) s -= L(a, b) * v[b];
-        v[a] = s / L(a, a);
-        d -= v[a] * v[a];
-      }
-      if (!(d > tol * Gall(j, j))) continue;
-      for (int a = 0; a < m; ++a) L(m, a) = v[a];
-      L(m, m) = std::sqrt(d);
-      keep.push_back(j);
-    }
-    return keep;
-  }
+  // Columns of the scaled X that are not a linear combination of earlier ones.
+  std::vector<int> independent(double tol) const { return independent_columns(Gall.data(), p + 1, p, nullptr, tol); }
 
   // Generalised least squares of the scaled data at h: beta, quad, logdet_xox (and logdet); false on failure.
   bool solve(double hh) {
@@ -281,6 +263,36 @@ struct KinNull {
     R.noalias() = U.transpose() * U;
   }
 };
+
+// The null model object every estimator starts from: n samples and the kinship pairs (ki, kj, kv), diagonal kd.
+inline Rcpp::XPtr<KinNull> kin_null(int n, const int* ki, const int* kj, const double* kv, std::size_t pairs,
+                                    double kd) {
+  Rcpp::XPtr<KinNull> null(new KinNull, true);
+  try {
+    null->init(build_kin(n, ki, kj, kv, pairs, kd));
+  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
+  return null;
+}
+// Without a related sample.
+inline Rcpp::XPtr<KinNull> kin_null(int n) { return kin_null(n, nullptr, nullptr, nullptr, 0, 1.0); }
+
+inline void require_pairs(const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv) {
+  if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
+}
+
+// Leaves the aliased columns out of X (n x p; `store` holds the copy, p its columns). set() gives N the scaled data of
+// the current X; it has been called when this returns. Returns the columns kept, 0-based.
+template <class Set>
+std::vector<int> drop_aliased(KinNull& N, const double*& X, int& p, std::vector<double>& store, double tol, Set set) {
+  set();
+  const std::vector<int> keep = N.independent(tol);
+  if (static_cast<int>(keep.size()) < p) {
+    X = take_columns(X, N.n, p, keep, store);
+    p = static_cast<int>(keep.size());
+    set();
+  }
+  return keep;
+}
 
 }  // namespace plink4r
 #endif

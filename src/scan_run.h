@@ -9,7 +9,7 @@
 #include <omp.h>
 #endif
 #include "la_dispatch.h"
-#include "pgen_reader.h"
+#include "resources.h"
 #include "scan_block.h"
 #include "variant_text.h"
 

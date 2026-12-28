@@ -3,7 +3,7 @@
 // the genotype matrix nor a table of the pairs is formed in memory.
 //
 // The linear test of assoc_stream.cpp (S = 1) for q traits that share their samples and covariates. With V a basis of
-// span(X), V'V = I (thin SVD of the covariates, singular values below sqrt(eps) x largest dropped), R = Y - V V'Y the
+// span(X), V'V = I (column_basis of the covariates, covariates.h), R = Y - V V'Y the
 // residual traits (n x q) and g the centred genotypes of a variant (missing call = mean, i.e. 0 after centring):
 //   A_j  = g'g - m'm,  m = V'g                 one number per variant, the same for every trait
 //   c_jt = g'R_t                               R_t is orthogonal to V
@@ -61,7 +61,6 @@ namespace {
 
 using plink4r::kScanRowChunk;
 using plink4r::dot;
-using plink4r::kKappaMax;
 using plink4r::kRankTol;  // rank of X, and g in span(X)
 
 // What all threads share: the covariate basis V (n x k), the residual traits R (n x q) and rr[t] = R_t'R_t.
@@ -253,17 +252,12 @@ void block_products(const Pre& pre, Worker& wk, int nb, int first, int last) {
   const plink4r::LaFns& LA = plink4r::la();
   if (wk.C.size() < static_cast<std::size_t>(qa) * nb) wk.C.resize(static_cast<std::size_t>(qa) * nb);
   std::fill(wk.gg.begin(), wk.gg.begin() + nb, 0.0);
-  for (int row0 = 0; row0 < n; row0 += kScanRowChunk) {
-    const int rows = std::min(kScanRowChunk, n - row0);
-    for (int s = 0; s < nb; ++s) {
-      double* g = &wk.G[static_cast<std::size_t>(s) * rows];
-      wk.centred(s, row0, rows, g);
-      wk.gg[s] += dot(g, g, rows);
-    }
-    const int beta = row0 > 0;
-    LA.dgemm_tn(&pre.V[row0], rows, k, n, wk.G.data(), nb, rows, wk.M.data(), k, beta);
-    LA.dgemm_tn(&pre.R[first * N + row0], rows, qa, n, wk.G.data(), nb, rows, wk.C.data(), qa, beta);
-  }
+  wk.chunks(nb, wk.G.data(), [&](int s, int rows, const double* g) { wk.gg[s] += dot(g, g, rows); },
+            [&](int row0, int rows) {
+              const int beta = row0 > 0;
+              LA.dgemm_tn(&pre.V[row0], rows, k, n, wk.G.data(), nb, rows, wk.M.data(), k, beta);
+              LA.dgemm_tn(&pre.R[first * N + row0], rows, qa, n, wk.G.data(), nb, rows, wk.C.data(), qa, beta);
+            });
 }
 
 // A of slot s by explicit projection; wk.zt is left holding g - V V'g.
@@ -397,7 +391,7 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
   // block size from the memory budget
   const std::size_t N = ns;
   const int b_most = block > 0 ? block : plink4r::kScanBlockMax;
-  // shared: V and R, per variant its five output numbers and two counts, X and its copy in the SVD
+  // shared: V and R, per variant its five output numbers and two counts, X and its copy in column_basis
   const double shared = 8.0 * N * (k + q) + 36.0 * p + 8.0 * N * X.ncol() * 2;
   const double per_var = plink4r::ScanBlock::var_bytes(ns, dos) + 8.0 * std::min<int>(kScanRowChunk, ns) +
                          8.0 * (k + win.most_active(b_most, p) + 1);
@@ -453,7 +447,7 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
       const double* m = &W.M[static_cast<std::size_t>(s) * k];
       const double* c = &W.C[static_cast<std::size_t>(s) * qa];
       double A = W.gg[s] - dot(m, m, k);
-      const bool ill = !(A > W.gg[s] / kKappaMax);
+      const bool ill = plink4r::ill_conditioned(A, W.gg[s]);
       if (ill) { A = explicit_projection(pre, W, s); ++W.n_explicit; }
       if (plink4r::aliased(A, W.gg[s], kRankTol * kRankTol)) { ++W.n_sing; continue; }  // g is in the span of the covariates
       for (int u = first; u < last; ++u) {

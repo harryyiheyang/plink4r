@@ -59,6 +59,27 @@ void mirror_lower(MapM& C, int m, int threads) {
   });
 }
 
+// From a dense R (m x m, column-major; delta is added to its diagonal in place): Cholesky of R + delta I, then the solve
+// by column slices, C = I - delta (R + delta I)^{-1}. The direct route of build_C, and route D of a window over >= 2
+// blocks of a run (impute_ld_chainD.h).
+int build_C_chainD(float* R, int m, double delta, float* Cout, int threads, char* err) {
+  const int T = threads > 0 ? threads : 1;
+  if (m <= 0) { set_err(err, "no working rows"); return 1; }
+  if (!(delta > 0)) { set_err(err, "delta must be > 0"); return 1; }
+  MapM Rw(R, m, m), C(Cout, m, m);
+  Rw.diagonal().array() += static_cast<float>(delta);
+  Eigen::LLT<MatF> llt(Rw);
+  if (llt.info() != Eigen::Success) { set_err(err, "Cholesky of R_SS + delta I failed"); return 1; }
+  by_columns(m, T, [&](int c0, int nc) {
+    MatF E = MatF::Zero(m, nc);
+    for (int c = 0; c < nc; ++c) E(c0 + c, c) = 1.0f;
+    llt.solveInPlace(E);
+    C.middleCols(c0, nc) = -static_cast<float>(delta) * E;
+    for (int c = 0; c < nc; ++c) C(c0 + c, c0 + c) += 1.0f;
+  });
+  return 0;
+}
+
 // C_S = I - delta (R_SS + delta I)^{-1} over the working rows S (rows[0..nrows-1]), R = U diag(lam) U'.
 // S = the whole block: U diag(lam / (lam + delta)) U'. Otherwise two exact routes, the cheaper one by
 // min(|S|, k):
@@ -118,38 +139,8 @@ int build_C(const float* U, int ld_m, int k, const float* lambda, double delta, 
     const MatF UL = US * lam.asDiagonal();
     MatF Rw(m, m);
     by_columns(m, T, [&](int c0, int nc) { Rw.middleCols(c0, nc).noalias() = UL * US.middleRows(c0, nc).transpose(); });
-    Rw.diagonal().array() += static_cast<float>(delta);
-    Eigen::LLT<MatF> llt(Rw);
-    if (llt.info() != Eigen::Success) { set_err(err, "Cholesky of R_SS + delta I failed"); return 1; }
-    by_columns(m, T, [&](int c0, int nc) {
-      MatF E = MatF::Zero(m, nc);
-      for (int c = 0; c < nc; ++c) E(c0 + c, c) = 1.0f;
-      llt.solveInPlace(E);
-      C.middleCols(c0, nc) = -static_cast<float>(delta) * E;
-      for (int c = 0; c < nc; ++c) C(c0 + c, c0 + c) += 1.0f;
-    });
+    return build_C_chainD(Rw.data(), m, delta, Cout, threads, err);
   }
-  return 0;
-}
-
-// Route D of a window over >= 2 blocks of a run (impute_ld_chainD.h): copy of the direct branch of build_C, from a dense R
-// (m x m, column-major; delta is added to its diagonal in place): Cholesky of R + delta I, then the solve by column slices,
-// C = I - delta (R + delta I)^{-1}.
-int build_C_chainD(float* R, int m, double delta, float* Cout, int threads, char* err) {
-  const int T = threads > 0 ? threads : 1;
-  if (m <= 0) { set_err(err, "no working rows"); return 1; }
-  if (!(delta > 0)) { set_err(err, "delta must be > 0"); return 1; }
-  MapM Rw(R, m, m), C(Cout, m, m);
-  Rw.diagonal().array() += static_cast<float>(delta);
-  Eigen::LLT<MatF> llt(Rw);
-  if (llt.info() != Eigen::Success) { set_err(err, "Cholesky of R_SS + delta I failed"); return 1; }
-  by_columns(m, T, [&](int c0, int nc) {
-    MatF E = MatF::Zero(m, nc);
-    for (int c = 0; c < nc; ++c) E(c0 + c, c) = 1.0f;
-    llt.solveInPlace(E);
-    C.middleCols(c0, nc) = -static_cast<float>(delta) * E;
-    for (int c = 0; c < nc; ++c) C(c0 + c, c0 + c) += 1.0f;
-  });
   return 0;
 }
 

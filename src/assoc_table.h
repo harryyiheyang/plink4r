@@ -1,5 +1,5 @@
 // The result tables of gwas() and gxe(): the names of their columns after CHR, BP, A1, A2, and the numbers of a row,
-// the same for every model. A row's numbers follow A1Freq and N, which the scan writes (scan_text.h).
+// the same for every model. A row's numbers follow A1Freq and N, which the scan writes (ResultText, variant_text.h).
 #ifndef PLINK4R_ASSOC_TABLE_H
 #define PLINK4R_ASSOC_TABLE_H
 #include <cmath>

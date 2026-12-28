@@ -21,6 +21,7 @@
 #include <numeric>
 #include <vector>
 #include "covariates.h"
+#include "dense_ops.h"
 #include "kin_sparse.h"
 
 // time, status: n follow-up times and event indicators 0 / 1; X: n x p with the intercept as its first column.
@@ -38,8 +39,7 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
   int p = X.ncol();
   const std::size_t N = n;
   if (X.nrow() != n || status.size() != n || p < 1) Rcpp::stop("time / status / X do not match");
-  for (int i = 0; i < n; ++i)
-    if (X(i, 0) != 1.0) Rcpp::stop("the first column of X must be the intercept");
+  plink4r::require_intercept(X);
   // samples in decreasing time; an event time is a run of equal times with at least one event
   std::vector<int> ord(n), gend;  // gend: last position of every event time
   std::vector<double> gd;         // its number of events
@@ -54,9 +54,8 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
   }
   const int ng = static_cast<int>(gend.size());
   if (ng < 1) Rcpp::stop("no event");
-  Rcpp::XPtr<plink4r::KinNull> null(new plink4r::KinNull, true);
+  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n);  // no related sample
   plink4r::KinNull& M = *null;
-  M.init(plink4r::build_kin(n, nullptr, nullptr, nullptr, 0, 1.0));  // no related sample
 
   const double* Xp = X.begin();
   std::vector<double> Xc, eta(N, 0.0), we(N), jump(ng), sw(N), yt(N), ys(N), Xs(N * p);
@@ -87,22 +86,12 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
       yt[i] = eta[i] + (status[i] - m) / m;
       ys[i] = sw[i] * yt[i];
     }
-    for (int c = 0; c < p; ++c) {
-      const double* x = Xp + c * N;
-      double* xs = &Xs[c * N];
-      for (std::size_t i = 0; i < N; ++i) xs[i] = sw[i] * x[i];
-    }
+    plink4r::scale_rows(Xp, sw.data(), N, p, Xs.data());
     M.set_data(Xs.data(), ys.data(), p);
   };
 
   // aliased columns (the weights are positive, so the rank is that of X)
-  working();
-  const std::vector<int> keep = M.independent(rank_tol);
-  if (static_cast<int>(keep.size()) < p) {
-    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
-    p = static_cast<int>(keep.size());
-    working();
-  }
+  const std::vector<int> keep = plink4r::drop_aliased(M, Xp, p, Xc, rank_tol, working);
   if (n <= p) Rcpp::stop("more covariates than samples");
 
   // scoring to the partial-likelihood fit; the fit, eta and working data are left at it

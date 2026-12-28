@@ -21,6 +21,12 @@ inline void subtract_combination(double* z, const double* V, const double* m, in
   }
 }
 
+// out = diag(s) X, X n x p.
+inline void scale_rows(const double* X, const double* s, std::size_t n, int p, double* out) {
+  for (int c = 0; c < p; ++c)
+    for (std::size_t i = 0; i < n; ++i) out[c * n + i] = s[i] * X[c * n + i];
+}
+
 // A (S x S) = Z' diag(w) Z, Z n x S; w: nullptr for 1.
 inline void weighted_cross(const double* Z, const double* w, int n, int S, double* A) {
   for (int j = 0; j < S; ++j)

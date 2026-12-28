@@ -39,24 +39,6 @@ inline unsigned int dosage_grid(std::uint16_t v) {
   return (static_cast<unsigned int>(v) * 100u + 8192u) >> 14;
 }
 
-// OpenMP thread number inside a parallel region (0 without OpenMP): the package's one copy.
-inline int thread_id() {
-#ifdef _OPENMP
-  return omp_get_thread_num();
-#else
-  return 0;
-#endif
-}
-
-// Size of the current OpenMP team (1 without OpenMP; may be below num_threads(T) when the runtime limits it).
-inline int thread_team() {
-#ifdef _OPENMP
-  return omp_get_num_threads();
-#else
-  return 1;
-#endif
-}
-
 struct PgenHeader {
   plink2::PgenFileInfo info;
   unsigned char* alloc = nullptr;

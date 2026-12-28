@@ -42,6 +42,7 @@
 #include <vector>
 #include "brent.h"
 #include "covariates.h"
+#include "dense_ops.h"
 #include "kin_sparse.h"
 #include "la_dispatch.h"
 
@@ -66,11 +67,10 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
   int pc = X.ncol() - 1;  // covariates
   const std::size_t N = n;
   if (X.nrow() != n || status.size() != n || pc < 0) Rcpp::stop("time / status / X do not match");
-  if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
+  plink4r::require_pairs(ki, kj, kv);
   if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
   if (n_interval < 1) Rcpp::stop("n_interval must be >= 1");
-  for (int i = 0; i < n; ++i)
-    if (X(i, 0) != 1.0) Rcpp::stop("the first column of X must be the intercept");
+  plink4r::require_intercept(X);
 
   // ---- intervals: cuts at quantiles of the event times (linear interpolation of the order statistics); interval
   // j is (cuts[j - 1], cuts[j]], the first from -inf, the last to +inf; an interval without an event is merged
@@ -116,11 +116,8 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     if (ki[e] < 0 || ki[e] >= n || kj[e] < 0 || kj[e] >= n) Rcpp::stop("kinship pair out of range");
     kvs[e] = kv[e] * std::sqrt(static_cast<double>(nint[ki[e]]) * nint[kj[e]]);
   }
-  Rcpp::XPtr<plink4r::KinNull> null(new plink4r::KinNull, true);
+  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kvs.data(), ki.size(), 1.0);
   plink4r::KinNull& M = *null;
-  try {
-    M.init(plink4r::build_kin(n, ki.begin(), kj.begin(), kvs.data(), ki.size(), 1.0));
-  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
   const int nr = M.K.nr;
   const std::vector<int>& rel = M.K.rel;
 
@@ -128,7 +125,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
   const plink4r::LaFns& LA = plink4r::la();
   const double* Xp = X.begin() + N;  // the covariates, n x pc
   int P = J + pc;
-  std::vector<double> Xc, par(P, 0.0), xb(N), Wm(N * J, 0.0), Zm(N * J, 0.0), Wp(N), WZp(N), Xs, tt(nr);
+  std::vector<double> Xc, par(P, 0.0), xb(N), Wm(N * J, 0.0), Zm(N * J, 0.0), Wp(N), sWp(N), WZp(N), Xs, tt(nr);
   for (int j = 0; j < J; ++j) {  // start: the life table without covariates
     const double rate = std::min(1.0 - 1e-6, nev[j] / nrisk[j]);
     par[j] = std::log(-std::log1p(-rate));
@@ -165,11 +162,8 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     G(P, P) = zz;
     if (pc > 0) {
       Xs.resize(N * pc);
-      for (int c = 0; c < pc; ++c) {
-        const double* x = Xp + c * N;
-        double* xs = &Xs[c * N];
-        for (std::size_t i = 0; i < N; ++i) xs[i] = std::sqrt(Wp[i]) * x[i];
-      }
+      for (std::size_t i = 0; i < N; ++i) sWp[i] = std::sqrt(Wp[i]);
+      plink4r::scale_rows(Xp, sWp.data(), N, pc, Xs.data());
       LA.dgemm_tn(Wm.data(), n, J, n, Xp, pc, n, G.data() + static_cast<std::size_t>(J) * P1, P1, 0);
       LA.dgemm_tn(Xs.data(), n, pc, n, Xs.data(), pc, n, G.data() + static_cast<std::size_t>(J) * P1 + J, P1, 0);
       LA.dgemm_tn(Xp, n, pc, n, WZp.data(), 1, n, G.data() + static_cast<std::size_t>(P) * P1 + J, P1, 0);

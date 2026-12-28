@@ -43,27 +43,18 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
   int p = X.ncol();
   const std::size_t N = n;
   if (X.nrow() != n || p < 1) Rcpp::stop("y / X do not match");
-  if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
+  plink4r::require_pairs(ki, kj, kv);
   if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
-  for (int i = 0; i < n; ++i)
-    if (X(i, 0) != 1.0) Rcpp::stop("the first column of X must be the intercept");
+  plink4r::require_intercept(X);
   const std::vector<double> yv(y.begin(), y.end());
   plink4r::Transformation h_y(yv, order, tail);
 
-  Rcpp::XPtr<plink4r::KinNull> null(new plink4r::KinNull, true);
+  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
   plink4r::KinNull& F = *null;
-  try {
-    F.init(plink4r::build_kin(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag));
-  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
   const double* Xp = X.begin();
-  F.set_data(Xp, yv.data(), p);
-  const std::vector<int> keep = F.independent(rank_tol);
   std::vector<double> Xc;
-  if (static_cast<int>(keep.size()) < p) {
-    Xp = plink4r::take_columns(Xp, N, p, keep, Xc);
-    p = static_cast<int>(keep.size());
-    F.set_data(Xp, yv.data(), p);
-  }
+  const std::vector<int> keep =
+      plink4r::drop_aliased(F, Xp, p, Xc, rank_tol, [&]() { F.set_data(Xp, yv.data(), p); });
   if (n <= p + M) Rcpp::stop("more parameters than samples");
 
   // Z = [V | Ct]

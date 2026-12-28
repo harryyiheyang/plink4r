@@ -3,26 +3,46 @@
 #define PLINK4R_COVARIATES_H
 #include <RcppEigen.h>
 #include <algorithm>
+#include <cmath>
 #include <vector>
+#include "identified.h"
 
 namespace plink4r {
 
-constexpr double kRankTol = 1.4901161193847656e-08;  // sqrt(DBL_EPSILON), as mgcv: singular values, relative to the largest
+constexpr double kRankTol = 1.4901161193847656e-08;  // sqrt(DBL_EPSILON): what must be left of a column, as a length
 
 struct Basis {
   int k = 0;              // rank
   std::vector<double> V;  // n x k, orthonormal
 };
 
-// An orthonormal basis of the columns of A (thin SVD; singular values below kRankTol x the largest dropped).
-inline Basis column_basis(const Eigen::MatrixXd& A) {
-  const Eigen::BDCSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeThinU);
-  const Eigen::VectorXd& sig = svd.singularValues();
+// An orthonormal basis of the columns of A: every column is scaled to length 1, so the unit a covariate is measured in
+// plays no part, then the QR decomposition, column by column (Gram-Schmidt, twice), without the columns of which the
+// earlier ones leave at most kRankTol.
+inline Basis column_basis(Eigen::MatrixXd A) {
   Basis b;
-  while (b.k < sig.size() && sig[b.k] > 0 && sig[b.k] >= kRankTol * sig[0]) ++b.k;
+  Eigen::VectorXd a;
+  for (Eigen::Index j = 0; j < A.cols(); ++j) {
+    const double len = A.col(j).norm();
+    if (!(len > 0)) continue;
+    a = A.col(j) / len;
+    for (int pass = 0; pass < 2 && b.k > 0; ++pass) {
+      const Eigen::VectorXd m = A.leftCols(b.k).transpose() * a;
+      a.noalias() -= A.leftCols(b.k) * m;
+    }
+    const double left = a.squaredNorm();
+    if (aliased(left, 1.0, kRankTol * kRankTol)) continue;
+    A.col(b.k++) = a / std::sqrt(left);
+  }
   if (b.k == 0) Rcpp::stop("The covariate matrix is zero.");
-  b.V.assign(svd.matrixU().data(), svd.matrixU().data() + static_cast<std::size_t>(A.rows()) * b.k);
+  b.V.assign(A.data(), A.data() + static_cast<std::size_t>(A.rows()) * b.k);
   return b;
+}
+
+// The models that have their own intercept expect it as the first column of X.
+inline void require_intercept(const Rcpp::NumericMatrix& X) {
+  for (int i = 0; i < X.nrow(); ++i)
+    if (X(i, 0) != 1.0) Rcpp::stop("the first column of X must be the intercept");
 }
 
 // The columns keep (0-based) of X (n rows): X itself when they are all its p columns, else a copy held by `store`.

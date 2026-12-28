@@ -14,17 +14,12 @@
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-#include "eigen_bin.h"
+#include "eigen_walk.h"
 #include "la_dispatch.h"
 #include "quad_match.h"
 #include "resources.h"
@@ -35,22 +30,8 @@ const char* cw_method_name(int code) {
   switch (code) { case 1: return "missing"; case 2: return "eigen"; case 3: return "typed"; default: return "none"; }
 }
 
-void cw_header(const std::string& path, int& m, int& k) {
-  m = 0; k = 0;
-  std::ifstream in(path.c_str(), std::ios::binary);
-  int32_t h[2] = {0, 0};
-  if (in.read(reinterpret_cast<char*>(h), sizeof(h))) { m = h[0]; k = h[1]; }
-}
-
 std::vector<int> iv(const Rcpp::IntegerVector& x) { return std::vector<int>(x.begin(), x.end()); }
 std::vector<std::string> sv(const Rcpp::CharacterVector& x) { return Rcpp::as<std::vector<std::string>>(x); }
-
-struct BlockJob {
-  int block = 0;
-  std::string file;
-  std::vector<int> prow;  // panel rows of the block
-  double cost = 0;
-};
 
 }  // namespace
 
@@ -147,91 +128,71 @@ Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p
   for (int i = 0; i < blocks.size(); ++i) bfile[blocks[i]] = Rcpp::as<std::string>(files[i]);
   std::map<int, std::vector<int>> rows_of;
   for (int r = 0; r < np; ++r) rows_of[p_block[r]].push_back(r);
-  std::vector<BlockJob> jobs;
+  std::vector<int> job_block;
+  std::vector<std::string> job_file;
+  std::vector<std::vector<int>> job_rows;  // panel rows of the block
   for (auto& kv : rows_of) {
     bool move = false;
     for (int r : kv.second) if (p2w[r] >= 0 && p2t[r] < 0) { move = true; break; }
     if (!move) continue;
     const auto f = bfile.find(kv.first);
     if (f == bfile.end()) Rcpp::stop("no eigen.bin given for block %d", kv.first);
-    BlockJob b;
-    b.block = kv.first; b.file = f->second; b.prow = kv.second;
-    int m, k;
-    cw_header(b.file, m, k);
-    const double M = m, K = k;
-    b.cost = M * K * K;
-    jobs.push_back(std::move(b));
+    job_block.push_back(kv.first); job_file.push_back(f->second); job_rows.push_back(kv.second);
   }
-  const int nb = static_cast<int>(jobs.size());
-  std::vector<int> order(nb);
-  for (int i = 0; i < nb; ++i) order[i] = i;
-  std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return jobs[a].cost > jobs[b].cost; });
+  const int nb = static_cast<int>(job_block.size());
   const plink4r::LaFns& LA = plink4r::la();
-  std::vector<std::string> err(nb), meth(nb);
+  std::vector<std::string> meth(nb);
   std::vector<int> mm(nb), kk(nb), nobs(nb), nmiss(nb), nmw(nb);
-  std::vector<double> sec(nb);
   std::vector<std::vector<double>> lost(nb, std::vector<double>(q)), lost0(nb, std::vector<double>(q)),
       total(nb, std::vector<double>(q));
   std::vector<std::vector<std::pair<int, std::vector<double>>>> add(nb);  // (target row, delta on its allele scale)
   std::vector<char> has_obs(nb, 0);
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 1) num_threads(T)
-#endif
-  for (int o = 0; o < nb; ++o) {
-    const int i = order[o];
-    const BlockJob& b = jobs[i];
-    const auto t0 = std::chrono::steady_clock::now();
-    try {
-      const plink4r::EigenBlock ld = plink4r::read_eigen_block(b.file, thresh);
-      mm[i] = ld.m; kk[i] = ld.k;
-      std::vector<int> row_at(ld.m, -1);  // eigen row -> panel row
-      for (int r : b.prow) {
-        const int x = pidx[r];
-        if (x < 0 || x >= ld.m) throw std::runtime_error("panel Index outside the block");
-        row_at[x] = r;
-      }
-      std::vector<int> obs, miss;
-      for (int x = 0; x < ld.m; ++x) (row_at[x] >= 0 && p2t[row_at[x]] >= 0 && p2w[row_at[x]] < 0 ? obs : miss).push_back(x);
-      const int no = static_cast<int>(obs.size()), nm = static_cast<int>(miss.size());
-      std::vector<double> B(static_cast<std::size_t>(nm) * q, 0.0), Bk(static_cast<std::size_t>(nm) * q, 0.0);
-      int nw_m = 0;
-      for (int a = 0; a < nm; ++a) {
-        const int r = row_at[miss[a]];
-        if (r < 0 || p2w[r] < 0) continue;
-        const bool kept = p2t[r] >= 0;
-        if (!kept) ++nw_m;
-        std::vector<double>& dst = kept ? Bk : B;
-        const double f = p2ws[r] * sd_of(r);
-        for (int c = 0; c < q; ++c) dst[static_cast<std::size_t>(c) * nm + a] = f * w_at(p2w[r], c);
-      }
-      nobs[i] = no; nmiss[i] = nm; nmw[i] = nw_m; has_obs[i] = no > 0;
-      std::vector<double> D(static_cast<std::size_t>(no) * q, 0.0);
-      char e[256] = {0};
-      const int code = LA.cond_weight_block(ld.U.data(), ld.m, ld.k, ld.lambda.data(), obs.data(), no, miss.data(), nm,
-                                            B.data(), Bk.data(), q, delta, slice, D.data(), lost[i].data(), lost0[i].data(),
-                                            total[i].data(), e);
-      if (code < 0) throw std::runtime_error(e);
-      meth[i] = cw_method_name(code);
-      for (int a = 0; a < no; ++a) {
-        const int r = row_at[obs[a]];
-        const double sd = sd_of(r);
-        if (sd <= 0) continue;
-        std::vector<double> v(q);
-        for (int c = 0; c < q; ++c) v[c] = p2ts[r] * D[static_cast<std::size_t>(c) * no + a] / sd;
-        add[i].emplace_back(p2t[r], std::move(v));
-      }
-    } catch (const std::exception& ex) {
-      err[i] = ex.what();
+  const auto cost = [](int, int m, int k) { return static_cast<double>(m) * k * k; };
+  const auto step = [&](int i, const plink4r::EigenBlock& ld) {
+    mm[i] = ld.m; kk[i] = ld.k;
+    std::vector<int> row_at(ld.m, -1);  // eigen row -> panel row
+    for (int r : job_rows[i]) {
+      const int x = pidx[r];
+      if (x < 0 || x >= ld.m) throw std::runtime_error("panel Index outside the block");
+      row_at[x] = r;
     }
-    sec[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-  }
-  for (int i = 0; i < nb; ++i)
-    if (!err[i].empty()) Rcpp::stop("block %d: %s", jobs[i].block, err[i].c_str());
+    std::vector<int> obs, miss;
+    for (int x = 0; x < ld.m; ++x) (row_at[x] >= 0 && p2t[row_at[x]] >= 0 && p2w[row_at[x]] < 0 ? obs : miss).push_back(x);
+    const int no = static_cast<int>(obs.size()), nm = static_cast<int>(miss.size());
+    std::vector<double> B(static_cast<std::size_t>(nm) * q, 0.0), Bk(static_cast<std::size_t>(nm) * q, 0.0);
+    int nw_m = 0;
+    for (int a = 0; a < nm; ++a) {
+      const int r = row_at[miss[a]];
+      if (r < 0 || p2w[r] < 0) continue;
+      const bool kept = p2t[r] >= 0;
+      if (!kept) ++nw_m;
+      std::vector<double>& dst = kept ? Bk : B;
+      const double f = p2ws[r] * sd_of(r);
+      for (int c = 0; c < q; ++c) dst[static_cast<std::size_t>(c) * nm + a] = f * w_at(p2w[r], c);
+    }
+    nobs[i] = no; nmiss[i] = nm; nmw[i] = nw_m; has_obs[i] = no > 0;
+    std::vector<double> D(static_cast<std::size_t>(no) * q, 0.0);
+    char e[256] = {0};
+    const int code = LA.cond_weight_block(ld.U.data(), ld.m, ld.k, ld.lambda.data(), obs.data(), no, miss.data(), nm,
+                                          B.data(), Bk.data(), q, delta, slice, D.data(), lost[i].data(), lost0[i].data(),
+                                          total[i].data(), e);
+    if (code < 0) throw std::runtime_error(e);
+    meth[i] = cw_method_name(code);
+    for (int a = 0; a < no; ++a) {
+      const int r = row_at[obs[a]];
+      const double sd = sd_of(r);
+      if (sd <= 0) continue;
+      std::vector<double> v(q);
+      for (int c = 0; c < q; ++c) v[c] = p2ts[r] * D[static_cast<std::size_t>(c) * no + a] / sd;
+      add[i].emplace_back(p2t[r], std::move(v));
+    }
+  };
+  const std::vector<double> sec = plink4r::eigen_walk(job_file, job_block, thresh, T, cost, step);
   // 3. delta on the target rows; status of the moved weights
   for (int i = 0; i < nb; ++i) {
     for (const auto& tv : add[i])
       for (int c = 0; c < q; ++c) dlt(tv.first, c) += tv.second[c];
-    for (int r : jobs[i].prow)
+    for (int r : job_rows[i])
       if (p2w[r] >= 0 && p2t[r] < 0)
         wstat[p2w[r]] = sd_of(r) <= 0 ? "no_freq" : (has_obs[i] ? "moved" : "no_target_in_block");
   }
@@ -241,7 +202,7 @@ Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p
   Rcpp::IntegerVector lb(nb);
   Rcpp::NumericMatrix KP(nb, q), KD(nb, q);
   for (int i = 0; i < nb; ++i) {
-    lb[i] = jobs[i].block;
+    lb[i] = job_block[i];
     for (int c = 0; c < q; ++c) {
       KP(i, c) = total[i][c] > 0 ? 1 - lost[i][c] / total[i][c] : NA_REAL;
       KD(i, c) = total[i][c] > 0 ? 1 - lost0[i][c] / total[i][c] : NA_REAL;

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <vector>
 #include "geno_table.h"
+#include "hap_store.h"
 #include "pgen_reader.h"
 #include "resources.h"
 
@@ -55,11 +56,11 @@ Rcpp::List geno_haplotype_cpp(SEXP file, const Rcpp::IntegerVector& variants, co
     int nu = 0, nm = 0;
     for (std::ptrdiff_t i = 0; i < n; ++i) {
       const int r = rows[i];
-      const unsigned char st = hp.state[r];
-      if (st == PgenFile::kPhased) { c1[i] = hp.h1[r] == a; c2[i] = hp.h2[r] == a; }
-      else if (st == PgenFile::kNoCall) { c1[i] = NA_INTEGER; c2[i] = NA_INTEGER; ++nm; }
-      else if (hp.h1[r] != a && hp.h2[r] != a) { c1[i] = 0; c2[i] = 0; }
-      else { c1[i] = NA_INTEGER; c2[i] = NA_INTEGER; ++nu; }
+      bool x1, x2;
+      const int st = plink4r::hap_call(hp.state[r], hp.h1[r], hp.h2[r], a, x1, x2);
+      c1[i] = st == 0 ? x1 : NA_INTEGER;
+      c2[i] = st == 0 ? x2 : NA_INTEGER;
+      nu += st == 1; nm += st == 2;
     }
     unph[j] = nu;
     miss[j] = nm;

@@ -57,9 +57,6 @@ namespace ik {
 using Eigen::MatrixXf;
 using Eigen::VectorXf;
 
-inline int tid() { return thread_id(); }
-
-inline int team() { return thread_team(); }
 }  // namespace ik
 
 // ---- LD of one block: C, the scaled columns a_lj and A_j, the anchor mean / sd per row.
@@ -278,7 +275,7 @@ inline Stage1Result impute_stage1(const ImputeLD& L, const PersonPlanes& P, doub
 #pragma omp parallel num_threads(T)
 #endif
       {
-        const int th = ik::tid(), nt = ik::team();  // split by the team actually granted, not by T
+        const int th = thread_id(), nt = thread_team();  // split by the team actually granted, not by T
         const int i0 = static_cast<int>(static_cast<long long>(nb) * th / nt), i1 = static_cast<int>(static_cast<long long>(nb) * (th + 1) / nt);
         int* c = &tcnt[static_cast<std::size_t>(th) * m];
         for (int i = i0; i < i1; ++i) for (int l : Mi[i]) ++c[l];
@@ -376,7 +373,7 @@ inline Stage1Result impute_stage1(const ImputeLD& L, const PersonPlanes& P, doub
 #pragma omp parallel num_threads(T)
 #endif
     {
-      const int th = ik::tid();
+      const int th = thread_id();
       std::vector<float> sbuf;  // this thread's S_i when gathered
 #ifdef _OPENMP
 #pragma omp for schedule(dynamic, 32)
