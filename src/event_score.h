@@ -28,7 +28,8 @@ struct EventCarriers {
   std::vector<double> z, w, mu, gt;    // of each: centred genotype, weight, mean, gt
   Eigen::MatrixXd M, A;                // Q'Z (k x S); Z'WZ - M'M (S x S)
   double var = 0;                      // of u
-  double n0 = 0, g0 = 0, mu0 = 0, rest = 0;  // the samples that are not carriers, as in cgf_binomial.h
+  double w0 = 0, n0 = 0, mu0 = 0;      // the samples that are not carriers: their sum of w, and as in cgf_binomial.h
+  double g0 = 0, rest = 0;
 };
 
 class EventScore {
@@ -77,7 +78,19 @@ class EventScore {
     }
     const int m = static_cast<int>(C.id.size());
     C.w.resize(m); C.mu.resize(m); C.gt.resize(m);
-    for (int c = 0; c < m; ++c) { C.mu[c] = N_->mu[C.id[c]]; C.w[c] = N_->event_variance(C.mu[c]); }
+    double mu0 = mu_sum_;
+    C.w0 = EWE_(0, 0);
+    for (int c = 0; c < m; ++c) {
+      C.mu[c] = N_->mu[C.id[c]];
+      C.w[c] = N_->event_variance(C.mu[c]);
+      C.w0 -= C.w[c];
+      mu0 -= C.mu[c];
+    }
+    C.n0 = 0;
+    if (m < N_->n && C.w0 > 0 && mu0 > 0) {
+      C.mu0 = mu0 / (N_->n - m);
+      C.n0 = C.w0 / N_->event_variance(C.mu0);
+    }
     if (M) {
       C.M = Eigen::Map<const Eigen::MatrixXd>(M, k_, S_);
       C.A = Eigen::Map<const Eigen::MatrixXd>(A, S_, S_);
@@ -115,19 +128,14 @@ class EventScore {
     for (int c = 0; c < m; ++c) C.gt[c] -= Ma.dot(Vt_.col(C.id[c]));
     C.var = a.dot(C.A * a);
     // V has the intercept, so sum w gt = 0 over all samples
-    double carried = 0, wg = 0, w0 = EWE_(0, 0), mu0 = mu_sum_;
+    double carried = 0, wg = 0;
     for (int c = 0; c < m; ++c) {
       carried += C.w[c] * C.gt[c] * C.gt[c];
       wg += C.w[c] * C.gt[c];
-      w0 -= C.w[c];
-      mu0 -= C.mu[c];
     }
-    C.n0 = 0;
-    if (m < N_->n && w0 > 0 && mu0 > 0) {
-      C.g0 = -wg / w0;
-      C.mu0 = mu0 / (N_->n - m);
-      C.n0 = w0 / N_->event_variance(C.mu0);
-      carried += w0 * C.g0 * C.g0;
+    if (C.n0 > 0) {
+      C.g0 = -wg / C.w0;
+      carried += C.w0 * C.g0 * C.g0;
     }
     C.rest = std::max(0.0, C.var - carried);
   }
@@ -144,12 +152,31 @@ class EventScore {
     return std::isfinite(s) && s > 0 ? s : std::fabs(z);
   }
 
-  // The coefficient of a logistic model whose one-step estimate is `step`, held by an anchor of c samples (anchor.h; c < 0:
-  // the square root of the number of cases). Without an anchor (c = 0), and in the Cox model, `step`.
-  double beta(const EventCarriers& C, double step, double c) const {
-    if (c == 0 || N_->events != NullModel::kBinary || !(C.var > 0)) return step;
-    return anchored_beta(AnchoredScore{C.gt.data(), C.mu.data(), static_cast<int>(C.id.size()), C.n0, C.g0, C.mu0, C.rest,
-                                       C.var, c < 0 ? std::sqrt(mu_sum_) : c}, step);
+  // The coefficients of the first S1 columns of Z in a logistic model, whose one-step estimates are `step`, held together by
+  // an anchor of c samples each (anchor.h; c < 0: the square root of the number of cases). Without an anchor (c = 0), and in
+  // the Cox model, `step`.
+  Eigen::VectorXd beta(const EventCarriers& C, const Eigen::VectorXd& step, double c) const {
+    if (c == 0 || N_->events != NullModel::kBinary) return step;
+    const int m = static_cast<int>(C.id.size()), S1 = static_cast<int>(step.size());
+    const std::size_t n = N_->n;
+    AnchoredModel F;
+    F.c = c < 0 ? std::sqrt(mu_sum_) : c;
+    F.A = C.A.topLeftCorner(S1, S1);
+    F.n0 = C.n0;
+    F.mu.assign(C.mu.begin(), C.mu.end());
+    F.mu.push_back(C.n0 > 0 ? C.mu0 : 0.5);
+    F.G.setZero(S1, m + 1);
+    Eigen::MatrixXd Gw(S1, m);
+    for (int i = 0; i < m; ++i) {
+      for (int j = 0; j < S1; ++j) F.G(j, i) = C.z[i] * E_[j * n + C.id[i]];
+      F.G.col(i).noalias() -= C.M.leftCols(S1).transpose() * Vt_.col(C.id[i]);
+      Gw.col(i) = std::sqrt(C.w[i]) * F.G.col(i);
+      if (C.n0 > 0) F.G.col(m) -= C.w[i] / C.w0 * F.G.col(i);
+    }
+    F.rest = F.A;
+    F.rest.noalias() -= Gw * Gw.transpose();
+    if (C.n0 > 0) F.rest.noalias() -= C.w0 * F.G.col(m) * F.G.col(m).transpose();
+    return F.solve(step);
   }
 
  private:

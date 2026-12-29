@@ -70,22 +70,28 @@ class NullScores {
   // The degrees of freedom of the t distribution of a coefficient of that model (infinite: normal).
   double df(int S1) const { return N_.df - S1; }
 
-  // The coefficients of fit() as they are written: beta and its standard error, that with the P value of the saddlepoint
-  // approximation where it applies: beta is then the anchored one, and |beta| / se the |z| of that P value. V and the tests of several coefficients
-  // stay those of the normal approximation. S1: as fit().
+  // The coefficients of fit() as they are written: beta and its standard error. Where the saddlepoint approximation applies,
+  // beta is that of the anchored model, which has all S1 terms, and |beta| / se the |z| of the P value of the
+  // approximation. V and the tests of several coefficients stay those of the normal approximation. S1: as fit().
   struct Written { double beta, se; };
   void write(NullBlock& W, int s, int S1, const CoefFit& f, Written* out) const {
+    std::vector<double> z(S1, 0.0);  // |z| of the coefficients that take the approximation
+    bool any = false;
     for (int j = 0; j < S1; ++j) {
       out[j] = {f.beta[j], std::sqrt(f.V(j, j))};
-      const double z = f.beta[j] / out[j].se;
-      if (!(std::fabs(z) >= z_spa_)) continue;
+      const double zj = f.beta[j] / out[j].se;
+      if (!(std::fabs(zj) >= z_spa_)) continue;
       if (W.carriers.slot != s) events_.load(W, s, N_.related ? nullptr : L.M(W.c1(s)), W.info(s), W.carriers);
       Eigen::VectorXd a = Eigen::VectorXd::Zero(L.S);
       a.head(S1) = f.V.col(j) / f.V(j, j);  // the score of coefficient j given the others is a' c, its variance 1 / V_jj
       events_.direct(W.carriers, a);
-      out[j].beta = events_.beta(W.carriers, f.beta[j], anchor_);
-      out[j].se = std::fabs(out[j].beta) / events_.tail_z(W.carriers, z);
+      z[j] = events_.tail_z(W.carriers, zj);
+      any = true;
     }
+    if (!any) return;
+    const Eigen::VectorXd b = events_.beta(W.carriers, f.beta.head(S1), anchor_);
+    for (int j = 0; j < S1; ++j)
+      if (z[j] > 0) out[j] = {b[j], std::fabs(b[j]) / z[j]};
   }
 
   // One worker per thread, and the variants per thread that fit the memory budget (scan_block_size).

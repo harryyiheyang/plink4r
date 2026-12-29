@@ -100,9 +100,10 @@ gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FA
 #' its logarithm (`log(y) ~ ...`) or raise `order`.
 #'
 #' Logistic and Cox models with few cases: the saddlepoint approximation and the anchor as in [gwas()], for the marginal
-#' effect, `BETA_G` and every interaction, each by itself, and so for `P_INT` of one exposure term. `P_JOINT`, and `P_INT` of
-#' several terms, stay chi-square tests, which are too small far out when there are few cases. Where the carriers of a
-#' rare variant are all cases, the interaction still is a step from the null model and its size is not to be read.
+#' effect, `BETA_G` and every interaction, and so for `P_INT` of one exposure term. The anchor holds `BETA_G` and the
+#' interactions together, in one model; those whose normal P value is at most `spa_p` are written from it. Where the
+#' carriers of a rare variant are all cases or hold none, such an interaction can have the other sign than its score.
+#' `P_JOINT`, and `P_INT` of several terms, stay chi-square tests, which are too small far out when there are few cases.
 #'
 #' Common variants, as [gwas()]: use variants with a minor allele frequency above 0.01.
 #'

@@ -25,15 +25,19 @@ struct BinomialCgf {
     return c;
   }
 
- private:
   // log E exp(a (y - mi))
   static double log_mean(double a, double mi) {
     return a > 0 ? a * (1.0 - mi) + std::log(mi + (1.0 - mi) * std::exp(-a)) : std::log1p(mi * std::expm1(a)) - a * mi;
   }
-  // p: the mean of y under the distribution tilted by a = t g
+  // the mean of y under its distribution tilted by a: logit p = logit mi + a
+  static double tilted_mean(double a, double mi) {
+    const double e = std::exp(-std::fabs(a));
+    return a > 0 ? mi / (mi + (1.0 - mi) * e) : mi * e / (1.0 - mi + mi * e);
+  }
+
+ private:
   static void add(Slope& c, double t, double gi, double mi, double times) {
-    const double a = t * gi, e = std::exp(-std::fabs(a));
-    const double p = a > 0 ? mi / (mi + (1.0 - mi) * e) : mi * e / (1.0 - mi + mi * e);
+    const double p = tilted_mean(t * gi, mi);
     c.K1 += times * gi * (p - mi);
     c.K2 += times * gi * gi * p * (1.0 - p);
   }
