@@ -19,6 +19,7 @@ License: GPL (>= 3)
 Encoding: UTF-8
 Imports: data.table, arrow, Rcpp, stats, utils
 Suggests: mgcv, survival, tram, mlt, basefun
+Copyright: See the file inst/COPYRIGHTS for the third-party code in src/core.
 LinkingTo: Rcpp, RcppEigen
 NeedsCompilation: yes
 SystemRequirements: GNU make

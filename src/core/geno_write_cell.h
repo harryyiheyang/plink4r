@@ -13,11 +13,11 @@
 
 namespace plink4r {
 
-// Column j of the view into x (n values): as stored; when write_fill is false the cells missing in the file are NaN.
-inline void geno_write_column(const GenoView& v, std::size_t j, bool write_fill, double* x) {
-  geno_column(v, j, x);
+// Column j of g into x (n values): as stored; when write_fill is false the cells missing in the file are NaN.
+inline void geno_write_column(const geno_store::Geno& g, std::size_t j, bool write_fill, double* x) {
+  geno_column(g, j, x);
   if (!write_fill)
-    for (std::uint32_t i : geno_missing_rows(v, j)) x[i] = std::numeric_limits<double>::quiet_NaN();
+    for (std::uint32_t i : geno_missing_rows(g, j)) x[i] = std::numeric_limits<double>::quiet_NaN();
 }
 
 // Hard call of a value x under threshold t: k = round(x) within 0..2 when |x - k| <= t (plink2

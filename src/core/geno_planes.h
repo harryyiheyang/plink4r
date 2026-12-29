@@ -26,7 +26,8 @@ inline int popcount64(u64 x) { return __builtin_popcountll(x); }
 
 // Marks a function whose loops are popcounts: with GCC on x86-64 ELF it is built twice and the copy with the popcnt
 // instruction is chosen at load time when the CPU has it (R's default flags target x86-64 without popcnt, where
-// __builtin_popcountll is a library call). Elsewhere it is a plain function.
+// __builtin_popcountll is a library call). Elsewhere it is a plain function. It stands at the definition only: a caller in
+// another file that saw it would choose between copies that are local to the defining file.
 #if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__ELF__)
 #define PLINK4R_POPCNT __attribute__((target_clones("popcnt", "default")))
 #else

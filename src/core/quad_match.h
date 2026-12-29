@@ -1,4 +1,4 @@
-// Matching of variant tables by the quadruple (chromosome code, position, A1, A2), free of Rcpp types.
+// Matching of variant tables by the quadruple (chromosome code, position, A1, A2), on plain C++ types.
 //
 // A query row matches a reference row with the same chromosome code (R/chr.R) and position whose allele pair is
 // the same (sign +1: the query counts the reference's A1) or, for a SNV only (variant_class.h), swapped (sign -1); a

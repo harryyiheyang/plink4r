@@ -16,10 +16,19 @@ LA_OBJECTS = core/la_generic.o
 LA_DEFS =
 endif
 
-OBJECTS = RcppExports.o gwas_stream.o gxe_stream.o null_from_fit.o reml_tau_gaussian.o reml_tau_binomial.o reml_tau_cox.o cox_null.o bernstein_null.o reml_tau_bernstein.o variant_class.o geno_store.o geno_prod.o geno_edit.o geno_access.o geno_api.o geno_construct.o geno_table.o haplotype.o hap.o genotype_fill_ld.o genotype_fill_chainD.o genotype_fill_chainL.o geno_write_bed.o geno_write_pgen.o geno_write_vcf.o ld_block_k.o sumstat_impute.o weight_condition.o xqtl_stream.o sumstat_flip.o sumstat_flip_impute.o $(LA_OBJECTS) $(PGENLIB_OBJECTS) $(NMATH_OBJECTS)
+# The core (core/: C++ without R) and its R shell (r_*.cpp: conversions only).
+CORE_OBJECTS = core/bernstein_null.o core/cox_null.o core/geno_access.o core/geno_construct.o core/geno_edit.o \
+  core/geno_prod.o core/geno_store.o core/geno_table.o core/geno_write_bed.o core/geno_write_pgen.o \
+  core/geno_write_vcf.o core/genotype_fill_chainD.o core/genotype_fill_chainL.o core/genotype_fill_ld.o \
+  core/gwas_stream.o core/gxe_stream.o core/haplotype.o core/ld_block_k.o core/null_from_fit.o \
+  core/reml_tau_bernstein.o core/reml_tau_binomial.o core/reml_tau_cox.o core/reml_tau_gaussian.o \
+  core/sumstat_flip.o core/sumstat_flip_impute.o core/sumstat_impute.o core/weight_condition.o \
+  core/xqtl_stream.o
+R_OBJECTS = RcppExports.o r_api.o r_geno.o r_hap.o r_ld.o r_null.o r_scan.o r_write.o
+OBJECTS = $(R_OBJECTS) $(CORE_OBJECTS) $(LA_OBJECTS) $(PGENLIB_OBJECTS) $(NMATH_OBJECTS)
 # EIGEN_DONT_PARALLELIZE: Eigen never starts threads of its own; all parallelism is the outer OpenMP over the
 # `threads` argument of each function (no setNbThreads, no global thread setting).
-PKG_CPPFLAGS = -DNO_UNALIGNED -DPGENLIB_NOPRINT -DEIGEN_DONT_PARALLELIZE -Icore -Icore/pgenlib -I. $(LA_DEFS)
+PKG_CPPFLAGS = -DNO_UNALIGNED -DPGENLIB_NOPRINT -DEIGEN_DONT_PARALLELIZE -Icore -Icore/pgenlib $(LA_DEFS)
 PKG_CXXFLAGS = $(SHLIB_OPENMP_CXXFLAGS) -Wno-ignored-attributes
 # Windows (MinGW): the stack is not 32-byte aligned, so spilled AVX2 registers must use unaligned moves.
 ifeq ($(OS),Windows_NT)

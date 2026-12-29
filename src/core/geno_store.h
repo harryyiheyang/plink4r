@@ -1,5 +1,5 @@
 // geno_store.h: the in-memory geno object shared by geno_store.cpp (create / encode), geno_prod.cpp (products),
-// geno_edit.cpp (take / merge / fill / grid), geno_access.cpp (access for other units) and geno_api.cpp (C API).
+// geno_edit.cpp (take / merge / fill / grid), geno_construct.cpp (from a matrix) and geno_access.cpp (access for other units).
 //
 // geno: a PLINK BED / PGEN genotype matrix held in memory as X = H + D with
 // the products SuSiE-style fine-mapping needs: X'X by exact popcount plus the
@@ -11,14 +11,14 @@
 //   - dosage PGEN: dosage - H, the file's 1/16384 dosage taken to the nearest 0.01 (PI 2026-11-18: the
 //     precision of imputed dosages) and H that value rounded;
 //   - every input: the fill of a missing entry, f - H with H = round(f). At open f is the variant's lower
-//     median (hard calls, D = 0) or its observed mean dosage (dosage PGEN, to 0.01); geno_fill_cpp writes any
+//     median (hard calls, D = 0) or its observed mean dosage (dosage PGEN, to 0.01); geno_fill writes any
 //     other f, quantized to the variant's unit.
 // Values are A1 (BED) / ALT (PGEN) dosages as in BEDMatrix. Centering and
 // scaling are applied inside the products (prod_*) from mu and sd of the stored X.
 // The rows of the cells that were missing in the file are kept per variant
 // (M, ascending); a missing cell stores its current fill as H + D like any
-// other cell. geno_fill_cpp rewrites those cells (the one fill routine),
-// geno_take_cpp copies rows / columns with an optional exact flip x -> 2 - x.
+// other cell. geno_fill rewrites those cells (the one fill routine),
+// geno_take copies rows / columns with an optional exact flip x -> 2 - x.
 
 #ifndef PLINK4R_GENO_STORE_H
 #define PLINK4R_GENO_STORE_H
@@ -27,17 +27,25 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <vector>
 #include "geno_planes.h"
+#include "geno_table.h"
+#include "missing.h"
 #include "pgen_reader.h"
 #include "resources.h"
+#include "view.h"
 
 namespace geno_store {
 
 using namespace geno_planes;
 
+using plink4r::kMissingInt;
+using plink4r::MatrixView;
+using plink4r::missing_real;
 using plink4r::PgenFile;
 using plink4r::resolve_threads;
+using plink4r::View;
 
 constexpr std::size_t kGroup = 64;          // variants per read group
 constexpr std::size_t kDBlock = 8;          // mask words per prefix count (512 rows)
@@ -185,13 +193,38 @@ void decode_rows(const Geno& g, std::size_t j, std::size_t r0, std::size_t R, T*
 
 // ---- Defined in geno_store.cpp: the store's column statistics.
 // G.s[j] = sum h and G.v[j] = n sum h^2 - (sum h)^2 from the planes.
-PLINK4R_POPCNT void plane_stats(Geno& g, std::size_t j);
+void plane_stats(Geno& g, std::size_t j);
 void init_geno(Geno& g, std::size_t n, std::size_t p);
 // mu[j] and sd[j] (n - 1) of X = H + D from the plane and D sums.
 void col_stats(Geno& g, std::size_t j);
 void finish_stats(Geno& g);
 // Sum of the stored values of column j over its observed (not missing) cells (in the column's unit of allele counts).
-PLINK4R_POPCNT double obs_sum_col(const Geno& g, std::size_t j);
+double obs_sum_col(const Geno& g, std::size_t j);
+// Bytes held by H (2-bit planes) and by D (masks, int16 values, prefix counts, per-variant headers and the three
+// column sums).
+double bytes_h(const Geno& g);
+double bytes_d(const Geno& g);
+
+// ---- Defined in geno_store.cpp: an object from an opened file. variants: 0-based variants of its table, the columns;
+// samples: 0-based file rows, the rows.
+std::unique_ptr<Geno> geno_open_bed(const plink4r::GenoTable& gt, const View<int>& variants, const View<int>& samples, int threads);
+std::unique_ptr<Geno> geno_open_pgen(const plink4r::GenoTable& gt, const View<int>& variants, const View<int>& samples, int threads);
+std::unique_ptr<Geno> geno_open_vcf(const plink4r::GenoTable& gt, const View<int>& variants, const View<int>& samples, int threads);
+
+// ---- Defined in geno_construct.cpp: an object from a matrix. M: n x k counts of A1 (NaN = missing; the caller keeps them
+// in [0, 2]); t: hard-call threshold of the records (plink2 --hard-call-threshold).
+std::unique_ptr<Geno> geno_construct(const MatrixView<double>& M, double t, int threads);
+
+// ---- Defined in geno_edit.cpp: new or rewritten objects from existing ones (described there).
+std::unique_ptr<Geno> geno_take(const Geno& a, const View<int>& rows, const View<int>& cols, const View<int>& flip, int threads);
+std::unique_ptr<Geno> geno_merge(const std::vector<const Geno*>& a, const MatrixView<int>& cols, const MatrixView<int>& rows,
+                                 double* uncovered, int threads);
+void geno_fill(Geno& g, bool use_mean, const View<double>& af, const View<double>& fill_const, const View<int>& cols,
+               const View<int>& cell_ptr, const View<int>& cell_i, const View<double>& cell_g, int threads);
+void geno_grid(Geno& g, int threads);
+// The missing cells of every column, in column order: count of them, then 0-based row and the value the cell holds now.
+std::size_t geno_miss_count(const Geno& g);
+void geno_miss(const Geno& g, int* ptr, int* row, double* value);
 
 // ---- Defined in geno_prod.cpp: the products into caller buffers (column-major), scale as X$scale.
 bool on_grid(const Geno& g);
@@ -202,6 +235,10 @@ void prod_block(const Geno& g, bool scale, const int* rows, std::size_t nr, cons
                 int threads);
 void prod_xtwx(const Geno& g, bool scale, const double* w, double* out, int threads);
 void prod_xtwx_bin(const Geno& g, bool scale, const double* w, double* out, double* w_bin, int threads);
+// out (n x k) = M B for B (p x k), M the n x p indicator of the cells that were missing in the file.
+void prod_miss_mx(const Geno& g, const double* B, std::size_t k, double* out, int threads);
+// out (pa x pb) = cor(A, B) of the columns of two objects over the same samples (b = nullptr: B = A).
+void prod_cor(const Geno& a, const Geno* b, double* out, int threads);
 bool all_finite(const double* x, std::size_t n);
 
 }  // namespace geno_store

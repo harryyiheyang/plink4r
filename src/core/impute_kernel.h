@@ -1,4 +1,4 @@
-// Core of the eigen.bin LD imputation of missing cells (hard calls and dosages), free of Rcpp types. Its one entry
+// Core of the eigen.bin LD imputation of missing cells (hard calls and dosages), on plain C++ types. Its one entry
 // point is the LD fill of genotype_fill (genotype_fill_ld.cpp: writes the filled cells into a geno object).
 //
 // Working rows S: the panel rows of the block (or window) that are also columns of the geno object (the

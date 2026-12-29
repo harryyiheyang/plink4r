@@ -5,7 +5,7 @@
 // compiled four times by src/Makevars (generic flags, -mavx2 -mfma, AVX-512, and AVX-512 with VNNI), each copy with
 // PLINK4R_LA_ISA set and with the Eigen namespace renamed to Eigen_<isa> (and that of i16.hpp, gcorreml, to
 // gcorreml_<isa>), so that the copies of every Eigen template are distinct symbols and the linker never mixes them
-// (no ODR clash between ISA copies). Only Eigen and plain arrays are used here (no std containers, no Rcpp): nothing
+// (no ODR clash between ISA copies). Only Eigen and plain arrays are used here (no std containers): nothing
 // in this file is an inline function shared with the rest of the package.
 #ifndef PLINK4R_LA_ISA
 #error "PLINK4R_LA_ISA must be defined (generic, avx2, avx512 or avx512vnni)"

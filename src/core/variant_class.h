@@ -1,4 +1,4 @@
-// The class of a variant by its two alleles, free of Rcpp types: SNV or nonSNV.
+// The class of a variant by its two alleles, on plain C++ types: SNV or nonSNV.
 //
 // A variant (chromosome, position, A1, A2) is a SNV when A1 and A2 are each one base A, C, G or T (either case);
 // every other variant is a nonSNV: an insertion or deletion in any coding (TC/T, I/D, -/C), a substitution of

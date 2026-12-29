@@ -7,8 +7,8 @@
 #                       Index (0-based eigen row inside the block)
 #   ldminfo.bed         one header line, then row N = block N: chr, start, end (a block holds the SNPs with
 #                       start <= position < end), then any further columns
-#   block<N>.eigen.bin  the eigen factor of the LD of block N (src/eigen_bin.h)
-#   H_<t-1>_<t>.bin     optional: the cross-block LD of consecutive blocks t - 1, t (src/ld_cross_bin.h). Blocks joined by
+#   block<N>.eigen.bin  the eigen factor of the LD of block N (src/core/eigen_bin.h)
+#   H_<t-1>_<t>.bin     optional: the cross-block LD of consecutive blocks t - 1, t (src/core/ld_cross_bin.h). Blocks joined by
 #                       these files form a run (.ld_runs); blocks of different runs are independent. Read by
 #                       genotype_fill() when a window spans several blocks of a run
 # A user's file need not share the panel's allele order, IDs or build: .ld_align() matches every panel SNP to
