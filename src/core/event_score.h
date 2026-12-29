@@ -9,7 +9,7 @@
 // 2017, has all of the group normal; that misses its skewness when the variant is common.)
 #ifndef PLINK4R_EVENT_SCORE_H
 #define PLINK4R_EVENT_SCORE_H
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
 #include <vector>

@@ -12,7 +12,6 @@
 #ifndef PLINK4R_VARIANT_TEXT_H
 #define PLINK4R_VARIANT_TEXT_H
 
-#include <Rcpp.h>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -21,6 +20,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "host.h"
 
 namespace plink4r {
 
@@ -29,7 +29,7 @@ class TextLines {
  public:
   explicit TextLines(const std::string& path) : path_(path), buf_(std::size_t(1) << 22) {
     f_ = std::fopen(path.c_str(), "rb");
-    if (!f_) Rcpp::stop("Cannot open " + path);
+    if (!f_) plink4r::stop("Cannot open " + path);
   }
   ~TextLines() { if (f_) std::fclose(f_); }
   TextLines(const TextLines&) = delete;
@@ -59,7 +59,7 @@ class TextLines {
     pos_ = 0; end_ = keep;
     const std::size_t got = std::fread(buf_.data() + end_, 1, buf_.size() - end_, f_);
     if (got == 0) {
-      if (std::ferror(f_)) Rcpp::stop("Read error in " + path_);
+      if (std::ferror(f_)) plink4r::stop("Read error in " + path_);
       eof_ = true;
     }
     end_ += got;
@@ -83,7 +83,7 @@ class VariantLines {
       if (len >= 6 && std::memcmp(s, "#CHROM", 6) == 0) return;
       break;
     }
-    Rcpp::stop("No #CHROM line before the variants of " + path);
+    plink4r::stop("No #CHROM line before the variants of " + path);
   }
   const std::string& path() const { return in_.path(); }
   bool next(const char*& s, std::size_t& len) { return in_.next(s, len); }
@@ -234,7 +234,7 @@ inline VariantTable read_variant_table(const std::string& path, bool bim) {
   while (in.next(s, len)) {
     if (len == 0) continue;
     if (!variant_fields(s, len, bim, f))
-      Rcpp::stop("Line %.0f of the variants of %s has fewer than %d fields.", static_cast<double>(t.lines() + 1),
+      plink4r::stop("Line %.0f of the variants of %s has fewer than %d fields.", static_cast<double>(t.lines() + 1),
                  path.c_str(), bim ? 6 : 5);
     t.add(f, bim);
   }
@@ -286,13 +286,13 @@ inline SampleTable read_sample_table(const std::string& path, bool fam) {
         if (name == "#IID" || name == "IID") { if (iid_col < 0) iid_col = static_cast<int>(c); }
         else if (name == "#FID" || name == "FID") { if (fid_col < 0) fid_col = static_cast<int>(c); }
       }
-      if (iid_col < 0) Rcpp::stop(path + " has no IID column");
+      if (iid_col < 0) plink4r::stop(path + " has no IID column");
       header = false;
       continue;
     }
     split(tabs);
     if (static_cast<int>(tok.size()) <= std::max(iid_col, fid_col))
-      Rcpp::stop("Line %.0f of the samples of %s has too few fields.", static_cast<double>(t.size() + 1), path.c_str());
+      plink4r::stop("Line %.0f of the samples of %s has too few fields.", static_cast<double>(t.size() + 1), path.c_str());
     t.iid.emplace_back(tok[iid_col].first, tok[iid_col].second);
     if (fid_col >= 0) t.fid.emplace_back(tok[fid_col].first, tok[fid_col].second); else t.fid.emplace_back("0");
   }
@@ -322,7 +322,7 @@ class ResultText {
   ResultText(const VariantTable& variants, const std::string& out_path, const std::vector<std::string>& statistics)
       : vt_(variants), n_stat_(static_cast<int>(statistics.size())), out_path_(out_path) {
     out_ = std::fopen(out_path.c_str(), "wb");
-    if (!out_) Rcpp::stop("Cannot write " + out_path);
+    if (!out_) plink4r::stop("Cannot write " + out_path);
     std::setvbuf(out_, nullptr, _IOFBF, std::size_t(1) << 22);
     std::string h = "CHR\tBP\tA1\tA2";
     for (const std::string& s : statistics) { h += '\t'; h += s; }
@@ -351,14 +351,14 @@ class ResultText {
   void finish() {
     const bool bad = std::fclose(out_) != 0;
     out_ = nullptr;
-    if (bad) { std::remove(out_path_.c_str()); Rcpp::stop("Write error in " + out_path_); }
+    if (bad) { std::remove(out_path_.c_str()); plink4r::stop("Write error in " + out_path_); }
   }
   double bytes() const { return bytes_; }
 
  private:
   void put(const std::string& s) {
     if (s.empty()) return;
-    if (std::fwrite(s.data(), 1, s.size(), out_) != s.size()) Rcpp::stop("Write error in " + out_path_);
+    if (std::fwrite(s.data(), 1, s.size(), out_) != s.size()) plink4r::stop("Write error in " + out_path_);
     bytes_ += static_cast<double>(s.size());
   }
   const VariantTable& vt_;

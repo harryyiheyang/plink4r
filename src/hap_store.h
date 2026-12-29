@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "host.h"
 #include "geno_table.h"
 #include "hap_kernel.h"
 #include "pgen_reader.h"
@@ -76,7 +77,7 @@ inline HapStore hap_build(const GenoTable& gt, const int* vars, std::ptrdiff_t p
     }
     S.n_unphased[j] = nu; S.n_missing[j] = nm;
   }
-  if (failed >= 0) Rcpp::stop(pf.failure(static_cast<std::size_t>(failed)));
+  if (failed >= 0) plink4r::stop(pf.failure(static_cast<std::size_t>(failed)));
   return S;
 }
 

@@ -16,6 +16,7 @@
 #include <Rcpp.h>
 #include <cstdint>
 #include <vector>
+#include "host.h"
 #include "geno_table.h"
 #include "hap_store.h"
 #include "pgen_reader.h"
@@ -65,7 +66,7 @@ Rcpp::List geno_haplotype_cpp(SEXP file, const Rcpp::IntegerVector& variants, co
     unph[j] = nu;
     miss[j] = nm;
   }
-  if (failed >= 0) Rcpp::stop(pf.failure(static_cast<std::size_t>(failed)));
+  if (failed >= 0) plink4r::stop(pf.failure(static_cast<std::size_t>(failed)));
   return Rcpp::List::create(Rcpp::Named("h1") = h1, Rcpp::Named("h2") = h2,
                             Rcpp::Named("n_unphased") = n_unphased, Rcpp::Named("n_missing") = n_missing);
 }

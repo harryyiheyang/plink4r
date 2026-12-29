@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "geno_write_cell.h"
 #include "resources.h"
 
@@ -18,13 +19,13 @@ Rcpp::List geno_write_bed_cpp(SEXP ptr, std::string path, double t, Rcpp::Logica
   const plink4r::GenoView v = plink4r::geno_view(ptr);
   const std::size_t n = v.n, p = v.p, sb = (n + 3) / 4;
   threads = plink4r::resolve_threads(threads);
-  if (static_cast<std::size_t>(write_fill.size()) != p) Rcpp::stop("write_fill needs one entry per column.");
-  if (t < 0) Rcpp::stop("a BED file takes hard calls: give the hard-call threshold.");
-  if (block < 1) Rcpp::stop("block must be at least 1.");
+  if (static_cast<std::size_t>(write_fill.size()) != p) plink4r::stop("write_fill needs one entry per column.");
+  if (t < 0) plink4r::stop("a BED file takes hard calls: give the hard-call threshold.");
+  if (block < 1) plink4r::stop("block must be at least 1.");
   std::vector<char> wf(p);
   for (std::size_t j = 0; j < p; ++j) wf[j] = write_fill[j] == TRUE;
   std::FILE* f = std::fopen(path.c_str(), "wb");
-  if (!f) Rcpp::stop("cannot open " + path + " for writing.");
+  if (!f) plink4r::stop("cannot open " + path + " for writing.");
   bool ok = std::fwrite("\x6c\x1b\x01", 1, 3, f) == 3;
   static const unsigned char kBedCode[4] = {3u, 2u, 0u, 1u};  // A1 count 0 / 1 / 2 / missing -> 11 / 10 / 00 / 01
   Rcpp::NumericVector nm_call(p);
@@ -52,10 +53,10 @@ Rcpp::List geno_write_bed_cpp(SEXP ptr, std::string path, double t, Rcpp::Logica
       }
     }
     for (std::size_t b = 0; b < nb && ok; ++b) ok = std::fwrite(rec[b].data(), 1, rec[b].size(), f) == rec[b].size();
-    Rcpp::checkUserInterrupt();
+    plink4r::check_interrupt();
   }
   if (std::fclose(f) != 0) ok = false;
-  if (!ok) Rcpp::stop("write error in " + path + ".");
+  if (!ok) plink4r::stop("write error in " + path + ".");
   for (std::size_t j = 0; j < p; ++j) nm_call[j] = c_call[j];
   return Rcpp::List::create(Rcpp::Named("n_miss_call") = nm_call);
 }

@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "geno_table.h"
 #include "pgen_reader.h"
 #include "vcf_file.h"
@@ -182,7 +183,7 @@ inline int scan_block_size(int block, double mem_gb, double shared, double per_t
   if (b <= 0) {
     const double room = budget / T - per_thread;
     if (room < per_var)
-      Rcpp::stop("mem_gb = %.2f is too small: about %.2f GB are needed for %d samples and %d threads.", mem_gb,
+      plink4r::stop("mem_gb = %.2f is too small: about %.2f GB are needed for %d samples and %d threads.", mem_gb,
                  (shared + T * (per_thread + per_var) + 268435456.0) / 0.95 / GiB, ns, T);
     b = static_cast<int>(std::min<double>(kScanBlockMax, std::floor(room / per_var)));
   }

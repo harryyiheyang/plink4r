@@ -9,6 +9,7 @@
 #include <RcppEigen.h>
 #include <cmath>
 #include <vector>
+#include "host.h"
 #include "brent.h"
 #include "covariates.h"
 #include "null_object.h"
@@ -30,16 +31,16 @@ Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
                                  double s2_fit, bool proj) {
   const int n = y.size();
   int p = X.ncol();
-  if (X.nrow() != n) Rcpp::stop("y / X do not match");
+  if (X.nrow() != n) plink4r::stop("y / X do not match");
   plink4r::require_pairs(ki, kj, kv);
-  if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
+  if (!(h_max > 0 && h_max < 1)) plink4r::stop("h_max must lie in (0, 1)");
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
   plink4r::NullModel& N = *null;
   const double* Xp = X.begin();
   std::vector<double> Xc;
   const std::vector<int> keep =
       plink4r::drop_aliased(N, Xp, p, Xc, rank_tol, Vp, s2_fit, [&]() { N.set_data(Xp, y.begin(), p); });
-  if (n <= p) Rcpp::stop("more covariates than samples");
+  if (n <= p) plink4r::stop("more covariates than samples");
   const double big = 1e300;
   const double h_top = N.h_bound(h_max, tol);  // H(h) is positive definite on [0, h_top]
   const double df = static_cast<double>(n - p + N.rank_S);
@@ -48,11 +49,11 @@ Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
     return N.logdet + N.logdet_xox + df * std::log(N.quad);
   };
   const double f0 = m2l(0.0);
-  if (f0 >= big) Rcpp::stop("the null model without kinship cannot be fitted");
+  if (f0 >= big) plink4r::stop("the null model without kinship cannot be fitted");
   plink4r::BrentResult br = plink4r::brent_min(m2l, 0.0, h_top, tol, tol * 1e-2, max_eval);
   double h = br.x, fh = br.fx;
   if (!(fh < f0)) { h = 0.0; fh = f0; }
-  if (!N.solve(h)) Rcpp::stop("V is not positive definite at the estimate");
+  if (!N.solve(h)) plink4r::stop("V is not positive definite at the estimate");
   const double s2 = N.quad / df;
   if (proj) {
     N.project(Xp, y.begin(), nullptr, 1.0 / std::sqrt(s2));

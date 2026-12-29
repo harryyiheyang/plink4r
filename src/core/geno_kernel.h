@@ -5,7 +5,6 @@
 #ifndef PLINK4R_GENO_KERNEL_H
 #define PLINK4R_GENO_KERNEL_H
 
-#include <Rcpp.h>
 #include <algorithm>
 #include <array>
 #include <cmath>

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "geno_write_cell.h"
 #include "resources.h"
 
@@ -103,17 +104,17 @@ Rcpp::List geno_write_vcf_cpp(SEXP ptr, std::string path, double t, bool dosage,
   const std::size_t n = v.n, p = v.p;
   threads = plink4r::resolve_threads(threads);
   const bool gt = t >= 0;
-  if (static_cast<std::size_t>(write_fill.size()) != p) Rcpp::stop("write_fill needs one entry per column.");
-  if (static_cast<std::size_t>(line_start.size()) != p) Rcpp::stop("line_start needs one entry per column.");
-  if (!gt && !dosage) Rcpp::stop("nothing to write: no hard calls and no dosages.");
-  if (ds_digits < 1 || ds_digits > 9) Rcpp::stop("ds_digits must be 1 to 9.");
-  if (block < 1) Rcpp::stop("block must be at least 1.");
+  if (static_cast<std::size_t>(write_fill.size()) != p) plink4r::stop("write_fill needs one entry per column.");
+  if (static_cast<std::size_t>(line_start.size()) != p) plink4r::stop("line_start needs one entry per column.");
+  if (!gt && !dosage) plink4r::stop("nothing to write: no hard calls and no dosages.");
+  if (ds_digits < 1 || ds_digits > 9) plink4r::stop("ds_digits must be 1 to 9.");
+  if (block < 1) plink4r::stop("block must be at least 1.");
   std::vector<char> wf(p);
   for (std::size_t j = 0; j < p; ++j) wf[j] = write_fill[j] == TRUE;
   std::vector<std::string> ls(p);
   for (std::size_t j = 0; j < p; ++j) ls[j] = Rcpp::as<std::string>(line_start[j]);
   std::FILE* f = std::fopen(path.c_str(), "wb");
-  if (!f) Rcpp::stop("cannot open " + path + " for writing.");
+  if (!f) plink4r::stop("cannot open " + path + " for writing.");
   bool ok = true;
   auto put = [&](const std::string& s) {
     if (ok && !s.empty() && std::fwrite(s.data(), 1, s.size(), f) != s.size()) ok = false;
@@ -122,7 +123,7 @@ Rcpp::List geno_write_vcf_cpp(SEXP ptr, std::string path, double t, bool dosage,
     std::string h;
     if (!bgzf_append(header.data(), header.size(), level, h)) {
       std::fclose(f);
-      Rcpp::stop("zlib failed on the VCF header.");
+      plink4r::stop("zlib failed on the VCF header.");
     }
     put(h);
   }
@@ -183,14 +184,14 @@ Rcpp::List geno_write_vcf_cpp(SEXP ptr, std::string path, double t, bool dosage,
     }
     if (bad) {
       std::fclose(f);
-      Rcpp::stop("zlib failed on a VCF record.");
+      plink4r::stop("zlib failed on a VCF record.");
     }
     for (std::size_t b = 0; b < nb; ++b) put(rec[b]);
-    Rcpp::checkUserInterrupt();
+    plink4r::check_interrupt();
   }
   put(std::string(reinterpret_cast<const char*>(kBgzfEof), sizeof kBgzfEof));
   if (std::fclose(f) != 0) ok = false;
-  if (!ok) Rcpp::stop("write error in " + path + ".");
+  if (!ok) plink4r::stop("write error in " + path + ".");
   for (std::size_t j = 0; j < p; ++j) {
     if (gt) nm_call[j] = c_call[j];
     if (dosage) nm_dos[j] = c_dos[j];

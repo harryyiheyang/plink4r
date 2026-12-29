@@ -16,6 +16,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "assoc_table.h"
 #include "null_scores.h"
 #include "resources.h"
@@ -32,10 +33,10 @@ Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const int S = E.ncol() + 1;
-  if (E.nrow() != sample_idx.size()) Rcpp::stop("the null model does not match the samples");
-  if (n_exp < 1 || n_exp > S - 1) Rcpp::stop("n_exp out of range");
+  if (E.nrow() != sample_idx.size()) plink4r::stop("the null model does not match the samples");
+  if (n_exp < 1 || n_exp > S - 1) plink4r::stop("n_exp out of range");
   const Rcpp::List dn = E.attr("dimnames");
-  if (dn.size() != 2 || Rf_isNull(dn[1])) Rcpp::stop("E has no column names");
+  if (dn.size() != 2 || Rf_isNull(dn[1])) plink4r::stop("E has no column names");
   const plink4r::NullScores scores(plink4r::given_null(null, sample_idx.size()), E.begin(), S, robust, rank_tol, spa_p, anchor);
   plink4r::ScanFile F(plink4r::geno_table(file), sample_idx, T);
   std::vector<plink4r::NullBlock> wk = scores.workers(F, T, mem_gb, block);

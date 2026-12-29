@@ -4,6 +4,7 @@
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <vector>
+#include "host.h"
 #include "impute_kernel.h"
 #include "impute_fill.h"
 
@@ -23,8 +24,8 @@ void genotype_fill_ld_cpp(SEXP ptr, Rcpp::IntegerVector var_idx, const std::stri
   const std::vector<int> rw(rows.begin(), rows.end());
   const int m = static_cast<int>(rw.size());
   if (var_idx.size() != m || af.size() != m || sign.size() != m || keep_row.size() != m)
-    Rcpp::stop("rows / var_idx / af / sign / keep_row differ in length");
-  for (int r : rw) if (r < 0 || r >= eb.m) Rcpp::stop("rows out of range of %s", eigen_file);
+    plink4r::stop("rows / var_idx / af / sign / keep_row differ in length");
+  for (int r : rw) if (r < 0 || r >= eb.m) plink4r::stop("rows out of range of %s", eigen_file);
   const std::vector<int> sg(sign.begin(), sign.end()), vi(var_idx.begin(), var_idx.end());
   const std::vector<double> afv(af.begin(), af.end());
   std::vector<char> kr(m, 0);

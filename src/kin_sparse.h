@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
+#include "host.h"
 #include "covariates.h"
 #include "la_dispatch.h"
 
@@ -222,7 +223,7 @@ struct KinGls {
 };
 
 inline void require_pairs(const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv) {
-  if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
+  if (ki.size() != kj.size() || ki.size() != kv.size()) plink4r::stop("kinship triplets do not match");
 }
 
 // Leaves the aliased columns out of X (n x p; `store` holds the copy, p its columns). set() gives N the scaled data of
@@ -233,7 +234,7 @@ std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<d
                               const Rcpp::NumericMatrix& Vp, double s2, Set set) {
   set();
   if (Vp.nrow() > 0) {
-    if (Vp.nrow() != p || Vp.ncol() != p) Rcpp::stop("Vp does not match X");
+    if (Vp.nrow() != p || Vp.ncol() != p) plink4r::stop("Vp does not match X");
     N.set_penalty(Eigen::Map<const Eigen::MatrixXd>(Vp.begin(), p, p), s2);
     std::vector<int> all(p);
     for (int a = 0; a < p; ++a) all[a] = a;

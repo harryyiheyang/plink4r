@@ -9,7 +9,7 @@
 // this with 1/2 in the place of mu0_i and c = 1, which pulls towards a risk of one half and raises the number of cases.)
 #ifndef PLINK4R_ANCHOR_H
 #define PLINK4R_ANCHOR_H
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <cmath>
 #include <vector>
 

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "bernstein_project.h"
 #include "covariates.h"
 #include "dense_ops.h"
@@ -38,7 +39,7 @@ plink4r::NullModel::Events events_of(const std::string& family) {
   if (family == "gaussian") return plink4r::NullModel::kNone;
   if (family == "binomial") return plink4r::NullModel::kBinary;
   if (family == "cox") return plink4r::NullModel::kCount;
-  Rcpp::stop("unknown family");
+  plink4r::stop("unknown family");
 }
 
 // X' r = 0 to rounding, where the fit stopped at its own tolerance.
@@ -66,7 +67,7 @@ Rcpp::List null_unpenalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::Numeri
   const std::size_t N = n;
   const plink4r::NullModel::Events events = events_of(family);
   const bool linear = events == plink4r::NullModel::kNone;
-  if (resid.size() != n || (!linear && mu.size() != n)) Rcpp::stop("X / resid / mu do not match");
+  if (resid.size() != n || (!linear && mu.size() != n)) plink4r::stop("X / resid / mu do not match");
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);
   plink4r::NullModel& M = *null;
   if (!linear) set_events(M, events, mu, mu_min);
@@ -76,7 +77,7 @@ Rcpp::List null_unpenalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::Numeri
   Eigen::MatrixXd A(n, X.ncol());
   plink4r::scale_rows(X.begin(), sw.data(), N, X.ncol(), A.data());
   plink4r::Basis B = plink4r::column_basis(std::move(A));
-  if (n <= B.k) Rcpp::stop("more covariates than samples");
+  if (n <= B.k) plink4r::stop("more covariates than samples");
   for (double& s : sw) s = 1.0 / s;
   plink4r::scale_rows(B.V.data(), sw.data(), N, B.k, B.V.data());
   M.set_unrelated(std::move(B.V), om, resid.begin());
@@ -100,8 +101,8 @@ Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericM
   const plink4r::NullModel::Events events = events_of(family);
   const bool linear = events == plink4r::NullModel::kNone;
   if (resid.size() != n || (!linear && mu.size() != n) || Vp.nrow() != p || Vp.ncol() != p)
-    Rcpp::stop("X / Vp / resid / mu do not match");
-  if (!(s2 > 0)) Rcpp::stop("the residual variance of the fit is not positive");
+    plink4r::stop("X / Vp / resid / mu do not match");
+  if (!(s2 > 0)) plink4r::stop("the residual variance of the fit is not positive");
   // R = D U L^1/2 from the correlations D^-1 Vp D^-1 = U L U': the units of the columns play no part
   Eigen::MatrixXd C = Eigen::Map<const Eigen::MatrixXd>(Vp.begin(), p, p);
   Eigen::ArrayXd d = C.diagonal().array().max(0.0).sqrt();
@@ -111,7 +112,7 @@ Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericM
   int first = 0;  // eigenvalues in increasing order; those that are rounding errors are left out
   while (first < p && !(es.eigenvalues()[first] > 1e-14 * p)) ++first;
   const int q = p - first;
-  if (q < 1) Rcpp::stop("the covariance of the coefficients is zero");
+  if (q < 1) plink4r::stop("the covariance of the coefficients is zero");
   const Eigen::MatrixXd R = (d / std::sqrt(s2)).matrix().asDiagonal() * es.eigenvectors().rightCols(q) *
                             es.eigenvalues().tail(q).cwiseSqrt().asDiagonal();
   std::vector<double> V(static_cast<std::size_t>(n) * q);
@@ -135,16 +136,16 @@ Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericM
 Rcpp::List null_transformation_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericMatrix& C, const Rcpp::NumericMatrix& D,
                                    const Rcpp::NumericVector& delta) {
   const int n = X.nrow(), q = C.ncol();
-  if (C.nrow() != n || D.nrow() != n || D.ncol() != q || delta.size() != q) Rcpp::stop("X / C / D / delta do not match");
+  if (C.nrow() != n || D.nrow() != n || D.ncol() != q || delta.size() != q) plink4r::stop("X / C / D / delta do not match");
   const Eigen::Map<const Eigen::MatrixXd> Cm(C.begin(), n, q), Dm(D.begin(), n, q);
   const Eigen::Map<const Eigen::VectorXd> d(delta.begin(), q);
   const Eigen::VectorXd h = Cm * d;
   const Eigen::ArrayXd slope = Dm * d;
-  if (!(slope > 0).all()) Rcpp::stop("the transformation of the fit does not increase at every phenotype");
+  if (!(slope > 0).all()) plink4r::stop("the transformation of the fit does not increase at every phenotype");
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);
   plink4r::NullModel& M = *null;
   plink4r::Basis B = plink4r::column_basis(Eigen::Map<const Eigen::MatrixXd>(X.begin(), n, X.ncol()));
-  if (n <= B.k + q) Rcpp::stop("more parameters than samples");
+  if (n <= B.k + q) plink4r::stop("more parameters than samples");
   M.set_unrelated(std::move(B.V), {}, h.data());
   take_out_covariates(M);
   Eigen::MatrixXd Ct = Cm;

@@ -4,10 +4,10 @@
 //   P(U >= u) = 1 - Phi(w + log(v / w) / w).
 #ifndef PLINK4R_SPA_H
 #define PLINK4R_SPA_H
-#include <Rcpp.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "nmath/dist.h"
 #include "increasing_root.h"
 
 namespace plink4r {
@@ -26,7 +26,7 @@ double spa_log_tail(const Cgf& cgf, double u, double var) {
   const double w2 = 2.0 * (r.t * u - cgf.value(r.t));
   if (!(w2 > 1e-8)) return nan;  // u next to the mean: the normal approximation is the better one
   const double w = std::sqrt(w2), v = std::fabs(r.t) * std::sqrt(r.at.K2);
-  return R::pnorm(w + std::log(v / w) / w, 0.0, 1.0, 0, 1);
+  return p4r_pnorm5(w + std::log(v / w) / w, 0.0, 1.0, 0, 1);
 }
 
 // |z| of the normal distribution with the two-sided P of u: P(U >= |u|) + P(U <= -|u|). NaN when a tail fails.
@@ -37,7 +37,7 @@ double spa_z(const Cgf& cgf, double u, double var) {
   const double m = std::max(a, b);
   if (std::isinf(m)) return std::numeric_limits<double>::quiet_NaN();
   const double lp = std::min(0.0, m + std::log1p(std::exp(std::min(a, b) - m)));
-  return -R::qnorm(lp - M_LN2, 0.0, 1.0, 1, 1);
+  return -p4r_qnorm5(lp - M_LN2, 0.0, 1.0, 1, 1);
 }
 
 }  // namespace plink4r

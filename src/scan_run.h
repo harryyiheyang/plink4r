@@ -1,6 +1,7 @@
 // The loop of a scan over the variants of a file: rounds of one block per thread.
 #ifndef PLINK4R_SCAN_RUN_H
 #define PLINK4R_SCAN_RUN_H
+#include "missing.h"
 #include <Rcpp.h>
 #include <algorithm>
 #include <string>
@@ -8,6 +9,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "host.h"
 #include "la_dispatch.h"
 #include "resources.h"
 #include "scan_block.h"
@@ -35,9 +37,9 @@ void scan_rounds(const ScanFile& F, std::vector<Worker>& wk, int b, Before befor
       block(wk[th], th, t, j0, static_cast<int>(std::min<long long>(b, c1 - j0)));
     }
     for (const Worker& W : wk)
-      if (W.failed >= 0) Rcpp::stop(F.failure(W.failed));
+      if (W.failed >= 0) plink4r::stop(F.failure(W.failed));
     after(c0, c1);
-    Rcpp::checkUserInterrupt();
+    plink4r::check_interrupt();
   }
 }
 
@@ -69,7 +71,7 @@ Rcpp::List scan_to_text(ScanFile& F, const std::string& out, const std::vector<s
         compute(W, nb);
         std::vector<double> v(statistics.size() - 1);
         for (int s = 0; s < nb; ++s) {
-          std::fill(v.begin(), v.end(), NA_REAL);
+          std::fill(v.begin(), v.end(), plink4r::missing_real());
           v[0] = W.a1_sum[s] / (2 * W.n_obs[s]);
           if (W.mono[s]) ++W.n_mono;
           else if (!stat(W, s, v.data() + 1)) ++W.n_sing;

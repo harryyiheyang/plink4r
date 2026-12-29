@@ -6,6 +6,7 @@
 #include <cmath>
 #include <numeric>
 #include <vector>
+#include "host.h"
 #include "anchor_fill.h"
 #include "geno_store.h"
 #include "geno_access.h"
@@ -107,14 +108,14 @@ SEXP geno_take_cpp(SEXP ptr, const Rcpp::IntegerVector& rows, const Rcpp::Intege
   Rcpp::XPtr<Geno> a(ptr);
   threads = resolve_threads(threads);
   const std::size_t n0 = a->n, n = rows.size(), p = cols.size();
-  if (flip.size() && static_cast<std::size_t>(flip.size()) != p) Rcpp::stop("flip must have one value per column.");
+  if (flip.size() && static_cast<std::size_t>(flip.size()) != p) plink4r::stop("flip must have one value per column.");
   const std::vector<int> rw(rows.begin(), rows.end()), cl(cols.begin(), cols.end());
   std::vector<char> fl(p, 0);
-  for (int r : rw) if (r < 0 || static_cast<std::size_t>(r) >= n0) Rcpp::stop("rows out of range.");
+  for (int r : rw) if (r < 0 || static_cast<std::size_t>(r) >= n0) plink4r::stop("rows out of range.");
   for (std::size_t c = 0; c < p; ++c) {
-    if (cl[c] < 0 || static_cast<std::size_t>(cl[c]) >= a->p) Rcpp::stop("cols out of range.");
+    if (cl[c] < 0 || static_cast<std::size_t>(cl[c]) >= a->p) plink4r::stop("cols out of range.");
     if (flip.size()) {
-      if (flip[c] == NA_LOGICAL) Rcpp::stop("flip must not be NA.");
+      if (flip[c] == NA_LOGICAL) plink4r::stop("flip must not be NA.");
       fl[c] = flip[c] ? 1 : 0;
     }
   }
@@ -175,7 +176,7 @@ Rcpp::List geno_merge_cpp(Rcpp::List ptrs, const Rcpp::IntegerMatrix& cols, cons
   threads = resolve_threads(threads);
   const std::size_t K = ptrs.size(), p = cols.ncol(), n = rows.ncol();
   if (!K || static_cast<std::size_t>(cols.nrow()) != K || static_cast<std::size_t>(rows.nrow()) != K)
-    Rcpp::stop("cols and rows must have one row per object.");
+    plink4r::stop("cols and rows must have one row per object.");
   const int* cm = cols.begin();
   const int* rm = rows.begin();
   auto col = [cm, K](std::size_t k, std::size_t c) { return cm[k + c * K]; };
@@ -189,7 +190,7 @@ Rcpp::List geno_merge_cpp(Rcpp::List ptrs, const Rcpp::IntegerMatrix& cols, cons
     if (a[k]->n != n) ident[k] = 0;
     for (std::size_t r = 0; r < n; ++r) {
       const int i = row(k, r);
-      if (i >= 0 && static_cast<std::size_t>(i) >= a[k]->n) Rcpp::stop("rows out of range.");
+      if (i >= 0 && static_cast<std::size_t>(i) >= a[k]->n) plink4r::stop("rows out of range.");
       if (i != static_cast<int>(r)) ident[k] = 0;
     }
   }
@@ -199,13 +200,13 @@ Rcpp::List geno_merge_cpp(Rcpp::List ptrs, const Rcpp::IntegerMatrix& cols, cons
     for (std::size_t k = 0; k < K; ++k) {
       const int j = col(k, c);
       if (j < 0) continue;
-      if (static_cast<std::size_t>(j) >= a[k]->p) Rcpp::stop("cols out of range.");
+      if (static_cast<std::size_t>(j) >= a[k]->p) plink4r::stop("cols out of range.");
       const double u = a[k]->D[j].unit;
-      if (!first && u != unit) Rcpp::stop("The objects hold column %d in different units (hard calls / dosages).", static_cast<int>(c) + 1);
+      if (!first && u != unit) plink4r::stop("The objects hold column %d in different units (hard calls / dosages).", static_cast<int>(c) + 1);
       unit = u;
       first = false;
     }
-    if (first) Rcpp::stop("A column comes from no object.");
+    if (first) plink4r::stop("A column comes from no object.");
   }
   Rcpp::XPtr<Geno> g(new Geno, true);
   init_geno(*g, n, p);
@@ -323,10 +324,10 @@ SEXP geno_fill_cpp(SEXP ptr, bool use_mean, const Rcpp::NumericVector& af, const
   if ((af.size() && static_cast<std::size_t>(af.size()) != p) ||
       (fill_const.size() && static_cast<std::size_t>(fill_const.size()) != p) ||
       (cols.size() && static_cast<std::size_t>(cols.size()) != p))
-    Rcpp::stop("af, fill_const and cols must be empty or have one value per variant.");
+    plink4r::stop("af, fill_const and cols must be empty or have one value per variant.");
   if (hcell) {
-    if (static_cast<std::size_t>(cell_ptr.size()) != p + 1) Rcpp::stop("cell_ptr must have p + 1 entries.");
-    if (cell_i.size() != cell_g.size() || cell_ptr[p] != cell_i.size()) Rcpp::stop("cell_i / cell_g do not match cell_ptr.");
+    if (static_cast<std::size_t>(cell_ptr.size()) != p + 1) plink4r::stop("cell_ptr must have p + 1 entries.");
+    if (cell_i.size() != cell_g.size() || cell_ptr[p] != cell_i.size()) plink4r::stop("cell_i / cell_g do not match cell_ptr.");
   }
   std::vector<double> fill_c(p, std::nan(""));
   for (std::size_t j = 0; j < p; ++j) {
@@ -339,9 +340,9 @@ SEXP geno_fill_cpp(SEXP ptr, bool use_mean, const Rcpp::NumericVector& af, const
     fill_c[j] = f;
   }
   for (std::size_t j = 0; j < p; ++j)
-    if (!std::isnan(fill_c[j]) && !fill_value_ok(fill_c[j])) Rcpp::stop("fill values must be finite and within (-2, 4).");
+    if (!std::isnan(fill_c[j]) && !fill_value_ok(fill_c[j])) plink4r::stop("fill values must be finite and within (-2, 4).");
   for (R_xlen_t k = 0; k < cell_g.size(); ++k)
-    if (!fill_value_ok(cell_g[k])) Rcpp::stop("cell fill values must be finite and within (-2, 4).");
+    if (!fill_value_ok(cell_g[k])) plink4r::stop("cell fill values must be finite and within (-2, 4).");
   Rcpp::XPtr<Geno> out = inplace ? src : Rcpp::XPtr<Geno>(new Geno(*src), true);
   Geno& g = *out;
   const double* fc = fill_c.data();
@@ -433,9 +434,9 @@ void geno_write_cells(SEXP ptr, const std::vector<int>& cols, const std::vector<
   threads = resolve_threads(threads);
   const std::size_t m = cols.size();
   if (off.size() != m + 1 || off[m] != rows.size() || rows.size() != vals.size())
-    Rcpp::stop("geno_write_cells: cols / off / rows / vals do not match.");
-  for (int j : cols) if (j < 0 || static_cast<std::size_t>(j) >= g.p) Rcpp::stop("geno_write_cells: column out of range.");
-  for (double v : vals) if (!fill_value_ok(v)) Rcpp::stop("cell fill values must be finite and within (-2, 4).");
+    plink4r::stop("geno_write_cells: cols / off / rows / vals do not match.");
+  for (int j : cols) if (j < 0 || static_cast<std::size_t>(j) >= g.p) plink4r::stop("geno_write_cells: column out of range.");
+  for (double v : vals) if (!fill_value_ok(v)) plink4r::stop("cell fill values must be finite and within (-2, 4).");
   #pragma omp parallel for num_threads(threads) schedule(dynamic, 16)
   for (std::ptrdiff_t cc = 0; cc < static_cast<std::ptrdiff_t>(m); ++cc) {
     const std::size_t c = static_cast<std::size_t>(cc);

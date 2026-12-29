@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "geno_write_cell.h"
 #include "pgen_reader.h"
 #include "pgenlib/pgenlib_write.h"
@@ -48,11 +49,11 @@ Rcpp::List geno_write_pgen_cpp(SEXP ptr, std::string path, double t, bool dosage
   const plink4r::GenoView v = plink4r::geno_view(ptr);
   const std::size_t n = v.n, p = v.p;
   threads = plink4r::resolve_threads(threads);
-  if (static_cast<std::size_t>(write_fill.size()) != p) Rcpp::stop("write_fill needs one entry per column.");
-  if (t < 0) Rcpp::stop("a PGEN file needs the hard-call threshold.");
-  if (block < 1) Rcpp::stop("block must be at least 1.");
-  if (p == 0 || n == 0) Rcpp::stop("nothing to write: the geno object has no variant or no sample.");
-  if (p > plink2::kPglMaxVariantCt || n > plink2::kPglMaxSampleCt) Rcpp::stop("too many variants or samples for one PGEN.");
+  if (static_cast<std::size_t>(write_fill.size()) != p) plink4r::stop("write_fill needs one entry per column.");
+  if (t < 0) plink4r::stop("a PGEN file needs the hard-call threshold.");
+  if (block < 1) plink4r::stop("block must be at least 1.");
+  if (p == 0 || n == 0) plink4r::stop("nothing to write: the geno object has no variant or no sample.");
+  if (p > plink2::kPglMaxVariantCt || n > plink2::kPglMaxSampleCt) plink4r::stop("too many variants or samples for one PGEN.");
   std::vector<char> wf(p);
   for (std::size_t j = 0; j < p; ++j) wf[j] = write_fill[j] == TRUE;
 
@@ -63,9 +64,9 @@ Rcpp::List geno_write_pgen_cpp(SEXP ptr, std::string path, double t, bool dosage
   // nonref flags not stored (REF = the object's A2), as plink2 writes a file whose REF alleles were not checked
   plink2::PglErr e = plink2::SpgwInitPhase1(path.c_str(), nullptr, nullptr, static_cast<uint32_t>(p), static_cast<uint32_t>(n), 2,
                                             plink2::kPgenWriteBackwardSeek, gflags, 0, &W.w, &alloc_cl, &max_vrec_len);
-  if (e != plink2::kPglRetSuccess) Rcpp::stop("pgenlib cannot open " + path + " for writing (error " + std::to_string(static_cast<int>(e)) + ").");
+  if (e != plink2::kPglRetSuccess) plink4r::stop("pgenlib cannot open " + path + " for writing (error " + std::to_string(static_cast<int>(e)) + ").");
   W.open = true;
-  if (!W.alloc.take(alloc_cl * plink2::kCacheline)) Rcpp::stop("out of memory for the PGEN writer.");
+  if (!W.alloc.take(alloc_cl * plink2::kCacheline)) plink4r::stop("out of memory for the PGEN writer.");
   plink2::SpgwInitPhase2(max_vrec_len, &W.w, W.alloc.p);
 
   const uintptr_t geno_bytes = plink2::NypCtToVecCt(n) * plink2::kBytesPerVec;
@@ -75,7 +76,7 @@ Rcpp::List geno_write_pgen_cpp(SEXP ptr, std::string path, double t, bool dosage
   std::vector<PgenRecord> rec(B);
   for (PgenRecord& r : rec)
     if (!r.genovec.take(geno_bytes) || !r.present.take(present_bytes) || !r.main.take(main_bytes))
-      Rcpp::stop("out of memory for the PGEN records.");
+      plink4r::stop("out of memory for the PGEN records.");
   Rcpp::NumericVector nm_call(p, NA_REAL), nm_dos(p, NA_REAL);
 
   for (std::size_t j0 = 0; j0 < p; j0 += B) {
@@ -101,11 +102,11 @@ Rcpp::List geno_write_pgen_cpp(SEXP ptr, std::string path, double t, bool dosage
       e = dosage ? plink2::SpgwAppendBiallelicGenovecDosage16(r.genovec.words(), r.present.words(),
                                                              reinterpret_cast<const std::uint16_t*>(r.main.p), r.dosage_ct, &W.w)
                  : plink2::SpgwAppendBiallelicGenovec(r.genovec.words(), &W.w);
-      if (e != plink2::kPglRetSuccess) Rcpp::stop("pgenlib failed to write variant " + std::to_string(j0 + b + 1) + " (error " + std::to_string(static_cast<int>(e)) + ").");
+      if (e != plink2::kPglRetSuccess) plink4r::stop("pgenlib failed to write variant " + std::to_string(j0 + b + 1) + " (error " + std::to_string(static_cast<int>(e)) + ").");
       nm_call[j0 + b] = static_cast<double>(r.n_miss_call);
       if (dosage) nm_dos[j0 + b] = static_cast<double>(r.n_miss_dosage);
     }
-    Rcpp::checkUserInterrupt();
+    plink4r::check_interrupt();
   }
   e = plink2::SpgwFinish(&W.w);
   W.open = false;
@@ -113,6 +114,6 @@ Rcpp::List geno_write_pgen_cpp(SEXP ptr, std::string path, double t, bool dosage
     plink2::PglErr e2 = plink2::kPglRetSuccess;
     plink2::CleanupSpgw(&W.w, &e2);
   }
-  if (e != plink2::kPglRetSuccess) Rcpp::stop("pgenlib failed to finish " + path + " (error " + std::to_string(static_cast<int>(e)) + ").");
+  if (e != plink2::kPglRetSuccess) plink4r::stop("pgenlib failed to finish " + path + " (error " + std::to_string(static_cast<int>(e)) + ").");
   return Rcpp::List::create(Rcpp::Named("n_miss_call") = nm_call, Rcpp::Named("n_miss_dosage") = nm_dos);
 }

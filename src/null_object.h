@@ -15,6 +15,7 @@
 #include <RcppEigen.h>
 #include <limits>
 #include <vector>
+#include "host.h"
 #include "dense_ops.h"
 #include "kin_sparse.h"
 
@@ -113,7 +114,7 @@ struct NullModel : KinGls {
     Eigen::MatrixXd C = sX.transpose() * sX;
     if (S.size()) C += S;
     const Eigen::LLT<Eigen::MatrixXd> R(C);
-    if (R.info() != Eigen::Success) Rcpp::stop("the covariates are collinear at the weights of the null model");
+    if (R.info() != Eigen::Success) plink4r::stop("the covariates are collinear at the weights of the null model");
     Ve.resize(static_cast<std::size_t>(n) * q);
     Eigen::Map<Eigen::MatrixXd> V(Ve.data(), n, q);
     V = X;
@@ -140,7 +141,7 @@ inline Rcpp::XPtr<NullModel> new_null(int n, const int* ki, const int* kj, const
   Rcpp::XPtr<NullModel> null(new NullModel, true);
   try {
     null->init(build_kin(n, ki, kj, kv, pairs, kd));
-  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
+  } catch (const std::exception& e) { plink4r::stop(e.what()); }
   return null;
 }
 // Without a related sample.
@@ -149,9 +150,9 @@ inline Rcpp::XPtr<NullModel> new_null(int n) { return new_null(n, nullptr, nullp
 // The null model a scan is given. It lives in memory only: one read back by readRDS() or load() is empty.
 inline const NullModel& given_null(SEXP null, int ns) {
   if (TYPEOF(null) != EXTPTRSXP || !R_ExternalPtrAddr(null))
-    Rcpp::stop("The null model is not in memory: it does not survive saving. Make it again with null_model() or null_fit().");
+    plink4r::stop("The null model is not in memory: it does not survive saving. Make it again with null_model() or null_fit().");
   const NullModel& N = *Rcpp::XPtr<NullModel>(null);
-  if (N.n != ns || !N.ready()) Rcpp::stop("the null model does not match the samples");
+  if (N.n != ns || !N.ready()) plink4r::stop("the null model does not match the samples");
   return N;
 }
 

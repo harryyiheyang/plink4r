@@ -10,7 +10,6 @@
 #ifndef PLINK4R_PGEN_READER_H
 #define PLINK4R_PGEN_READER_H
 
-#include <Rcpp.h>
 #include <atomic>
 #include <fstream>
 #include <memory>
@@ -21,6 +20,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include "host.h"
 #include "pgenlib/pgenlib_read.h"
 
 namespace plink2 {
@@ -96,9 +96,9 @@ public:
     if (plink2::PgfiInitPhase1(path.c_str(), nullptr, UINT32_MAX, UINT32_MAX, &header_ctrl,
                                &info, &pgfi_cachelines, err) != plink2::kPglRetSuccess)
       fail(err);
-    if (info.raw_sample_ct != n) Rcpp::stop("PGEN sample count does not match .psam: " + path);
+    if (info.raw_sample_ct != n) plink4r::stop("PGEN sample count does not match .psam: " + path);
     const std::size_t m = info.raw_variant_ct;
-    if (allele_ct.size() != m) Rcpp::stop("PGEN variant count does not match .pvar: " + path);
+    if (allele_ct.size() != m) plink4r::stop("PGEN variant count does not match .pvar: " + path);
     uint32_t max_allele_ct = 2;
     for (int a : allele_ct) max_allele_ct = std::max<uint32_t>(max_allele_ct, a);
     info.max_allele_ct = 2;
@@ -115,7 +115,7 @@ public:
       info.nonref_flags = header_.nonref_flags.data();
     }
     if (plink2::cachealigned_malloc(std::max<uintptr_t>(pgfi_cachelines, 1) * plink2::kCacheline, &header_.alloc))
-      Rcpp::stop("Out of memory opening PGEN: " + path);
+      plink4r::stop("Out of memory opening PGEN: " + path);
     uint32_t max_vrec_width;
     uintptr_t pgr_cachelines;
     if (plink2::PgfiInitPhase2(header_ctrl, 1, 0, 0, 0, info.raw_variant_ct, &max_vrec_width,
@@ -133,10 +133,10 @@ public:
       plink2::PgrSetFreadBuf(nullptr, &r.pgr);
       if (!r.alloc.take(std::max<uintptr_t>(pgr_cachelines, 1) * plink2::kCacheline) || !r.genovec.take(genovec_bytes_) ||
           (dosage_ && (!r.dosage_present.take(present_bytes) || !r.dosage_main.take(main_bytes))))
-        Rcpp::stop("Out of memory opening PGEN: " + path);
+        plink4r::stop("Out of memory opening PGEN: " + path);
       if (dosage_) r.full.resize(n);
       if (plink2::PgrInit(path.c_str(), max_vrec_width, &info, &r.pgr, r.alloc.p) != plink2::kPglRetSuccess)
-        Rcpp::stop("Could not open PGEN reader: " + path);
+        plink4r::stop("Could not open PGEN reader: " + path);
       plink2::PgrClearSampleSubsetIndex(&r.pgr, &r.pssi);
     }
   }
@@ -320,7 +320,7 @@ private:
     std::string msg(err);
     if (msg.compare(0, 7, "Error: ") == 0) msg.erase(0, 7);
     while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) msg.pop_back();
-    Rcpp::stop("Could not open PGEN file " + path_ + (msg.empty() ? "" : ": " + msg));
+    plink4r::stop("Could not open PGEN file " + path_ + (msg.empty() ? "" : ": " + msg));
   }
   bool dosage_ = false;
   uint32_t sample_ct_ = 0;
@@ -380,14 +380,14 @@ public:
   BedFile(const std::string& path, std::size_t n, std::size_t m, int threads)
     : path_(path), stride_((n + 3) / 4) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f) Rcpp::stop("Cannot open BED file: " + path);
+    if (!f) plink4r::stop("Cannot open BED file: " + path);
     const std::streamoff size = f.tellg();
     if (m > 0 && (size < 0 || static_cast<std::uint64_t>(size) != 3 + static_cast<std::uint64_t>(m) * stride_))
-      Rcpp::stop("BED size does not match its BIM and FAM files: " + path);
+      plink4r::stop("BED size does not match its BIM and FAM files: " + path);
     f.seekg(0);
     unsigned char h[3];
     if (!f.read(reinterpret_cast<char*>(h), 3) || h[0] != 0x6c || h[1] != 0x1b || h[2] != 0x01)
-      Rcpp::stop("BED must be a PLINK SNP-major BED file: " + path);
+      plink4r::stop("BED must be a PLINK SNP-major BED file: " + path);
     for (int t = 0; t < std::max(1, threads); ++t) {
       readers_.emplace_back(new Reader);
       readers_.back()->f.open(path, std::ios::binary);

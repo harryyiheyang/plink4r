@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "host.h"
 #include "bernstein_fit.h"
 #include "bernstein_project.h"
 #include "covariates.h"
@@ -48,7 +49,7 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
   const int n = y.size(), M = order;
   int p = X.ncol();
   const std::size_t N = n;
-  if (X.nrow() != n || p < 1) Rcpp::stop("y / X do not match");
+  if (X.nrow() != n || p < 1) plink4r::stop("y / X do not match");
   plink4r::require_intercept(X);
   const std::vector<double> yv(y.begin(), y.end());
   plink4r::Transformation h_y(yv, order, tail);
@@ -60,8 +61,8 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
   std::vector<double> Xc;
   const std::vector<int> keep =
       plink4r::drop_aliased(F, Xp, p, Xc, rank_tol, [&]() { F.set_data(Xp, yv.data(), p); });
-  if (n <= p + M) Rcpp::stop("more parameters than samples");
-  if (!F.solve(0.0)) Rcpp::stop("the covariates cannot be fitted");
+  if (n <= p + M) plink4r::stop("more parameters than samples");
+  if (!F.solve(0.0)) plink4r::stop("the covariates cannot be fitted");
   F.project(Xp, yv.data(), nullptr, 1.0);
 
   Eigen::MatrixXd Ct = h_y.C;
@@ -80,7 +81,7 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
   // beta and the residuals at the fit
   Eigen::VectorXd h = h_y.C * delta;
   F.set_data(Xp, h.data(), p);
-  if (!F.solve(0.0)) Rcpp::stop("the covariates cannot be fitted");
+  if (!F.solve(0.0)) plink4r::stop("the covariates cannot be fitted");
   const Rcpp::NumericVector beta(F.beta.data(), F.beta.data() + p);
   if (proj) {
     F.project(Xp, h.data(), nullptr, 1.0);

@@ -1,7 +1,7 @@
 library(plink4r)
 
 # The alleles of a SNV may be exchanged in a match; a nonSNV is matched only as written. One check per matching
-# function of the package. Run from tests/ (the compiled check includes ../src/quad_match.h), or give the src
+# function of the package. Run from tests/ (the compiled check includes ../src/core/quad_match.h), or give the src
 # folder in the environment variable PLINK4R_SRC.
 
 # ---- the class
@@ -85,7 +85,7 @@ s <- suppressMessages(geno_score(pre, w, score_cols = "w", impute = "none", thre
 stopifnot(isTRUE(all.equal(as.numeric(s$sum), 2 - M[, 1L] + M[, 2L])), nrow(s$skipped) == 0L)
 
 # ---- weight_condition()'s matching (quad_match.h), compiled here
-src <- normalizePath(Sys.getenv("PLINK4R_SRC", "../src"))
+src <- normalizePath(file.path(Sys.getenv("PLINK4R_SRC", "../src"), "core"))
 Sys.setenv(PKG_CPPFLAGS = paste0("-I", shQuote(src)))
 Rcpp::sourceCpp(code = '
 #include <Rcpp.h>

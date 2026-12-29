@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "host.h"
 #include "brent.h"
 #include "covariates.h"
 #include "dense_ops.h"
@@ -67,10 +68,10 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
   const int n = time.size();
   int pc = X.ncol() - 1;  // covariates
   const std::size_t N = n;
-  if (X.nrow() != n || status.size() != n || pc < 0) Rcpp::stop("time / status / X do not match");
+  if (X.nrow() != n || status.size() != n || pc < 0) plink4r::stop("time / status / X do not match");
   plink4r::require_pairs(ki, kj, kv);
-  if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
-  if (n_interval < 1) Rcpp::stop("n_interval must be >= 1");
+  if (!(h_max > 0 && h_max < 1)) plink4r::stop("h_max must lie in (0, 1)");
+  if (n_interval < 1) plink4r::stop("n_interval must be >= 1");
   plink4r::require_intercept(X);
 
   // ---- intervals: cuts at quantiles of the event times (linear interpolation of the order statistics); interval
@@ -80,7 +81,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     if (status[i] == 1) ev.push_back(time[i]);
   std::sort(ev.begin(), ev.end());
   const int ne = static_cast<int>(ev.size());
-  if (ne < 1) Rcpp::stop("no event");
+  if (ne < 1) plink4r::stop("no event");
   std::vector<double> cuts;
   const int J0 = std::min(n_interval, ne);
   for (int k = 1; k < J0; ++k) {
@@ -114,7 +115,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
   // ---- kinship between the sums over the samples: sqrt(n_a n_b) K_ab, unit diagonal
   std::vector<double> kvs(kv.size());
   for (R_xlen_t e = 0; e < kv.size(); ++e) {
-    if (ki[e] < 0 || ki[e] >= n || kj[e] < 0 || kj[e] >= n) Rcpp::stop("kinship pair out of range");
+    if (ki[e] < 0 || ki[e] >= n || kj[e] < 0 || kj[e] >= n) plink4r::stop("kinship pair out of range");
     kvs[e] = kv[e] * std::sqrt(static_cast<double>(nint[ki[e]]) * nint[kj[e]]);
   }
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kvs.data(), ki.size(), 1.0);
@@ -212,7 +213,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     for (int a : keep) {
       if (a < J) ++nd; else { kc.push_back(a - J); keepx.push_back(a - J + 1); }
     }
-    if (nd < J) Rcpp::stop("an interval of the life table carries no information");
+    if (nd < J) plink4r::stop("an interval of the life table carries no information");
     if (static_cast<int>(kc.size()) < pc) {
       Xp = plink4r::take_columns(Xp, N, pc, kc, Xc);
       pc = static_cast<int>(kc.size());
@@ -222,7 +223,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
       working();
     }
   }
-  if (n <= P) Rcpp::stop("more covariates than samples");
+  if (n <= P) plink4r::stop("more covariates than samples");
 
   // h = 0 first (the life-table model without kinship), then h and alpha, beta in turn
   const double tol_h = tol / J;                 // h is a correlation of records: its scale is 1 / J
@@ -234,7 +235,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     if (it > 0) working();
     ++iters;
     f0 = m2l(0.0);
-    if (f0 >= big) Rcpp::stop("the Cox null model cannot be fitted");
+    if (f0 >= big) plink4r::stop("the Cox null model cannot be fitted");
     fh = f0;
     h = 0;
     const double df = f_tol * (1.0 + std::fabs(f0));  // changes of the criterion below this are not told apart
@@ -243,7 +244,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
       evals += br.evals;
       if (f0 - br.fx > df) { h = br.x; fh = br.fx; }
     }
-    if (!update(h)) Rcpp::stop("the working model cannot be fitted");
+    if (!update(h)) plink4r::stop("the working model cannot be fitted");
     const bool settled = std::fabs(fh - prev) <= f_tol * (1.0 + std::fabs(fh));
     prev = fh;
     if (!settled) continue;
@@ -255,7 +256,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
   working();
   f0 = m2l(0.0);
   fh = h > 0 ? m2l(h) : f0;
-  if (fh >= big) Rcpp::stop("H is not positive definite at the estimate");
+  if (fh >= big) plink4r::stop("H is not positive definite at the estimate");
 
   if (proj) {
     const int P1 = P + 1;

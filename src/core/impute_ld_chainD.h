@@ -15,7 +15,7 @@
 #ifndef PLINK4R_IMPUTE_LD_CHAIND_H
 #define PLINK4R_IMPUTE_LD_CHAIND_H
 
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

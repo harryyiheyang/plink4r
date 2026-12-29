@@ -6,6 +6,7 @@
 #include <cstring>
 #include <numeric>
 #include <utility>
+#include "host.h"
 #include "geno_kernel.h"
 #include "geno_store.h"
 #include "la_dispatch.h"
@@ -871,7 +872,7 @@ Rcpp::NumericMatrix geno_xtx_cpp(SEXP ptr, bool scale, int threads) {
 // [[Rcpp::export]]
 Rcpp::NumericMatrix geno_xtm_cpp(SEXP ptr, const Rcpp::NumericMatrix& M, bool scale, int threads) {
   Rcpp::XPtr<Geno> g(ptr);
-  if (static_cast<std::size_t>(M.nrow()) != g->n) Rcpp::stop("M must have one row per sample.");
+  if (static_cast<std::size_t>(M.nrow()) != g->n) plink4r::stop("M must have one row per sample.");
   Rcpp::NumericMatrix out(g->p, M.ncol());
   prod_xtm(*g, scale, M.begin(), M.ncol(), out.begin(), threads);
   return out;
@@ -881,7 +882,7 @@ Rcpp::NumericMatrix geno_xtm_cpp(SEXP ptr, const Rcpp::NumericMatrix& M, bool sc
 // [[Rcpp::export]]
 Rcpp::NumericMatrix geno_mx_cpp(SEXP ptr, const Rcpp::NumericMatrix& B, bool scale, int threads) {
   Rcpp::XPtr<Geno> g(ptr);
-  if (static_cast<std::size_t>(B.nrow()) != g->p) Rcpp::stop("B must have one row per variant.");
+  if (static_cast<std::size_t>(B.nrow()) != g->p) plink4r::stop("B must have one row per variant.");
   Rcpp::NumericMatrix out(g->n, B.ncol());
   prod_mx(*g, scale, B.begin(), B.ncol(), out.begin(), threads);
   return out;
@@ -892,7 +893,7 @@ Rcpp::NumericMatrix geno_mx_cpp(SEXP ptr, const Rcpp::NumericMatrix& B, bool sca
 // [[Rcpp::export]]
 Rcpp::NumericMatrix geno_miss_mx_cpp(SEXP ptr, const Rcpp::NumericMatrix& B, int threads) {
   Rcpp::XPtr<Geno> g(ptr);
-  if (static_cast<std::size_t>(B.nrow()) != g->p) Rcpp::stop("B must have one row per variant.");
+  if (static_cast<std::size_t>(B.nrow()) != g->p) plink4r::stop("B must have one row per variant.");
   Rcpp::NumericMatrix out(g->n, B.ncol());
   miss_mx_into(*g, B.begin(), B.ncol(), out.begin(), resolve_threads(threads));
   return out;
@@ -907,7 +908,7 @@ Rcpp::NumericMatrix geno_cor_cpp(SEXP ptr_a, SEXP ptr_b, int threads) {
   threads = resolve_threads(threads);
   const bool self = Rf_isNull(ptr_b);
   Rcpp::XPtr<Geno> b(self ? ptr_a : ptr_b);
-  if (a->n != b->n) Rcpp::stop("A and B must have the same samples.");
+  if (a->n != b->n) plink4r::stop("A and B must have the same samples.");
   const std::size_t pa = a->p, pb = b->p;
   Rcpp::NumericMatrix out(pa, pb);
   if (self) {
@@ -945,8 +946,8 @@ Rcpp::NumericMatrix geno_dense_cpp(SEXP ptr, const Rcpp::IntegerVector& rows,
 // [[Rcpp::export]]
 Rcpp::NumericMatrix geno_xtwx_cpp(SEXP ptr, const Rcpp::NumericVector& w, bool scale, int threads) {
   Rcpp::XPtr<Geno> g(ptr);
-  if (static_cast<std::size_t>(w.size()) != g->n) Rcpp::stop("w must have one value per sample.");
-  if (!all_finite(w.begin(), g->n)) Rcpp::stop("w must be finite.");
+  if (static_cast<std::size_t>(w.size()) != g->n) plink4r::stop("w must have one value per sample.");
+  if (!all_finite(w.begin(), g->n)) plink4r::stop("w must be finite.");
   Rcpp::NumericMatrix out(g->p, g->p);
   prod_xtwx(*g, scale, w.begin(), out.begin(), threads);
   return out;
@@ -956,8 +957,8 @@ Rcpp::NumericMatrix geno_xtwx_cpp(SEXP ptr, const Rcpp::NumericVector& w, bool s
 // [[Rcpp::export]]
 Rcpp::List geno_xtwx_bin_cpp(SEXP ptr, const Rcpp::NumericVector& w, bool scale, int threads) {
   Rcpp::XPtr<Geno> g(ptr);
-  if (static_cast<std::size_t>(w.size()) != g->n) Rcpp::stop("w must have one value per sample.");
-  if (!all_finite(w.begin(), g->n)) Rcpp::stop("w must be finite.");
+  if (static_cast<std::size_t>(w.size()) != g->n) plink4r::stop("w must have one value per sample.");
+  if (!all_finite(w.begin(), g->n)) plink4r::stop("w must be finite.");
   Rcpp::NumericMatrix out(g->p, g->p);
   Rcpp::NumericVector wq(g->n);
   prod_xtwx_bin(*g, scale, w.begin(), out.begin(), wq.begin(), threads);

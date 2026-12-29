@@ -4,6 +4,7 @@
 // sumstat_blocks.h.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
+#include "host.h"
 #include "sumstat_flip_step.h"
 #include "sumstat_impute_step.h"
 
@@ -16,7 +17,7 @@ Rcpp::List sumstat_flip_impute_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVec
                                    Rcpp::List z, double thresh, double delta, double flip_delta, double t_min,
                                    double z_min, double max_frac, int threads) {
   const int T = plink4r::resolve_threads(threads);
-  if (!(delta > 0)) Rcpp::stop("delta must be > 0");
+  if (!(delta > 0)) plink4r::stop("delta must be > 0");
   const plink4r::FlipRule rule{flip_delta, t_min, z_min, max_frac};
   rule.check();
   plink4r::SumstatBlocks B = plink4r::sumstat_blocks(files, blocks, typed_index, z);

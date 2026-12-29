@@ -20,6 +20,7 @@
 #include <cmath>
 #include <numeric>
 #include <vector>
+#include "host.h"
 #include "covariates.h"
 #include "dense_ops.h"
 #include "null_object.h"
@@ -38,7 +39,7 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
   const int n = time.size();
   int p = X.ncol();
   const std::size_t N = n;
-  if (X.nrow() != n || status.size() != n || p < 1) Rcpp::stop("time / status / X do not match");
+  if (X.nrow() != n || status.size() != n || p < 1) plink4r::stop("time / status / X do not match");
   plink4r::require_intercept(X);
   // samples in decreasing time; an event time is a run of equal times with at least one event
   std::vector<int> ord(n), gend;  // gend: last position of every event time
@@ -53,7 +54,7 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
     pos = e;
   }
   const int ng = static_cast<int>(gend.size());
-  if (ng < 1) Rcpp::stop("no event");
+  if (ng < 1) plink4r::stop("no event");
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);  // no related sample
   plink4r::NullModel& M = *null;
 
@@ -92,7 +93,7 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
 
   // aliased columns (the weights are positive, so the rank is that of X)
   const std::vector<int> keep = plink4r::drop_aliased(M, Xp, p, Xc, rank_tol, working);
-  if (n <= p) Rcpp::stop("more covariates than samples");
+  if (n <= p) plink4r::stop("more covariates than samples");
 
   // scoring to the partial-likelihood fit; the fit, eta and working data are left at it
   const double big = 1e300;
@@ -102,7 +103,7 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
   for (int it = 0; it < max_iter; ++it) {
     if (it > 0) working();
     ++steps;
-    if (!M.solve(0.0)) Rcpp::stop("the Cox null model cannot be fitted");
+    if (!M.solve(0.0)) plink4r::stop("the Cox null model cannot be fitted");
     Eigen::Map<const Eigen::MatrixXd> Xm(Xp, n, p);
     Eigen::Map<Eigen::VectorXd> ev(eta.data(), n);
     ev.noalias() = Xm.rightCols(p - 1) * M.beta.tail(p - 1);  // without the intercept

@@ -4,6 +4,7 @@
 #include <Rcpp.h>
 #include <string>
 #include "geno_store.h"
+#include "host.h"
 #include "la_dispatch.h"
 #include "resources.h"
 #include <R_ext/Rdynload.h>
@@ -101,12 +102,18 @@ int api_geno_cols(SEXP ptr, int scale, const int* cols, int nc, double* out, int
   });
 }
 
+// The core's errors and interrupts in R (host.h): an error without the call it came from.
+[[noreturn]] void raise_in_r(const std::string& message) { throw Rcpp::exception(message.c_str(), false); }
+void check_interrupt_in_r() { Rcpp::checkUserInterrupt(); }
+
 }  // namespace
 
 // Called from R_init_plink4r (RcppExports.cpp).
 // [[Rcpp::init]]
 void plink4r_register_ccallables(DllInfo* dll) {
   (void) dll;
+  plink4r::host_hooks().raise = raise_in_r;
+  plink4r::host_hooks().check_interrupt = check_interrupt_in_r;
   R_RegisterCCallable("plink4r", "plink4r_geno_info", reinterpret_cast<DL_FUNC>(&api_geno_info));
   R_RegisterCCallable("plink4r", "plink4r_geno_xtm", reinterpret_cast<DL_FUNC>(&api_geno_xtm));
   R_RegisterCCallable("plink4r", "plink4r_geno_mx", reinterpret_cast<DL_FUNC>(&api_geno_mx));

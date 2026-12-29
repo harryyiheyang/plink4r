@@ -48,6 +48,7 @@
 #include <utility>
 #include <vector>
 #include <limits>
+#include "host.h"
 #include "covariates.h"
 #include "dense_ops.h"
 #include "identified.h"
@@ -334,17 +335,17 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const int ns = sample_idx.size(), q_in = col.size();
-  if (X.nrow() != ns || row.size() != ns) Rcpp::stop("X / row do not match the samples");
+  if (X.nrow() != ns || row.size() != ns) plink4r::stop("X / row do not match the samples");
   if (outcome.size() != q_in || o_chr.size() != q_in || o_start.size() != q_in || o_end.size() != q_in)
-    Rcpp::stop("outcome / chr / start / end do not match the traits");
-  if (!(window >= 0)) Rcpp::stop("window must not be negative");
+    plink4r::stop("outcome / chr / start / end do not match the traits");
+  if (!(window >= 0)) plink4r::stop("window must not be negative");
 
   // ---- the scan: variants in position order, traits with their ranges
   const std::vector<std::string> name = Rcpp::as<std::vector<std::string>>(outcome);
   const plink4r::GenoTable& gt = plink4r::geno_table(file);
   const Scan sc = place(gt.variants, name, o_chr, o_start, o_end, window);
   const int p = static_cast<int>(sc.row.size()), q = static_cast<int>(sc.trait.size());
-  if (q == 0) Rcpp::stop("No outcome has a variant in its window.");
+  if (q == 0) plink4r::stop("No outcome has a variant in its window.");
   const Windows win(sc.lo, sc.hi);
   plink4r::ScanFile F(gt, sc.row, sample_idx, T);
   const bool dos = F.dosage;
@@ -359,7 +360,7 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
   }
   const int k = pre.k;
   const double df = static_cast<double>(ns) - k - 1;
-  if (df < 1) Rcpp::stop("No residual degree of freedom: %d samples, covariate rank %d.", ns, k);
+  if (df < 1) plink4r::stop("No residual degree of freedom: %d samples, covariate rank %d.", ns, k);
   Rows rows;
   {
     std::vector<Column> cols(q);
@@ -367,16 +368,16 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
     for (int t = 0; t < q; ++t) {
       const int c = col[sc.trait[t]];
       rows.outcome.push_back(name[sc.trait[t]]);
-      if (c < 0 || c >= table.size()) Rcpp::stop("col is not within the columns of the table");
+      if (c < 0 || c >= table.size()) plink4r::stop("col is not within the columns of the table");
       const SEXP x = VECTOR_ELT(table, c);
       if (TYPEOF(x) == REALSXP) cols[t].d = REAL(x);
       else if (TYPEOF(x) == INTSXP) cols[t].i = INTEGER(x);
-      else Rcpp::stop("Not numeric in outcome: " + rows.outcome.back());
+      else plink4r::stop("Not numeric in outcome: " + rows.outcome.back());
       if (len < 0) len = Rf_xlength(x);
-      if (Rf_xlength(x) != len) Rcpp::stop("The columns of the table of outcomes differ in length");
+      if (Rf_xlength(x) != len) plink4r::stop("The columns of the table of outcomes differ in length");
     }
     for (int i = 0; i < ns; ++i)
-      if (row[i] < 0 || row[i] >= len) Rcpp::stop("row is not within the rows of the table");
+      if (row[i] < 0 || row[i] >= len) plink4r::stop("row is not within the rows of the table");
     std::vector<char> missing;
     fill_residuals(pre, cols, row.begin(), T, missing);
     const int kNamed = 5;  // the outcomes with a missing value are named, up to kNamed of them
@@ -385,7 +386,7 @@ Rcpp::List xqtl_stream_cpp(SEXP file, Rcpp::IntegerVector sample_idx, Rcpp::Nume
     for (int t = 0; t < q; ++t)
       if (missing[t] && bad++ < kNamed) names += (names.empty() ? "" : ", ") + rows.outcome[t];
     if (bad > kNamed) names += ", ... (" + std::to_string(bad) + " in all)";
-    if (bad) Rcpp::stop("Missing or not finite among the analysed samples, in outcome: " + names);
+    if (bad) plink4r::stop("Missing or not finite among the analysed samples, in outcome: " + names);
   }
 
   // block size from the memory budget

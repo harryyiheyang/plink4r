@@ -5,6 +5,7 @@
 // la_kernel.cpp (sumstat_block), compiled per instruction set.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
+#include "host.h"
 #include "sumstat_impute_step.h"
 
 // files: the eigen.bin of each block; blocks: their numbers (for messages and the log);
@@ -16,7 +17,7 @@
 Rcpp::List sumstat_impute_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector blocks, Rcpp::List typed_index,
                               Rcpp::List z, double thresh, double delta, int threads) {
   const int T = plink4r::resolve_threads(threads);
-  if (!(delta > 0)) Rcpp::stop("delta must be > 0");
+  if (!(delta > 0)) plink4r::stop("delta must be > 0");
   plink4r::SumstatBlocks B = plink4r::sumstat_blocks(files, blocks, typed_index, z);
   const int nb = B.size();
   const plink4r::LaFns& LA = plink4r::la();

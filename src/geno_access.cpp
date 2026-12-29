@@ -3,6 +3,7 @@
 
 #include <Rcpp.h>
 #include <vector>
+#include "host.h"
 #include "geno_store.h"
 #include "geno_access.h"
 
@@ -16,7 +17,7 @@ void geno_genovec(SEXP ptr, const std::vector<int>& cols, double step, std::vect
   Rcpp::XPtr<Geno> g(ptr);
   threads = resolve_threads(threads);
   const std::size_t n = g->n, sb = (n + 3) / 4, m = cols.size();
-  for (int j : cols) if (j < 0 || static_cast<std::size_t>(j) >= g->p) Rcpp::stop("cols out of range.");
+  for (int j : cols) if (j < 0 || static_cast<std::size_t>(j) >= g->p) plink4r::stop("cols out of range.");
   // dosage part of the observed cells: D = q x unit (1/16384 or 0.01) on the step grid, d = round(D / step) != 0
   std::vector<std::vector<int>> li(m);
   std::vector<std::vector<std::int8_t>> ld(m);

@@ -23,7 +23,6 @@
 #ifndef PLINK4R_GENO_STORE_H
 #define PLINK4R_GENO_STORE_H
 
-#include <Rcpp.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

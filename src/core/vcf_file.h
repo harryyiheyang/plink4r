@@ -15,7 +15,6 @@
 #ifndef PLINK4R_VCF_FILE_H
 #define PLINK4R_VCF_FILE_H
 
-#include <Rcpp.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -24,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "bgzf_file.h"
 #include "pgen_reader.h"
 #include "tabix_index.h"
@@ -264,7 +264,7 @@ class VcfFile {
           bool dosage, int threads)
       : path_(path), n_(n), dosage_(dosage), lines_(lines), allele_ct_(allele_ct) {
     for (int a : allele_ct)
-      if (a > 255) Rcpp::stop("A line of " + path + " names more than 254 ALT alleles.");
+      if (a > 255) plink4r::stop("A line of " + path + " names more than 254 ALT alleles.");
     for (int t = 0; t < threads; ++t) readers_.emplace_back(new Reader(path, n));
   }
   std::size_t samples() const { return n_; }

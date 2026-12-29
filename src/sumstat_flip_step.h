@@ -3,6 +3,7 @@
 #define PLINK4R_SUMSTAT_FLIP_STEP_H
 
 #include <cmath>
+#include "host.h"
 #include "la_dispatch.h"
 #include "sumstat_blocks.h"
 
@@ -15,7 +16,7 @@ struct FlipRule {
   double delta, t_min, z_min, max_frac;
   void check() const {
     if (!(delta > 0) || !(t_min > 0) || !(z_min >= 0) || !(max_frac >= 0 && max_frac <= 1))
-      Rcpp::stop("flip check: delta and t_min must be > 0, z_min >= 0 and max_frac in [0, 1]");
+      plink4r::stop("flip check: delta and t_min must be > 0, z_min >= 0 and max_frac in [0, 1]");
   }
 };
 

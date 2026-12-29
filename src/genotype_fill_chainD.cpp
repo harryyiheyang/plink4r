@@ -10,6 +10,7 @@
 #include <exception>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "impute_kernel.h"
 #include "impute_ld_chainD.h"
 #include "impute_fill.h"
@@ -32,15 +33,15 @@ void genotype_fill_chainD_cpp(SEXP ptr, Rcpp::IntegerVector var_idx, Rcpp::Chara
   const std::vector<int> rw(rows.begin(), rows.end());
   const int m = static_cast<int>(rw.size());
   if (block.size() != m || var_idx.size() != m || af.size() != m || sign.size() != m || keep_row.size() != m)
-    Rcpp::stop("block / rows / var_idx / af / sign / keep_row differ in length");
-  if (m == 0) Rcpp::stop("no working rows (no panel SNP of the window is a column of the geno object)");
+    plink4r::stop("block / rows / var_idx / af / sign / keep_row differ in length");
+  if (m == 0) plink4r::stop("no working rows (no panel SNP of the window is a column of the geno object)");
   for (int j = 1; j < m; ++j)
     if (block[j] < block[j - 1] || (block[j] == block[j - 1] && rw[j] <= rw[j - 1]))
-      Rcpp::stop("working rows must be sorted by (block, rows) without repeats");
+      plink4r::stop("working rows must be sorted by (block, rows) without repeats");
   const int first = block[0], last = block[m - 1], nb = last - first + 1;
-  if (nb < 2) Rcpp::stop("route D fills a window over >= 2 blocks (here block %d only)", first);
-  if (eigen_files.size() != nb) Rcpp::stop("eigen_files needs one file per block %d..%d", first, last);
-  if (h_files.size() != nb - 1) Rcpp::stop("h_files needs %d files for blocks %d..%d", nb - 1, first, last);
+  if (nb < 2) plink4r::stop("route D fills a window over >= 2 blocks (here block %d only)", first);
+  if (eigen_files.size() != nb) plink4r::stop("eigen_files needs one file per block %d..%d", first, last);
+  if (h_files.size() != nb - 1) plink4r::stop("h_files needs %d files for blocks %d..%d", nb - 1, first, last);
   const std::vector<int> sg(sign.begin(), sign.end()), vi(var_idx.begin(), var_idx.end());
   const std::vector<double> afv(af.begin(), af.end());
   std::vector<char> kr(m, 0);
@@ -55,7 +56,7 @@ void genotype_fill_chainD_cpp(SEXP ptr, Rcpp::IntegerVector var_idx, Rcpp::Chara
       for (int t = 0; t < nb; ++t) {
         const std::string f = Rcpp::as<std::string>(eigen_files[t]);
         eb[t] = plink4r::read_eigen_block(f, thresh);
-        for (int r : rb[t]) if (r < 0 || r >= eb[t].m) Rcpp::stop("rows out of range of %s", f);
+        for (int r : rb[t]) if (r < 0 || r >= eb[t].m) plink4r::stop("rows out of range of %s", f);
       }
       std::vector<Eigen::MatrixXf> H(nb - 1);  // H_<t>_<t+1>, cut to the eigenpairs kept
       for (int t = 0; t + 1 < nb; ++t) {
@@ -64,7 +65,7 @@ void genotype_fill_chainD_cpp(SEXP ptr, Rcpp::IntegerVector var_idx, Rcpp::Chara
         try {
           H[t] = plink4r::read_cross_H(f, first + t, first + t + 1, eb[t].k, eb[t + 1].k).cast<float>();
         } catch (const std::exception& e) {
-          Rcpp::stop("the LD fill of blocks %d and %d needs %s (%s)", first + t, first + t + 1, base, e.what());
+          plink4r::stop("the LD fill of blocks %d and %d needs %s (%s)", first + t, first + t + 1, base, e.what());
         }
       }
       Rss = plink4r::chain_R(eb, H, rb, T);

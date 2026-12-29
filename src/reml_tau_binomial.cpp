@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "host.h"
 #include "brent.h"
 #include "covariates.h"
 #include "dense_ops.h"
@@ -48,14 +49,14 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   const int n = y.size();
   int p = X.ncol();
   const std::size_t N = n;
-  if (X.nrow() != n) Rcpp::stop("y / X do not match");
+  if (X.nrow() != n) plink4r::stop("y / X do not match");
   plink4r::require_pairs(ki, kj, kv);
-  if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
-  if (!(h_window > 0)) Rcpp::stop("h_window must be > 0");
+  if (!(h_max > 0 && h_max < 1)) plink4r::stop("h_max must lie in (0, 1)");
+  if (!(h_window > 0)) plink4r::stop("h_window must be > 0");
   double ybar = 0;
   for (int i = 0; i < n; ++i) ybar += y[i];
   ybar /= n;
-  if (!(ybar > 0 && ybar < 1)) Rcpp::stop("the phenotype has one class only");
+  if (!(ybar > 0 && ybar < 1)) plink4r::stop("the phenotype has one class only");
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
   plink4r::NullModel& M = *null;
 
@@ -99,7 +100,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
 
   // aliased columns: without a start the weights of the first working data are constant, and its X block X'X up to a factor
   const std::vector<int> keep = plink4r::drop_aliased(M, Xp, p, Xc, rank_tol, Vp, 1.0, working);
-  if (n <= p) Rcpp::stop("more covariates than samples");
+  if (n <= p) plink4r::stop("more covariates than samples");
 
   // f(h): scoring from the current eta to beta_hat(h); the fit, eta and working data are left at it
   int steps = 0, evals = 0;
@@ -119,7 +120,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
     return cur;
   };
   const double f0 = f(0.0);  // logistic regression
-  if (f0 >= big || !conv) Rcpp::stop("the logistic null model cannot be fitted (a covariate level with only cases or no case? "
+  if (f0 >= big || !conv) plink4r::stop("the logistic null model cannot be fitted (a covariate level with only cases or no case? "
                                       "give null_fit() a penalised fit of mgcv::gam())");
   // start value: steps of the alternating scheme
   double h = 0;
@@ -129,7 +130,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
     const double w0 = m2l(0.0);
     const plink4r::BrentResult br = plink4r::brent_min(m2l, 0.0, h_top, tol, tol * 1e-2, max_eval);
     h = br.fx < w0 ? br.x : 0.0;
-    if (update(h) < 0) Rcpp::stop("the working model cannot be fitted");
+    if (update(h) < 0) plink4r::stop("the working model cannot be fitted");
   }
   // f minimised around the start value; without a related pair H = I whatever h, and h = 0
   const double df = f_tol * (1.0 + std::fabs(f0));  // changes of f below this are not told apart
@@ -146,7 +147,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   }
   fh = f(h);  // the fit at h is the one left in M
   if (h == 0.0) fh = f0;
-  if (fh >= big) Rcpp::stop("the model cannot be fitted at the estimate");
+  if (fh >= big) plink4r::stop("the model cannot be fitted at the estimate");
   if (proj) {
     M.project(Xp, yt.data(), sw.data(), 1.0);
     if (M.S.size()) std::vector<double>().swap(M.Vb);  // Q'z is not a projection

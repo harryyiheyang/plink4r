@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include "host.h"
 #include "geno_store.h"
 #include "geno_access.h"
 #include "geno_table.h"
@@ -190,8 +191,8 @@ PLINK4R_POPCNT bool encode_variant(Geno& g, std::size_t j, const u64* gv, const 
 }
 
 void init_geno(Geno& g, std::size_t n, std::size_t p) {
-  if (n < 2) Rcpp::stop("The genotype matrix needs at least two samples.");
-  if (!p) Rcpp::stop("No variants selected.");
+  if (n < 2) plink4r::stop("The genotype matrix needs at least two samples.");
+  if (!p) plink4r::stop("No variants selected.");
   g.n = n;
   g.p = p;
   reset_planes(g.G, n, p);
@@ -277,7 +278,7 @@ SEXP geno_open_bed_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcp
     const std::size_t count = std::min(kGroup, p - g0);
     for (std::size_t k = 0; k < count; ++k) {
       const unsigned char* row = bf.read(static_cast<std::size_t>(gt.variants.line[variants[g0 + k]]), 0);
-      if (!row) Rcpp::stop("Could not read BED file: " + path);
+      if (!row) plink4r::stop("Could not read BED file: " + path);
       std::memcpy(buffer.data() + k * stride, row, stride);
     }
     #pragma omp parallel for num_threads(threads) schedule(static)
@@ -290,7 +291,7 @@ SEXP geno_open_bed_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcp
       plink4r::compact_genovec(row, rows.data(), static_cast<int>(rows.size()), identity, reinterpret_cast<unsigned char*>(gv));
       encode_variant(*g, g0 + k, gv, nullptr, nullptr, 0, missbuf.data() + static_cast<std::size_t>(t) * W);
     }
-    Rcpp::checkUserInterrupt();
+    plink4r::check_interrupt();
   }
   finish_stats(*g);
   return g;
@@ -352,9 +353,9 @@ SEXP geno_open_pgen_cpp(SEXP file_table, const Rcpp::IntegerVector& variants, co
         range = 1;
       }
     }
-    if (failed >= 0) Rcpp::stop(file.failure(static_cast<std::size_t>(failed)));
-    if (range) Rcpp::stop("Dosage above 2 in PGEN file: " + path);
-    Rcpp::checkUserInterrupt();
+    if (failed >= 0) plink4r::stop(file.failure(static_cast<std::size_t>(failed)));
+    if (range) plink4r::stop("Dosage above 2 in PGEN file: " + path);
+    plink4r::check_interrupt();
   }
   finish_stats(*g);
   return g;
@@ -412,8 +413,8 @@ SEXP geno_open_vcf_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcp
       }
       encode_variant(*g, g0 + k, gv, pres, mn, ct, miss);
     }
-    if (failed >= 0) Rcpp::stop(vf.failure(static_cast<std::size_t>(failed)));
-    Rcpp::checkUserInterrupt();
+    if (failed >= 0) plink4r::stop(vf.failure(static_cast<std::size_t>(failed)));
+    plink4r::check_interrupt();
   }
   finish_stats(*g);
   return g;
@@ -466,8 +467,8 @@ SEXP geno_encode(std::size_t n, const std::vector<GenoRecord>& rec, bool dosage,
         range = static_cast<long long>(j);
       }
     }
-    if (range >= 0) Rcpp::stop("Dosage above 2 in the record of column " + std::to_string(range + 1) + ".");
-    Rcpp::checkUserInterrupt();
+    if (range >= 0) plink4r::stop("Dosage above 2 in the record of column " + std::to_string(range + 1) + ".");
+    plink4r::check_interrupt();
   }
   finish_stats(*g);
   return g;

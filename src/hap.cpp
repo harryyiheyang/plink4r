@@ -4,6 +4,7 @@
 // C entries call the same hap_tables, so they give identical values.
 #include <Rcpp.h>
 #include <R_ext/Rdynload.h>
+#include "host.h"
 #include "hap_store.h"
 
 namespace {
@@ -11,7 +12,7 @@ const char* kHapInvalid = "This hap object is not valid in this R session (it ho
                           "nor sent to another process): call hap_open() again.";
 const plink4r::HapStore& hap_or_stop(SEXP ptr) {
   const plink4r::HapStore* S = plink4r::hap_store(ptr);
-  if (!S) Rcpp::stop(kHapInvalid);
+  if (!S) plink4r::stop(kHapInvalid);
   return *S;
 }
 }  // namespace
@@ -34,10 +35,10 @@ Rcpp::List hap_open_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rc
 Rcpp::IntegerMatrix hap_table_cpp(SEXP ptr, const Rcpp::IntegerMatrix& idx) {
   const plink4r::HapStore& S = hap_or_stop(ptr);
   const int m = idx.nrow(), k = idx.ncol();
-  if (k < 1 || k > plink4r::kHapMaxK) Rcpp::stop("hap_table: a tuple must have 1 to %d variants", plink4r::kHapMaxK);
+  if (k < 1 || k > plink4r::kHapMaxK) plink4r::stop("hap_table: a tuple must have 1 to %d variants", plink4r::kHapMaxK);
   const std::size_t nc = std::size_t(1) << k;
   std::vector<int> t(nc * static_cast<std::size_t>(m));
-  if (plink4r::hap_tables(S, k, idx.begin(), m, t.data())) Rcpp::stop("hap_table: a variant index is out of range");
+  if (plink4r::hap_tables(S, k, idx.begin(), m, t.data())) plink4r::stop("hap_table: a variant index is out of range");
   Rcpp::IntegerMatrix out(m, static_cast<int>(nc));
   for (int i = 0; i < m; ++i) for (std::size_t c = 0; c < nc; ++c) out(i, static_cast<int>(c)) = t[nc * i + c];
   return out;

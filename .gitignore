@@ -1,6 +1,6 @@
 src/*.o
 src/*.so
 src/*.dll
-src/pgenlib/*.o
+src/core/**/*.o
 .Rhistory
 .Rproj.user

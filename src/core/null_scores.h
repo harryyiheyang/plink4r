@@ -10,11 +10,13 @@
 // scan_matrices.h.
 #ifndef PLINK4R_NULL_SCORES_H
 #define PLINK4R_NULL_SCORES_H
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
+#include "nmath/dist.h"
+#include "host.h"
 #include "coef_fit.h"
 #include "event_score.h"
 #include "identified.h"
@@ -39,7 +41,7 @@ class NullScores {
              double anchor)
       : N_(null), tol_(rank_tol), anchor_(anchor) {
     if (robust && !N_.sandwich)
-      Rcpp::stop("Robust standard errors are for the linear and the Bernstein model of unrelated samples.");
+      plink4r::stop("Robust standard errors are for the linear and the Bernstein model of unrelated samples.");
     const std::size_t n = N_.n;
     E_.assign(n * S, 1.0);
     if (S > 1) std::copy(E, E + n * (S - 1), E_.begin() + n);
@@ -55,7 +57,7 @@ class NullScores {
       for (int j = 0; j < S; ++j) Er_(q, j) = N_.ss[q] * E_[j * n + N_.rs[q]];
     if (N_.events != NullModel::kNone && spa_p > 0) {
       events_.init(N_, E_.data(), S);
-      z_spa_ = -R::qnorm(0.5 * std::min(1.0, spa_p), 0.0, 1.0, 1, 0);
+      z_spa_ = -p4r_qnorm5(0.5 * std::min(1.0, spa_p), 0.0, 1.0, 1, 0);
     }
   }
 

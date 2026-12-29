@@ -4,11 +4,12 @@
 #ifndef PLINK4R_EIGEN_WALK_H
 #define PLINK4R_EIGEN_WALK_H
 
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
 #include <chrono>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "eigen_bin.h"
 
 namespace plink4r {
@@ -44,7 +45,7 @@ std::vector<double> eigen_walk(const std::vector<std::string>& files, const std:
     seconds[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   }
   for (int i = 0; i < nb; ++i)
-    if (!err[i].empty()) Rcpp::stop("block %d: %s", label[i], err[i].c_str());
+    if (!err[i].empty()) plink4r::stop("block %d: %s", label[i], err[i].c_str());
   return seconds;
 }
 

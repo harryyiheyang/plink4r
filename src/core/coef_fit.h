@@ -1,7 +1,7 @@
 // The coefficients of a variant from its score and information, their variances and Wald tests.
 #ifndef PLINK4R_COEF_FIT_H
 #define PLINK4R_COEF_FIT_H
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 
 namespace plink4r {
 

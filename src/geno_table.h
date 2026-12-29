@@ -7,6 +7,7 @@
 
 #include <Rcpp.h>
 #include <string>
+#include "host.h"
 #include "variant_text.h"
 #include "vcf_file.h"
 
@@ -24,7 +25,7 @@ struct GenoTable {
 // The table behind the external pointer of a geno_file() result; an error when the pointer is not of this session.
 inline const GenoTable& geno_table(SEXP ptr) {
   if (TYPEOF(ptr) != EXTPTRSXP || !R_ExternalPtrAddr(ptr))
-    Rcpp::stop("This geno_file() result is not valid in this R session (it holds a pointer, which is neither saved "
+    plink4r::stop("This geno_file() result is not valid in this R session (it holds a pointer, which is neither saved "
                "nor sent to another process): call geno_file() again.");
   return *Rcpp::XPtr<GenoTable>(ptr);
 }

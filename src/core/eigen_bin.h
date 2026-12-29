@@ -4,7 +4,7 @@
 #ifndef PLINK4R_EIGEN_BIN_H
 #define PLINK4R_EIGEN_BIN_H
 
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>

@@ -19,6 +19,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "eigen_walk.h"
 #include "la_dispatch.h"
 #include "quad_match.h"
@@ -55,9 +56,9 @@ Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p
                                 Rcpp::IntegerVector w_bp, Rcpp::CharacterVector w_a1, Rcpp::CharacterVector w_a2,
                                 Rcpp::NumericMatrix W, double thresh, double delta, int slice, int dup, int threads) {
   const int T = plink4r::resolve_threads(threads);
-  if (!(delta > 0)) Rcpp::stop("delta must be > 0");
+  if (!(delta > 0)) plink4r::stop("delta must be > 0");
   const int np = p_chr.size(), nt = t_chr.size(), nw = w_chr.size(), q = W.ncol();
-  if (W.nrow() != nw) Rcpp::stop("W must have one row per weight");
+  if (W.nrow() != nw) plink4r::stop("W must have one row per weight");
   const int na = NA_INTEGER;
   // plain copies: read inside the OpenMP loop
   const std::vector<double> Wv(W.begin(), W.end()), pf(p_freq.begin(), p_freq.end());
@@ -78,7 +79,7 @@ Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p
     int nd = 0, first = -1;
     for (std::size_t j = 0; j < d->size(); ++j) if ((*d)[j]) { ++nd; if (first < 0) first = static_cast<int>(j); }
     if (nd && dup == 0)
-      Rcpp::stop("%d %s rows repeat a variant (CHR, BP, allele pair), the first at row %d: give dup = \"drop\" to leave them out",
+      plink4r::stop("%d %s rows repeat a variant (CHR, BP, allele pair), the first at row %d: give dup = \"drop\" to leave them out",
                  nd, is_t ? "target" : "weight", first + 1);
     std::vector<int>& chr = is_t ? tc : wc;
     for (std::size_t j = 0; j < d->size(); ++j) if ((*d)[j]) chr[j] = 0;
@@ -86,8 +87,8 @@ Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p
   int bt = 0, bw = 0;
   const plink4r::QuadHit th = plink4r::quad_match_best(P0, P1, Tq, na, bt);
   const plink4r::QuadHit wh = plink4r::quad_match_best(P0, P1, Wq, na, bw);
-  if (th.n == 0) Rcpp::stop("no target SNP found in the panel (by CHR, BP37 or BP38 and alleles): check the build and chromosome coding");
-  if (wh.n == 0) Rcpp::stop("no weight SNP found in the panel (by CHR, BP37 or BP38 and alleles): check the build and chromosome coding");
+  if (th.n == 0) plink4r::stop("no target SNP found in the panel (by CHR, BP37 or BP38 and alleles): check the build and chromosome coding");
+  if (wh.n == 0) plink4r::stop("no weight SNP found in the panel (by CHR, BP37 or BP38 and alleles): check the build and chromosome coding");
   // weights outside the panel -> target directly, only when both tables are on the same build
   std::vector<int> wc_out, wb_out;
   std::vector<std::string> wa1_out, wa2_out;
@@ -136,7 +137,7 @@ Rcpp::List weight_condition_cpp(Rcpp::IntegerVector p_chr, Rcpp::IntegerVector p
     for (int r : kv.second) if (p2w[r] >= 0 && p2t[r] < 0) { move = true; break; }
     if (!move) continue;
     const auto f = bfile.find(kv.first);
-    if (f == bfile.end()) Rcpp::stop("no eigen.bin given for block %d", kv.first);
+    if (f == bfile.end()) plink4r::stop("no eigen.bin given for block %d", kv.first);
     job_block.push_back(kv.first); job_file.push_back(f->second); job_rows.push_back(kv.second);
   }
   const int nb = static_cast<int>(job_block.size());

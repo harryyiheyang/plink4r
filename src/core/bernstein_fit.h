@@ -6,11 +6,12 @@
 #ifndef PLINK4R_BERNSTEIN_FIT_H
 #define PLINK4R_BERNSTEIN_FIT_H
 
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
+#include "host.h"
 
 namespace plink4r {
 
@@ -117,11 +118,11 @@ struct Transformation {
 
   // order: the degree M; a and b are the quantiles tail and 1 - tail of y.
   Transformation(const std::vector<double>& y, int order, double tail) : n(static_cast<int>(y.size())), M(order) {
-    if (M < 1) Rcpp::stop("order must be at least 1");
-    if (!(tail >= 0 && tail < 0.5)) Rcpp::stop("tail must lie in [0, 0.5)");
+    if (M < 1) plink4r::stop("order must be at least 1");
+    if (!(tail >= 0 && tail < 0.5)) plink4r::stop("tail must lie in [0, 0.5)");
     a = quantile7(y, tail);
     b = quantile7(y, 1.0 - tail);
-    if (!(b > a)) Rcpp::stop("The %g and %g quantiles of the phenotype are equal.", tail, 1.0 - tail);
+    if (!(b > a)) plink4r::stop("The %g and %g quantiles of the phenotype are equal.", tail, 1.0 - tail);
     transformation_basis(y, a, b, M, C, D);
   }
 
@@ -131,7 +132,7 @@ struct Transformation {
     if (delta.size() == 0) {
       delta = Eigen::VectorXd::Ones(M);
       const double q0 = delta.dot(K * delta);
-      if (!(q0 > 0)) Rcpp::stop("The phenotype is a linear combination of the covariates.");
+      if (!(q0 > 0)) plink4r::stop("The phenotype is a linear combination of the covariates.");
       delta *= std::sqrt(n / q0);  // delta' K delta = n at the fit
     }
     Eigen::VectorXd s(n), s1(n);

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "host.h"
 #include "bernstein_fit.h"
 #include "brent.h"
 #include "covariates.h"
@@ -42,9 +43,9 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
   const int n = y.size(), M = order;
   int p = X.ncol();
   const std::size_t N = n;
-  if (X.nrow() != n || p < 1) Rcpp::stop("y / X do not match");
+  if (X.nrow() != n || p < 1) plink4r::stop("y / X do not match");
   plink4r::require_pairs(ki, kj, kv);
-  if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
+  if (!(h_max > 0 && h_max < 1)) plink4r::stop("h_max must lie in (0, 1)");
   plink4r::require_intercept(X);
   const std::vector<double> yv(y.begin(), y.end());
   plink4r::Transformation h_y(yv, order, tail);
@@ -55,14 +56,14 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
   std::vector<double> Xc;
   const std::vector<int> keep =
       plink4r::drop_aliased(F, Xp, p, Xc, rank_tol, [&]() { F.set_data(Xp, yv.data(), p); });
-  if (n <= p + M) Rcpp::stop("more parameters than samples");
+  if (n <= p + M) plink4r::stop("more parameters than samples");
 
   // Z = [V | Ct]
   Eigen::MatrixXd Z(n, p + M);
   {
     Eigen::Map<const Eigen::MatrixXd> Xm(Xp, n, p);
     const Eigen::LLT<Eigen::MatrixXd> xx(F.Gall.topLeftCorner(p, p));
-    if (xx.info() != Eigen::Success) Rcpp::stop("the covariates cannot be fitted");
+    if (xx.info() != Eigen::Success) plink4r::stop("the covariates cannot be fitted");
     Z.leftCols(p) = Xm;
     xx.matrixU().solveInPlace<Eigen::OnTheRight>(Z.leftCols(p));
     Z.rightCols(M) = h_y.C;
@@ -85,16 +86,16 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
     return 2 * h_y.f + F.logdet + lx;
   };
   const double f0 = m2l(0.0);
-  if (f0 >= big) Rcpp::stop("the null model without kinship cannot be fitted");
+  if (f0 >= big) plink4r::stop("the null model without kinship cannot be fitted");
   const plink4r::BrentResult br = plink4r::brent_min(m2l, 0.0, h_top, h_tol, h_tol * 1e-2, max_eval);
   double rho = br.x, fh = br.fx;
   if (!(fh < f0)) { rho = 0.0; fh = f0; }
-  if (m2l(rho) >= big) Rcpp::stop("H is not positive definite at the estimate");
+  if (m2l(rho) >= big) plink4r::stop("H is not positive definite at the estimate");
   const double loglik = -h_y.f - 0.5 * F.logdet - n * (std::log(h_y.b - h_y.a) + 0.5 * std::log(2.0 * M_PI));
 
   const Eigen::VectorXd hy = h_y.C * h_y.delta;
   F.set_data(Xp, hy.data(), p);
-  if (!F.solve(rho)) Rcpp::stop("the covariates cannot be fitted");
+  if (!F.solve(rho)) plink4r::stop("the covariates cannot be fitted");
   const Rcpp::NumericVector beta(F.beta.data(), F.beta.data() + p);
   if (proj) {
     const std::vector<int> fr = h_y.free_increments();
@@ -107,10 +108,10 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
       for (int v = 0; v < q; ++v) Jf(u, v) = h_y.J(fr[u], fr[v]);
     }
     F.set_data(Z.data(), hy.data(), p + q);
-    if (!F.solve(rho)) Rcpp::stop("the null model cannot be projected");
+    if (!F.solve(rho)) plink4r::stop("the null model cannot be projected");
     const Eigen::MatrixXd Lk = lower(q);
     const Eigen::LLT<Eigen::MatrixXd> R(Lk * Lk.transpose() + Jf);
-    if (R.info() != Eigen::Success) Rcpp::stop("the information of the transformation is singular");
+    if (R.info() != Eigen::Success) plink4r::stop("the information of the transformation is singular");
     F.project(Z.data(), hy.data(), nullptr, 1.0);
     // L1 = [Q1 | Q2 | *]  ->  [Q1 | Q2 Lk' R^-1 | Q2 Lk' delta]
     Eigen::Map<Eigen::MatrixXd> L1(F.L1.data(), n, p + q + 1);

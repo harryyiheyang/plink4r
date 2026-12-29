@@ -3,8 +3,9 @@
 // information of a variant also pays for the estimated transformation (bernstein_null.cpp has the algebra).
 #ifndef PLINK4R_BERNSTEIN_PROJECT_H
 #define PLINK4R_BERNSTEIN_PROJECT_H
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
+#include "host.h"
 #include "null_object.h"
 
 namespace plink4r {
@@ -15,7 +16,7 @@ inline void add_transformation(NullModel& F, const Eigen::MatrixXd& Ct, const Ei
   const std::size_t N = F.n;
   const int p = F.p, q = static_cast<int>(Ct.cols());
   const Eigen::LLT<Eigen::MatrixXd> R(Ct.transpose() * Ct + Df.transpose() * Df);
-  if (R.info() != Eigen::Success) Rcpp::stop("the information of the transformation is singular");
+  if (R.info() != Eigen::Success) plink4r::stop("the information of the transformation is singular");
   Eigen::MatrixXd Ri = Eigen::MatrixXd::Identity(q, q);
   R.matrixU().solveInPlace(Ri);
   F.L1.resize(N * (p + q + 1));

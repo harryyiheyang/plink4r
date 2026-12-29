@@ -31,7 +31,7 @@
 #ifndef PLINK4R_IMPUTE_KERNEL_H
 #define PLINK4R_IMPUTE_KERNEL_H
 
-#include <RcppEigen.h>
+#include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

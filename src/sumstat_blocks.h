@@ -11,6 +11,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "host.h"
 #include "eigen_walk.h"
 #include "resources.h"
 
@@ -32,7 +33,7 @@ inline SumstatBlocks sumstat_blocks(Rcpp::CharacterVector files, Rcpp::IntegerVe
                                     Rcpp::List z) {
   const int nb = blocks.size();
   if (files.size() != nb || typed_index.size() != nb || z.size() != nb)
-    Rcpp::stop("files, blocks, typed_index and z differ in length");
+    plink4r::stop("files, blocks, typed_index and z differ in length");
   SumstatBlocks B;
   B.files = Rcpp::as<std::vector<std::string>>(files);
   B.blocks.resize(nb); B.typed.resize(nb); B.z.resize(nb);
@@ -41,7 +42,7 @@ inline SumstatBlocks sumstat_blocks(Rcpp::CharacterVector files, Rcpp::IntegerVe
     B.blocks[i] = blocks[i];
     B.typed[i] = Rcpp::as<std::vector<int>>(typed_index[i]);
     B.z[i] = Rcpp::as<std::vector<float>>(z[i]);
-    if (B.z[i].size() != B.typed[i].size()) Rcpp::stop("typed_index and z differ in length in block %d", B.blocks[i]);
+    if (B.z[i].size() != B.typed[i].size()) plink4r::stop("typed_index and z differ in length in block %d", B.blocks[i]);
   }
   return B;
 }

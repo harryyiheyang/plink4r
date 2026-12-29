@@ -2,6 +2,7 @@
 #include <Rcpp.h>
 #include <string>
 #include <vector>
+#include "host.h"
 #include "geno_table.h"
 #include "resources.h"
 
@@ -15,8 +16,8 @@ SEXP geno_table_open_cpp(const std::string& path, bool bed, const std::string& v
   t->bed = bed;
   t->variants = plink4r::read_variant_table(variant_text, bed);
   t->samples = plink4r::read_sample_table(sample_text, bed);
-  if (t->variants.size() == 0) Rcpp::stop("No variant in " + variant_text);
-  if (t->samples.size() == 0) Rcpp::stop("No sample in " + sample_text);
+  if (t->variants.size() == 0) plink4r::stop("No variant in " + variant_text);
+  if (t->samples.size() == 0) plink4r::stop("No sample in " + sample_text);
   return t;
 }
 
@@ -48,7 +49,7 @@ SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, 
     plink4r::BgzfCursor c(path);
     h = plink4r::vcf_header(c, path);
   }
-  if (h.samples.empty()) Rcpp::stop("No sample in " + path);
+  if (h.samples.empty()) plink4r::stop("No sample in " + path);
   std::vector<plink4r::VcfSites> part = plink4r::vcf_scan(path, index, h, sel, threads);
   plink4r::VariantTableBuilder b;
   plink4r::VariantFields f;
@@ -63,14 +64,14 @@ SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, 
     p = plink4r::VcfSites();
   }
   t->variants = b.finish();
-  if (t->variants.size() == 0) Rcpp::stop("No variant in " + path + (labels.empty() ? "" : " in the region asked for") +
+  if (t->variants.size() == 0) plink4r::stop("No variant in " + path + (labels.empty() ? "" : " in the region asked for") +
                                            (filter.empty() ? "" : " with the FILTER asked for"));
   bool any_ds = false;
   for (const plink4r::VcfLine& L : t->vcf_lines) {
     any_ds = any_ds || L.ds_field >= 0;
-    if (!dosage && L.gt_field < 0) Rcpp::stop("A line of " + path + " holds no GT.");
+    if (!dosage && L.gt_field < 0) plink4r::stop("A line of " + path + " holds no GT.");
   }
-  if (dosage && !any_ds) Rcpp::stop("No line taken from " + path + " holds DS: open it with field = \"GT\".");
+  if (dosage && !any_ds) plink4r::stop("No line taken from " + path + " holds DS: open it with field = \"GT\".");
   t->samples.fid.assign(h.samples.size(), "0");
   t->samples.iid = std::move(h.samples);
   return t;
