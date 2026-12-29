@@ -48,7 +48,7 @@
 #' @param sample IIDs to score (`NULL` = all .psam rows), in the row order wanted.
 #' @param para named list overriding [geno_score_para()].
 #' @param threads OpenMP threads; 0 takes them from [plink4r_resources()].
-#' @param file A [geno_file()] result of the PGEN, used instead of reading its variant and sample tables (then
+#' @param file A [geno_file()] result of the PGEN or of a VCF, used instead of reading its variant and sample tables (then
 #'   leave `pfile` `NULL`).
 #' @return list(sum = n x q scores (plink2 `<name>_SUM`), avg = sum / allele_ct (`<name>_AVG`),
 #'   allele_ct (`ALLELE_CT`), sample, variants = data.table(CHR, BP, A1, A2, flip (the file counts A2), fill
@@ -92,7 +92,7 @@ geno_score <- function(pfile = NULL, weights, score_cols = NULL, freq_col = "A1F
 
   # ---- variants: the weight's A1 is the file's counted allele, or the other one (flip)
   gf <- .as_geno_file(file, NULL, pfile)
-  if (gf$type != "pgen") stop("geno_score() reads PGEN files.", call. = FALSE)
+  if (gf$type == "bed") stop("geno_score() reads PGEN and VCF files.", call. = FALSE)
   v <- gf$variants
   srow <- if (is.null(sample)) NULL else .geno_samples(gf, as.character(sample))
   n <- if (is.null(srow)) nrow(gf$samples) else length(srow)

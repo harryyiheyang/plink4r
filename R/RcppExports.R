@@ -89,12 +89,20 @@ geno_open_pgen_cpp <- function(file_table, variants, samples, threads) {
     .Call(`_plink4r_geno_open_pgen_cpp`, file_table, variants, samples, threads)
 }
 
+geno_open_vcf_cpp <- function(file, variants, samples, threads) {
+    .Call(`_plink4r_geno_open_vcf_cpp`, file, variants, samples, threads)
+}
+
 geno_info_cpp <- function(ptr) {
     .Call(`_plink4r_geno_info_cpp`, ptr)
 }
 
 geno_table_open_cpp <- function(path, bed, variant_text, sample_text) {
     .Call(`_plink4r_geno_table_open_cpp`, path, bed, variant_text, sample_text)
+}
+
+geno_table_open_vcf_cpp <- function(path, index, labels, beg, end, threads) {
+    .Call(`_plink4r_geno_table_open_vcf_cpp`, path, index, labels, beg, end, threads)
 }
 
 geno_table_variants_cpp <- function(ptr) {

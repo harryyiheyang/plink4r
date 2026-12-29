@@ -339,6 +339,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// geno_open_vcf_cpp
+SEXP geno_open_vcf_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples, int threads);
+RcppExport SEXP _plink4r_geno_open_vcf_cpp(SEXP fileSEXP, SEXP variantsSEXP, SEXP samplesSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type file(fileSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type variants(variantsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type samples(samplesSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(geno_open_vcf_cpp(file, variants, samples, threads));
+    return rcpp_result_gen;
+END_RCPP
+}
 // geno_info_cpp
 Rcpp::List geno_info_cpp(SEXP ptr);
 RcppExport SEXP _plink4r_geno_info_cpp(SEXP ptrSEXP) {
@@ -361,6 +375,22 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const std::string& >::type variant_text(variant_textSEXP);
     Rcpp::traits::input_parameter< const std::string& >::type sample_text(sample_textSEXP);
     rcpp_result_gen = Rcpp::wrap(geno_table_open_cpp(path, bed, variant_text, sample_text));
+    return rcpp_result_gen;
+END_RCPP
+}
+// geno_table_open_vcf_cpp
+SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, const std::vector<std::string>& labels, const std::vector<double>& beg, const std::vector<double>& end, int threads);
+RcppExport SEXP _plink4r_geno_table_open_vcf_cpp(SEXP pathSEXP, SEXP indexSEXP, SEXP labelsSEXP, SEXP begSEXP, SEXP endSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string& >::type path(pathSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type index(indexSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type labels(labelsSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type beg(begSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type end(endSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(geno_table_open_vcf_cpp(path, index, labels, beg, end, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -857,8 +887,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_geno_xtwx_bin_cpp", (DL_FUNC) &_plink4r_geno_xtwx_bin_cpp, 4},
     {"_plink4r_geno_open_bed_cpp", (DL_FUNC) &_plink4r_geno_open_bed_cpp, 4},
     {"_plink4r_geno_open_pgen_cpp", (DL_FUNC) &_plink4r_geno_open_pgen_cpp, 4},
+    {"_plink4r_geno_open_vcf_cpp", (DL_FUNC) &_plink4r_geno_open_vcf_cpp, 4},
     {"_plink4r_geno_info_cpp", (DL_FUNC) &_plink4r_geno_info_cpp, 1},
     {"_plink4r_geno_table_open_cpp", (DL_FUNC) &_plink4r_geno_table_open_cpp, 4},
+    {"_plink4r_geno_table_open_vcf_cpp", (DL_FUNC) &_plink4r_geno_table_open_vcf_cpp, 6},
     {"_plink4r_geno_table_variants_cpp", (DL_FUNC) &_plink4r_geno_table_variants_cpp, 1},
     {"_plink4r_geno_table_samples_cpp", (DL_FUNC) &_plink4r_geno_table_samples_cpp, 1},
     {"_plink4r_geno_write_bed_cpp", (DL_FUNC) &_plink4r_geno_write_bed_cpp, 6},

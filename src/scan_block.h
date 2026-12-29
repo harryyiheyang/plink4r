@@ -15,6 +15,7 @@
 #include <vector>
 #include "geno_table.h"
 #include "pgen_reader.h"
+#include "vcf_file.h"
 
 namespace plink4r {
 
@@ -22,12 +23,13 @@ constexpr int kScanRowChunk = 2048;   // rows of G expanded at a time (multiple 
 constexpr int kScanBlockMax = 4096;   // largest automatic block per thread
 constexpr double kRowBytes = 512.0;   // text of a variant while its block is written, for the memory budget
 
-// The genotype file of a scan: an opened BED (A1 = .bim column 5 counted) or PGEN (the ALT of each variant counted;
-// hard calls or dosages), the variants of its table to scan (vi, 0-based) and the file rows of the analysis samples.
+// The genotype file of a scan: an opened BED (A1 = .bim column 5 counted), PGEN (the ALT of each variant counted;
+// hard calls or dosages) or VCF (the ALT of each variant counted; GT), the variants of its table to scan (vi, 0-based) and the file rows of the analysis samples.
 struct ScanFile {
   const GenoTable& table;
   std::unique_ptr<PgenFile> pf;
   std::unique_ptr<BedFile> bf;
+  std::unique_ptr<VcfFile> vf;
   std::vector<int> vi, si;
   int n_raw = 0, ns = 0;
   bool ident = false, dosage = false;
@@ -37,6 +39,7 @@ struct ScanFile {
         n_raw(static_cast<int>(table_.samples.size())), ns(static_cast<int>(sample_idx.size())) {
     ident = identity_samples(si.data(), ns, n_raw);
     if (table.bed) bf.reset(new BedFile(table.path, n_raw, table.variants.lines(), T));
+    else if (table.vcf) vf.reset(new VcfFile(table.path, n_raw, table.vcf_lines, table.variants.line_alleles, T));
     else pf.reset(new PgenFile(table.path, n_raw, table.variants.line_alleles, T));
     dosage = pf && pf->dosage();
   }
@@ -52,12 +55,12 @@ struct ScanFile {
   int alt(long long j) const { return table.variants.alt[vi[j]]; }
   // What to say of a read that failed at scan variant j.
   std::string failure(long long j) const {
-    return pf ? pf->failure(line(j)) : "Genotype read failed at line " + std::to_string(line(j) + 1) + " of " + table.path;
+    return pf ? pf->failure(line(j)) : vf ? vf->failure(line(j)) : "Genotype read failed at line " + std::to_string(line(j) + 1) + " of " + table.path;
   }
   // Bytes of the read buffers of one thread.
   double thread_bytes() const {
     const double rawb = static_cast<double>((static_cast<std::size_t>(n_raw) + 3) / 4);
-    return (bf ? rawb : (dosage ? 3.0 * n_raw : rawb)) + 1048576.0;
+    return (vf ? rawb + 7.0 * n_raw : dosage ? 3.0 * n_raw : rawb) + 1048576.0;  // a VCF: 4 of text, 3 decoded
   }
 };
 
@@ -147,7 +150,8 @@ struct ScanBlock {
           no += 1; sum += x; sq += x * x;
         }
       } else {
-        const unsigned char* gv = F.bf ? F.bf->read_counts(F.line(j), th) : F.pf->read(F.line(j), F.alt(j), th);
+        const unsigned char* gv = F.bf ? F.bf->read_counts(F.line(j), th) : F.vf ? F.vf->read(F.line(j), F.alt(j), th)
+                                                                                 : F.pf->read(F.line(j), F.alt(j), th);
         if (!gv) { failed = j; mono[s] = 1; continue; }
         unsigned char* dst = &g8[s * sb];
         compact_genovec(gv, F.si.data(), n, F.ident, dst);

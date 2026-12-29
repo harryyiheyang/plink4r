@@ -1,4 +1,4 @@
-// Layer 2 of the hap module: the hap object of hap_open() (the bits of the haplotypes of a phased PGEN behind an
+// Layer 2 of the hap module: the hap object of hap_open() (the bits of the haplotypes of a phased PGEN or VCF behind an
 // external pointer) and its tables of k variants, from R (hap_open_cpp, hap_table_cpp) and from other packages'
 // compiled code (the C entries plink4r_hap_info / plink4r_hap_table of plink4r_api.h, registered here). The R and the
 // C entries call the same hap_tables, so they give identical values.
@@ -16,7 +16,7 @@ const plink4r::HapStore& hap_or_stop(SEXP ptr) {
 }
 }  // namespace
 
-// file: a geno_file() pointer of a PGEN; variants: 0-based rows of its variant table; samples: 0-based file rows.
+// file: a geno_file() pointer of a PGEN or VCF; variants: 0-based rows of its variant table; samples: 0-based file rows.
 // [[Rcpp::export]]
 Rcpp::List hap_open_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples,
                         int threads) {

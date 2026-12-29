@@ -47,7 +47,8 @@
 #'   matrix.
 #' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
 #' @param file A [geno_file()] result of the same file, used instead of reading the variant and sample
-#'   tables (then leave `bedfile` and `pgenfile` `NULL`).
+#'   tables (then leave `bedfile` and `pgenfile` `NULL`). A VCF is opened this way:
+#'   `geno_open(file = geno_file(vcffile = , region = ))`.
 #' @return An object of class `geno` with fields `n`, `p`, `snp` (the column names, `CHR:BP:A1:A2`), per column
 #'   `CHR` (integer chromosome code, see [geno_file()]), `BP`, `A1` (the counted allele), `A2` (the other allele),
 #'   `A1Freq` (observed frequency of `A1`), `row` (its row of [geno_file()]`$variants`), `flipped` (stored
@@ -68,8 +69,8 @@ geno_open <- function(bedfile = NULL, pgenfile = NULL, snp_vec = NULL, sample_ve
   s <- gf$samples
   vidx <- .geno_variants(gf, snp_vec)
   sidx <- .geno_samples(gf, sample_vec)
-  ptr <- if (gf$type == "bed") geno_open_bed_cpp(gf$ptr, vidx - 1L, sidx - 1L, threads) else
-    geno_open_pgen_cpp(gf$ptr, vidx - 1L, sidx - 1L, threads)
+  open_cpp <- switch(gf$type, bed = geno_open_bed_cpp, pgen = geno_open_pgen_cpp, vcf = geno_open_vcf_cpp)
+  ptr <- open_cpp(gf$ptr, vidx - 1L, sidx - 1L, threads)
   X <- .geno_new(ptr, list(snp = .geno_vid(v[vidx]), CHR = v$CHR[vidx], BP = v$BP[vidx], A1 = v$A1[vidx],
                            A2 = v$A2[vidx], row = vidx, flipped = rep(FALSE, length(vidx))),
                  list(sample = s$iid[sidx], fid = s$fid[sidx]), impute = "median", scale = scale, threads = threads,

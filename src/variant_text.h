@@ -191,38 +191,54 @@ struct VariantTable {
   std::size_t lines() const { return line_alleles.size(); }
   std::int32_t code(std::size_t v) const { return chromosome_code[chr[v]]; }
 };
-inline VariantTable read_variant_table(const std::string& path, bool bim) {
-  VariantLines in(path, bim);
-  VariantTable v;
-  TextCodes chromosomes, alleles;
-  std::int32_t c = -1;  // the label of the line before: the lines of a chromosome follow one another
-  const char* s; std::size_t len;
-  VariantFields f;
-  while (in.next(s, len)) {
-    if (len == 0) continue;
-    const std::int32_t line = static_cast<std::int32_t>(v.lines());
-    if (!variant_fields(s, len, bim, f))
-      Rcpp::stop("Line %.0f of the variants of %s has fewer than %d fields.", static_cast<double>(line + 1),
-                 path.c_str(), bim ? 6 : 5);
-    if (c < 0 || chromosomes.text[c].size() != f.chr_n || std::memcmp(chromosomes.text[c].data(), f.chr, f.chr_n) != 0)
-      c = chromosomes.code(f.chr, f.chr_n);
-    const std::int32_t bp = parse_bp(f.pos, f.pos_n), ref = alleles.code(f.ref, f.ref_n);
+// Builds a VariantTable line by line.
+class VariantTableBuilder {
+ public:
+  // One line of a .bim (one variant) or .pvar (one variant per ALT allele).
+  void add(const VariantFields& f, bool bim) {
+    if (c_ < 0 || chromosomes_.text[c_].size() != f.chr_n || std::memcmp(chromosomes_.text[c_].data(), f.chr, f.chr_n) != 0)
+      c_ = chromosomes_.code(f.chr, f.chr_n);
+    const std::int32_t line = static_cast<std::int32_t>(v_.lines());
+    const std::int32_t bp = parse_bp(f.pos, f.pos_n), ref = alleles_.code(f.ref, f.ref_n);
     int k = 0;
     for (const char* b = f.alt; ; ) {  // the ALT alleles of the line: one for a .bim line
       const char* e = bim ? nullptr : static_cast<const char*>(std::memchr(b, ',', f.alt + f.alt_n - b));
       if (!e) e = f.alt + f.alt_n;
-      v.chr.push_back(c); v.bp.push_back(bp); v.a2.push_back(ref);
-      v.a1.push_back(alleles.code(b, static_cast<std::size_t>(e - b)));
-      v.line.push_back(line); v.alt.push_back(++k);
+      v_.chr.push_back(c_); v_.bp.push_back(bp); v_.a2.push_back(ref);
+      v_.a1.push_back(alleles_.code(b, static_cast<std::size_t>(e - b)));
+      v_.line.push_back(line); v_.alt.push_back(++k);
       if (e == f.alt + f.alt_n) break;
       b = e + 1;
     }
-    v.line_alleles.push_back(k + 1);
+    v_.line_alleles.push_back(k + 1);
   }
-  v.chromosomes = std::move(chromosomes.text);
-  v.alleles = std::move(alleles.text);
-  for (const std::string& label : v.chromosomes) v.chromosome_code.push_back(chr_code(label.data(), label.size()));
-  return v;
+  std::size_t lines() const { return v_.lines(); }
+  // The table; the builder is used up.
+  VariantTable finish() {
+    v_.chromosomes = std::move(chromosomes_.text);
+    v_.alleles = std::move(alleles_.text);
+    for (const std::string& label : v_.chromosomes) v_.chromosome_code.push_back(chr_code(label.data(), label.size()));
+    return std::move(v_);
+  }
+
+ private:
+  VariantTable v_;
+  TextCodes chromosomes_, alleles_;
+  std::int32_t c_ = -1;  // the label of the line before: the lines of a chromosome follow one another
+};
+inline VariantTable read_variant_table(const std::string& path, bool bim) {
+  VariantLines in(path, bim);
+  VariantTableBuilder t;
+  const char* s; std::size_t len;
+  VariantFields f;
+  while (in.next(s, len)) {
+    if (len == 0) continue;
+    if (!variant_fields(s, len, bim, f))
+      Rcpp::stop("Line %.0f of the variants of %s has fewer than %d fields.", static_cast<double>(t.lines() + 1),
+                 path.c_str(), bim ? 6 : 5);
+    t.add(f, bim);
+  }
+  return t.finish();
 }
 
 // The samples of a .fam (columns 1 and 2: family and individual ID, no header) or of a .psam (the columns named

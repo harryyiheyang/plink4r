@@ -1,10 +1,20 @@
-#' Open a BED or PGEN file: its variant and sample tables, read once
+#' Open a BED, PGEN or VCF file: its variant and sample tables, read once
 #'
 #' Reads `.bim` / `.fam` (BED) or `.pvar` / `.psam` (PGEN) once, in compiled code, without any genotypes. Every
 #' function of the package that reads a genotype file takes the result as `file =` and then reads neither table
 #' again; a path given in its place is opened by the same reader, once in that call.
 #'
-#' A `.pvar` line that names several ALT alleles is one variant per ALT allele, in the order the line names them:
+#' A VCF (`vcffile`) is read by its genotypes (`GT`) alone, phased or not, and every function that takes `file =`
+#' works on it: `geno_open(file = )`, `hap_open(file = )`, `geno_haplotype(file = )`, `gwas(file = )` and so on. The
+#' file must be compressed with bgzip. Opening it reads the sites and passes over the genotypes: where `FORMAT` is `GT`
+#' alone and every call is written with three characters (`0|1`), only the compressed blocks that hold the start of a
+#' line are inflated, so the cost hardly depends on the number of samples. With a `.tbi` or `.csi` index next to the
+#' file the sites are read by several threads and `region` goes straight to its part of the file; without one the file
+#' is passed over from its first line to its last. The genotypes of a variant are read when a function asks for them,
+#' and only its. In a VCF `a|b` is phased and `a/b` is not; a haploid call `a` is read as `a|a`; a call with a missing
+#' allele is missing; FILTER, QUAL and dosages (`DS`) are not used.
+#'
+#' A `.pvar` or VCF line that names several ALT alleles is one variant per ALT allele, in the order the line names them:
 #' each counts that one allele (a sample that carries another ALT of the line counts 0 of it), so every variant of
 #' the table has one counted allele `A1` and one other allele `A2`, and every function works on it as on a line
 #' with one ALT. A file without such lines has one variant per line. No variant ID is read: a variant is `CHR`,
@@ -12,7 +22,12 @@
 #'
 #' @param bedfile PLINK 1 BED path or prefix (`.bim` and `.fam` alongside).
 #' @param pgenfile PLINK 2 PGEN path or prefix (`.pvar` or `.pvar.zst`, and `.psam` alongside).
-#' @return A list of class `geno_file`: `type` ("bed" / "pgen"), `path` (the .bed / .pgen), `prefix`, `ptr` (the
+#' @param vcffile VCF compressed with bgzip (`.vcf.gz`), its index `.tbi` or `.csi` alongside if there is one.
+#' @param region For a VCF, the part to open: `"16"`, `"chr16:53700000"` (one position) or
+#'   `"chr16:53700000-53800000"` (both ends included), or several of them; `NULL` opens the whole file. A variant is
+#'   in a region when its `POS` is. The chromosome matches with or without `chr`.
+#' @param threads Number of OpenMP threads that read the sites of a VCF; 0 takes them from [plink4r_resources()].
+#' @return A list of class `geno_file`: `type` ("bed" / "pgen" / "vcf"), `path` (the .bed / .pgen / .vcf.gz), `prefix`, `ptr` (the
 #'   tables as the compiled code holds them: an external pointer, valid in this R session only, so the object is
 #'   neither saved with `saveRDS` nor sent to parallel workers), `variants` = data.table(row, CHR, BP, A1, A2) with
 #'   `A1` the counted allele (bim column 5 / one ALT allele) and `A2` the other (bim column 6 / REF), both in upper
@@ -21,8 +36,11 @@
 #'   data.table(row, fid, iid). Select windows by row, e.g. `gf$variants[CHR == 16 & BP >= lo & BP <= hi, row]`,
 #'   and pass them as `snp_vec`.
 #' @export
-geno_file <- function(bedfile = NULL, pgenfile = NULL) {
-  if (is.null(bedfile) == is.null(pgenfile)) stop("Give exactly one of bedfile and pgenfile.", call. = FALSE)
+geno_file <- function(bedfile = NULL, pgenfile = NULL, vcffile = NULL, region = NULL, threads = 4L) {
+  if (sum(!is.null(bedfile), !is.null(pgenfile), !is.null(vcffile)) != 1L)
+    stop("Give exactly one of bedfile, pgenfile and vcffile.", call. = FALSE)
+  if (!is.null(vcffile)) return(.geno_file_vcf(vcffile, region, .threads(threads)))
+  if (!is.null(region)) stop("region is for a VCF.", call. = FALSE)
   tmp <- NULL
   if (!is.null(bedfile)) {
     path <- .geno_bed_path(bedfile)
@@ -44,6 +62,38 @@ geno_file <- function(bedfile = NULL, pgenfile = NULL) {
   for (f in text) if (!file.exists(f)) stop("File not found: ", f, call. = FALSE)
   ptr <- geno_table_open_cpp(path, type == "bed", normalizePath(text[1L], winslash = "/"),
                              normalizePath(text[2L], winslash = "/"))
+  .geno_file_new(ptr, type, path, base)
+}
+
+# geno_file() of a VCF.
+.geno_file_vcf <- function(vcffile, region, threads) {
+  if (!file.exists(vcffile)) stop("File not found: ", vcffile, call. = FALSE)
+  path <- normalizePath(vcffile, winslash = "/")
+  index <- paste0(path, c(".tbi", ".csi"))
+  index <- c(index[file.exists(index)], "")[1L]
+  r <- .vcf_regions(region)
+  .geno_file_new(geno_table_open_vcf_cpp(path, index, r$chr, r$beg, r$end, threads), "vcf", path,
+                 sub("\\.vcf(\\.b?gz)?$", "", path))
+}
+
+# "16", "chr16:100" or "chr16:100-200" as chromosome label, first and last position.
+.vcf_regions <- function(region) {
+  if (is.null(region)) return(list(chr = character(), beg = numeric(), end = numeric()))
+  region <- as.character(region)
+  re <- "^([^:]+)(:([0-9]+)(-([0-9]+))?)?$"
+  if (!length(region) || anyNA(region) || !all(grepl(re, region)))
+    stop('region must be written "chr16", "chr16:100" or "chr16:100-200".', call. = FALSE)
+  part <- function(k) sub(re, paste0("\\", k), region)
+  beg <- suppressWarnings(as.numeric(part(3L)))
+  end <- suppressWarnings(as.numeric(part(5L)))
+  end <- ifelse(is.na(beg), 2^31 - 1, ifelse(is.na(end), beg, pmin(end, 2^31 - 1)))
+  beg <- ifelse(is.na(beg), 1, beg)
+  if (any(beg > end)) stop("region ends before it starts: ", region[which(beg > end)[1L]], call. = FALSE)
+  list(chr = part(1L), beg = beg, end = end)
+}
+
+# The geno_file object of the opened tables ptr.
+.geno_file_new <- function(ptr, type, path, base) {
   v <- geno_table_variants_cpp(ptr)
   s <- geno_table_samples_cpp(ptr)
   structure(list(type = type, path = path, prefix = base, ptr = ptr,

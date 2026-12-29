@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "geno_table.h"
+#include "resources.h"
 
 // path: the .bed / .pgen; bed: whether a BED; variant_text: its .bim / .pvar (plain text); sample_text: its .fam /
 // .psam. Reads the two texts and returns the table behind an external pointer.
@@ -16,6 +17,49 @@ SEXP geno_table_open_cpp(const std::string& path, bool bed, const std::string& v
   t->samples = plink4r::read_sample_table(sample_text, bed);
   if (t->variants.size() == 0) Rcpp::stop("No variant in " + variant_text);
   if (t->samples.size() == 0) Rcpp::stop("No sample in " + sample_text);
+  return t;
+}
+
+// path: a bgzip VCF; index: its .tbi / .csi, or "" (one thread then reads the file from end to end); labels, beg, end:
+// the regions to take (positions 1-based, both ends included), none for the whole file. Reads the samples and the sites,
+// not the genotypes, and returns the table behind an external pointer; the lines of the table are the lines taken.
+// [[Rcpp::export]]
+SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, const std::vector<std::string>& labels,
+                             const std::vector<double>& beg, const std::vector<double>& end, int threads) {
+  threads = plink4r::resolve_threads(threads);
+  std::vector<plink4r::VcfRegion> regions(labels.size());
+  for (std::size_t k = 0; k < labels.size(); ++k) {
+    regions[k].label = labels[k];
+    regions[k].code = plink4r::chr_code(labels[k].data(), labels[k].size());
+    regions[k].beg = static_cast<std::int64_t>(beg[k]);
+    regions[k].end = static_cast<std::int64_t>(end[k]);
+  }
+  Rcpp::XPtr<plink4r::GenoTable> t(new plink4r::GenoTable, true);
+  t->path = path;
+  t->vcf = true;
+  plink4r::VcfHeader h;
+  {
+    plink4r::BgzfCursor c(path);
+    h = plink4r::vcf_header(c, path);
+  }
+  if (h.samples.empty()) Rcpp::stop("No sample in " + path);
+  std::vector<plink4r::VcfSites> part = plink4r::vcf_scan(path, index, h, regions, threads);
+  plink4r::VariantTableBuilder b;
+  plink4r::VariantFields f;
+  for (plink4r::VcfSites& p : part) {
+    for (std::size_t i = 0; i < p.pvar.size();) {
+      const std::size_t e = p.pvar.find('\n', i);
+      plink4r::variant_fields(p.pvar.data() + i, e - i, false, f);
+      b.add(f, false);
+      i = e + 1;
+    }
+    t->vcf_lines.insert(t->vcf_lines.end(), p.line.begin(), p.line.end());
+    p = plink4r::VcfSites();
+  }
+  t->variants = b.finish();
+  if (t->variants.size() == 0) Rcpp::stop("No variant in " + path + (labels.empty() ? "" : " in the region asked for"));
+  t->samples.fid.assign(h.samples.size(), "0");
+  t->samples.iid = std::move(h.samples);
   return t;
 }
 

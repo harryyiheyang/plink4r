@@ -1,8 +1,8 @@
-// geno_haplotype_cpp: the two haplotypes of every sample at the variants of a PGEN file with phased hard calls, as
+// geno_haplotype_cpp: the two haplotypes of every sample at the variants of a PGEN or VCF file with phased hard calls, as
 // two 0 / 1 matrices (samples x variants): h1 = the variant's counted allele (A1: one ALT allele of its line) on the
 // first haplotype, h2 = on the second.
 //
-// A line is read with its phase (PgenFile::read_haplotypes: the allele on each haplotype of every sample) and a
+// A line is read with its phase (PhasedFile::read_haplotypes: the allele on each haplotype of every sample) and a
 // variant, which counts the ALT allele a of that line, takes for each sample:
 //   both alleles known and placed (a homozygote, or a heterozygote whose phase the file holds)
 //                                  h1 = 1 if the first haplotype carries a, else 0; h2 the same for the second
@@ -19,9 +19,10 @@
 #include "geno_table.h"
 #include "hap_store.h"
 #include "pgen_reader.h"
+#include "phased_file.h"
 #include "resources.h"
 
-// file: the genotype file as opened (geno_table.h), a PGEN; variants: 0-based variants of its table, the columns
+// file: the genotype file as opened (geno_table.h), a PGEN or VCF; variants: 0-based variants of its table, the columns
 // wanted; samples: 0-based file rows, the rows wanted.
 // [[Rcpp::export]]
 Rcpp::List geno_haplotype_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples,
@@ -29,8 +30,7 @@ Rcpp::List geno_haplotype_cpp(SEXP file, const Rcpp::IntegerVector& variants, co
   using plink4r::PgenFile;
   threads = plink4r::resolve_threads(threads);
   const plink4r::GenoTable& gt = plink4r::geno_table(file);
-  if (gt.bed) Rcpp::stop("A BED file holds no phase: " + gt.path);
-  PgenFile pf(gt.path, gt.samples.size(), gt.variants.line_alleles, threads);
+  plink4r::PhasedFile pf(gt, threads);
   const std::ptrdiff_t n = samples.size(), p = variants.size();
   Rcpp::IntegerMatrix h1(n, p), h2(n, p);
   Rcpp::IntegerVector n_unphased(p), n_missing(p);

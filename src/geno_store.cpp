@@ -1,4 +1,4 @@
-// geno_store.cpp: a geno object from a BED, a PGEN or PGEN records (encode_variant), and its column statistics.
+// geno_store.cpp: a geno object from a BED, a PGEN, a VCF or PGEN records (encode_variant), and its column statistics.
 
 #include <Rcpp.h>
 #include <algorithm>
@@ -10,6 +10,7 @@
 #include "geno_table.h"
 #include "pgen_reader.h"
 #include "resources.h"
+#include "vcf_file.h"
 
 using namespace geno_store;
 
@@ -353,6 +354,45 @@ SEXP geno_open_pgen_cpp(SEXP file_table, const Rcpp::IntegerVector& variants, co
     }
     if (failed >= 0) Rcpp::stop(file.failure(static_cast<std::size_t>(failed)));
     if (range) Rcpp::stop("Dosage above 2 in PGEN file: " + path);
+    Rcpp::checkUserInterrupt();
+  }
+  finish_stats(*g);
+  return g;
+}
+
+// file: the genotype file as opened (geno_table.h), a VCF; variants: 0-based variants of its table, the columns
+// wanted (each the count of one ALT allele of its line); samples: 0-based file rows, the rows wanted.
+// [[Rcpp::export]]
+SEXP geno_open_vcf_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcpp::IntegerVector& samples,
+                       int threads) {
+  threads = resolve_threads(threads);
+  const plink4r::GenoTable& gt = plink4r::geno_table(file);
+  plink4r::VcfFile vf(gt.path, gt.samples.size(), gt.vcf_lines, gt.variants.line_alleles, threads);
+  Rcpp::XPtr<Geno> g(new Geno, true);
+  const std::vector<int> rows = to_rows(samples);
+  init_geno(*g, rows.size(), variants.size());
+  const bool identity = plink4r::identity_samples(rows.data(), static_cast<int>(rows.size()), static_cast<int>(vf.samples()));
+  const std::size_t W = g->G.words, p = g->p;
+  std::vector<u64> gvbuf(static_cast<std::size_t>(threads) * 2 * W), missbuf(static_cast<std::size_t>(threads) * W);
+  for (std::size_t g0 = 0; g0 < p; g0 += kGroup) {
+    const std::size_t count = std::min(kGroup, p - g0);
+    int failed = -1;
+    #pragma omp parallel for num_threads(threads) schedule(static)
+    for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(count); ++k) {
+      const int t = plink4r::thread_id();
+      const int v = variants[g0 + k];
+      const unsigned char* row = vf.read(static_cast<std::size_t>(gt.variants.line[v]), gt.variants.alt[v], t);
+      if (!row) {
+        #pragma omp atomic write
+        failed = gt.variants.line[v];
+        continue;
+      }
+      u64* gv = gvbuf.data() + static_cast<std::size_t>(t) * 2 * W;
+      std::memset(gv, 0, 2 * W * sizeof(u64));
+      plink4r::compact_genovec(row, rows.data(), static_cast<int>(rows.size()), identity, reinterpret_cast<unsigned char*>(gv));
+      encode_variant(*g, g0 + k, gv, nullptr, nullptr, 0, missbuf.data() + static_cast<std::size_t>(t) * W);
+    }
+    if (failed >= 0) Rcpp::stop(vf.failure(static_cast<std::size_t>(failed)));
     Rcpp::checkUserInterrupt();
   }
   finish_stats(*g);

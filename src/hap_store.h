@@ -1,4 +1,4 @@
-// Layer 1 of the hap module: the bits of the haplotypes of a phased PGEN (HapStore), the read rule of one sample
+// Layer 1 of the hap module: the bits of the haplotypes of a phased PGEN or VCF (HapStore), the read rule of one sample
 // (hap_call), the store built from a file (hap_build), batches of tables of k variants (hap_tables) and the store
 // behind an external pointer (hap_store). Haplotype order: sample 1 h1, sample 1 h2, sample 2 h1, ...; haplotype h is
 // bit (h & 63) of word (h >> 6); the bits past the last haplotype are 0 in H and K.
@@ -12,6 +12,7 @@
 #include "geno_table.h"
 #include "hap_kernel.h"
 #include "pgen_reader.h"
+#include "phased_file.h"
 #include "resources.h"
 
 namespace plink4r {
@@ -41,9 +42,8 @@ inline int hap_call(unsigned char state, unsigned char a1, unsigned char a2, uns
 // n of them, in the order given), read into a HapStore. One loop iteration per variant; each writes its own words.
 inline HapStore hap_build(const GenoTable& gt, const int* vars, std::ptrdiff_t p, const int* rows, std::ptrdiff_t n,
                           int threads) {
-  if (gt.bed) Rcpp::stop("A BED file holds no phase: " + gt.path);
   threads = resolve_threads(threads);
-  PgenFile pf(gt.path, gt.samples.size(), gt.variants.line_alleles, threads);
+  PhasedFile pf(gt, threads);
   HapStore S;
   S.nh = static_cast<int>(2 * n); S.p = static_cast<int>(p); S.nw = (static_cast<std::size_t>(S.nh) + 63) / 64;
   S.H.assign(static_cast<std::size_t>(p) * S.nw, 0); S.K.assign(static_cast<std::size_t>(p) * S.nw, 0);
