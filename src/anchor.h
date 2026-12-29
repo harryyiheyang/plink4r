@@ -10,67 +10,77 @@
 #ifndef PLINK4R_ANCHOR_H
 #define PLINK4R_ANCHOR_H
 #include <RcppEigen.h>
-#include <algorithm>
 #include <cmath>
-#include "cgf_binomial.h"
+#include <vector>
 
 namespace plink4r {
 
 constexpr int kAnchorIter = 100, kAnchorHalve = 40;
-constexpr double kAnchorTol = 1e-12;  // the squared length of the last step, in standard errors
+constexpr double kAnchorTol = 1e-8;  // the squared length of the last step, in standard errors
 
 // beta is the minimum of the convex f(beta) = sum_i k_i K_i(gt_i' beta) + beta' rest beta / 2 - u' beta, k_i = 1 + c h_i,
 // K_i the cumulant generating function of y_i - mu0_i.
 struct AnchoredModel {
-  Eigen::MatrixXd G;       // S x (m + 1): gt of m samples one by one, then of the n0 (a real number) that share theirs
+  std::vector<double> G;   // S x (m + 1): gt of m samples one by one, then of the n0 (a real number) that share theirs
   std::vector<double> mu;  // m + 1: their mu0
   double n0 = 0;
   Eigen::MatrixXd rest;    // information of the samples whose part is linear
   Eigen::MatrixXd A;       // S x S
   double c = 0;
+  std::vector<double> k;   // k_i; kept, as G and mu, from one variant to the next (memory not asked for again)
 
   // step: the one-step estimate A^-1 u; also the result where the search fails.
-  Eigen::VectorXd solve(const Eigen::VectorXd& step) const {
-    const int S = static_cast<int>(A.rows()), m = static_cast<int>(G.cols());
+  Eigen::VectorXd solve(const Eigen::VectorXd& step) {
+    const int S = static_cast<int>(A.rows()), m = static_cast<int>(mu.size());
     const Eigen::LLT<Eigen::MatrixXd> R(A);
     if (R.info() != Eigen::Success) return step;
     const Eigen::VectorXd u = A * step;
-    Eigen::MatrixXd B = G;
-    R.matrixL().solveInPlace(B);
-    Eigen::ArrayXd k(m);
-    for (int i = 0; i < m; ++i) k[i] = (i < m - 1 ? 1.0 : n0) * (1.0 + c * mu[i] * (1.0 - mu[i]) * B.col(i).squaredNorm());
-    auto value = [&](const Eigen::VectorXd& b) {
-      const Eigen::VectorXd a = G.transpose() * b;
-      double f = 0.5 * b.dot(rest * b) - u.dot(b);
-      for (int i = 0; i < m; ++i) f += k[i] * BinomialCgf::log_mean(a[i], mu[i]);
+    const Eigen::MatrixXd Ai = R.solve(Eigen::MatrixXd::Identity(S, S));
+    k.resize(m);
+    for (int i = 0; i < m; ++i) {
+      const double* gi = G.data() + static_cast<std::size_t>(i) * S;
+      double h = 0;
+      for (int j = 0; j < S; ++j)
+        for (int l = 0; l < S; ++l) h += gi[j] * Ai(l, j) * gi[l];
+      k[i] = (i < m - 1 ? 1.0 : n0) * (1.0 + c * mu[i] * (1.0 - mu[i]) * h);
+    }
+    // f at b, minus its gradient g and its Hessian I (lower triangle), in one pass
+    Eigen::VectorXd b = Eigen::VectorXd::Zero(S), g(S), gn(S), d;
+    Eigen::MatrixXd I(S, S), In(S, S);
+    auto at = [&](const Eigen::VectorXd& x, Eigen::VectorXd& gr, Eigen::MatrixXd& H) {
+      gr = u - rest * x;
+      H = rest;
+      double f = 0.5 * x.dot(rest * x) - u.dot(x);
+      for (int i = 0; i < m; ++i) {
+        const double* gi = G.data() + static_cast<std::size_t>(i) * S;
+        double a = 0;
+        for (int j = 0; j < S; ++j) a += gi[j] * x[j];
+        // p and K_i as BinomialCgf has them, off one exponential
+        const double e = std::exp(-std::fabs(a)), q = 1.0 - mu[i], D = a > 0 ? mu[i] + q * e : q + mu[i] * e;
+        const double p = a > 0 ? mu[i] / D : mu[i] * e / D, r = k[i] * (p - mu[i]), v = k[i] * p * (1.0 - p);
+        f += k[i] * (std::log(D) + (a > 0 ? a * q : -a * mu[i]));
+        for (int j = 0; j < S; ++j) {
+          gr[j] -= r * gi[j];
+          for (int l = j; l < S; ++l) H(l, j) += v * gi[j] * gi[l];
+        }
+      }
       return f;
     };
-    Eigen::VectorXd b = Eigen::VectorXd::Zero(S), d, g;
-    Eigen::MatrixXd I;
-    double f = 0;
+    // from the one-step estimate, which is next to beta for all but the rare variants, or from 0 where f is lower there
+    double f = at(step, g, I);
+    if (f < 0) b = step; else f = at(b, g, I);
     for (int it = 0; it < kAnchorIter; ++it) {
-      const Eigen::VectorXd a = G.transpose() * b;
-      Eigen::ArrayXd v(m);
-      g = u - rest * b;
-      for (int i = 0; i < m; ++i) {
-        const double p = BinomialCgf::tilted_mean(a[i], mu[i]);
-        g -= k[i] * (p - mu[i]) * G.col(i);
-        v[i] = k[i] * p * (1.0 - p);
-      }
-      B = (G.array().rowwise() * v.sqrt().transpose()).matrix();
-      I = rest;
-      I.noalias() += B * B.transpose();
       const Eigen::LLT<Eigen::MatrixXd> H(I);
       if (H.info() != Eigen::Success) return step;
       d = H.solve(g);
       const double gain = g.dot(d);
       if (!std::isfinite(gain)) return step;
       if (gain <= kAnchorTol) return b + d;
-      double t = 1.0, fn = value(b + d);
-      for (int q = 0; q < kAnchorHalve && !(fn <= f - 1e-4 * t * gain); ++q) { t *= 0.5; fn = value(b + t * d); }
+      double t = 1.0, fn = at(b + d, gn, In);
+      for (int q = 0; q < kAnchorHalve && !(fn <= f - 1e-4 * t * gain); ++q) { t *= 0.5; fn = at(b + t * d, gn, In); }
       if (!(fn < f)) return gain < 1e-6 ? b : step;  // rounding error: as near as f tells
       b += t * d;
-      f = fn;
+      f = fn; g.swap(gn); I.swap(In);
     }
     return step;
   }

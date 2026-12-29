@@ -101,7 +101,7 @@ class NullScores {
                           16.0 * (2.0 * N_.K.pairs + nr) * 3 + 8.0 * nr * L.S +
                           (std::isfinite(z_spa_) ? EventScore::shared_bytes(N_.n, 2 * L.k) : 0.0);
     const double per_thread = 8.0 * n * (1 + L.S) + 8.0 * nr * L.S + F.thread_bytes() +
-                              (std::isfinite(z_spa_) ? EventScore::thread_bytes(N_.n) : 0.0);
+                              (std::isfinite(z_spa_) ? EventScore::thread_bytes(N_.n, L.S) : 0.0);
     const int b = scan_block_size(block, mem_gb, shared, per_thread, ScoreBlock::var_bytes(L, F.dosage),
                                   static_cast<int>(F.vi.size()), N_.n, T);
     std::vector<NullBlock> wk(T);

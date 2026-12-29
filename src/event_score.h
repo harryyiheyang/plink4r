@@ -30,6 +30,7 @@ struct EventCarriers {
   double var = 0;                      // of u
   double w0 = 0, n0 = 0, mu0 = 0;      // the samples that are not carriers: their sum of w, and as in cgf_binomial.h
   double g0 = 0, rest = 0;
+  AnchoredModel model;
 };
 
 class EventScore {
@@ -48,7 +49,7 @@ class EventScore {
     mu_sum_ = 0;
     for (double m : N.mu) mu_sum_ += m;
   }
-  static double thread_bytes(int n) { return 36.0 * n; }
+  static double thread_bytes(int n, int S) { return (52.0 + 8.0 * S) * n; }
   static double shared_bytes(int n, int k) { return 8.0 * n * k; }
 
   // Slot s of W: its carriers, with M = Q'Z and A = Z'WZ - M'M as the scan has them (M nullptr: both are computed
@@ -155,27 +156,34 @@ class EventScore {
   // The coefficients of the first S1 columns of Z in a logistic model, whose one-step estimates are `step`, held together by
   // an anchor of c samples each (anchor.h; c < 0: the square root of the number of cases). Without an anchor (c = 0), and in
   // the Cox model, `step`.
-  Eigen::VectorXd beta(const EventCarriers& C, const Eigen::VectorXd& step, double c) const {
+  Eigen::VectorXd beta(EventCarriers& C, const Eigen::VectorXd& step, double c) const {
     if (c == 0 || N_->events != NullModel::kBinary) return step;
     const int m = static_cast<int>(C.id.size()), S1 = static_cast<int>(step.size());
     const std::size_t n = N_->n;
-    AnchoredModel F;
+    AnchoredModel& F = C.model;
     F.c = c < 0 ? std::sqrt(mu_sum_) : c;
     F.A = C.A.topLeftCorner(S1, S1);
     F.n0 = C.n0;
     F.mu.assign(C.mu.begin(), C.mu.end());
     F.mu.push_back(C.n0 > 0 ? C.mu0 : 0.5);
-    F.G.setZero(S1, m + 1);
-    Eigen::MatrixXd Gw(S1, m);
-    for (int i = 0; i < m; ++i) {
-      for (int j = 0; j < S1; ++j) F.G(j, i) = C.z[i] * E_[j * n + C.id[i]];
-      F.G.col(i).noalias() -= C.M.leftCols(S1).transpose() * Vt_.col(C.id[i]);
-      Gw.col(i) = std::sqrt(C.w[i]) * F.G.col(i);
-      if (C.n0 > 0) F.G.col(m) -= C.w[i] / C.w0 * F.G.col(i);
-    }
+    F.G.resize(static_cast<std::size_t>(S1) * (m + 1));
+    Eigen::Map<Eigen::VectorXd> g0(F.G.data() + static_cast<std::size_t>(m) * S1, S1);
+    g0.setZero();
     F.rest = F.A;
-    F.rest.noalias() -= Gw * Gw.transpose();
-    if (C.n0 > 0) F.rest.noalias() -= C.w0 * F.G.col(m) * F.G.col(m).transpose();
+    Eigen::VectorXd sum = Eigen::VectorXd::Zero(S1);  // of w gt
+    for (int i = 0; i < m; ++i) {
+      double* gi = F.G.data() + static_cast<std::size_t>(i) * S1;
+      const double* v = Vt_.data() + static_cast<std::size_t>(C.id[i]) * k_;
+      for (int j = 0; j < S1; ++j) gi[j] = C.z[i] * E_[j * n + C.id[i]] - dot(C.M.data() + static_cast<std::size_t>(j) * k_, v, k_);
+      for (int j = 0; j < S1; ++j) {
+        sum[j] += C.w[i] * gi[j];
+        for (int l = 0; l < S1; ++l) F.rest(l, j) -= C.w[i] * gi[l] * gi[j];
+      }
+    }
+    if (C.n0 > 0) {
+      g0 = -sum / C.w0;
+      F.rest.noalias() -= C.w0 * g0 * g0.transpose();
+    }
     return F.solve(step);
   }
 
