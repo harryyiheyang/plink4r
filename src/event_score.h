@@ -50,8 +50,8 @@ class EventScore {
   static double thread_bytes(int n) { return 36.0 * n; }
   static double shared_bytes(int n, int k) { return 8.0 * n * k; }
 
-  // Slot s of W: its carriers, with M = Q'Z and A = Z'WZ - M'M as the scan has them (nullptr: computed here, from the
-  // carriers).
+  // Slot s of W: its carriers, with M = Q'Z and A = Z'WZ - M'M as the scan has them (M nullptr: both are computed
+  // here, from the carriers).
   void load(const ScanBlock& W, int s, const double* M, const double* A, EventCarriers& C) const {
     const double mean = W.mean[s], base = mean > 1.0 ? 2.0 : 0.0, b = base - mean;  // b: a sample that is not a carrier
     C.slot = s;
@@ -78,7 +78,7 @@ class EventScore {
     const int m = static_cast<int>(C.id.size());
     C.w.resize(m); C.mu.resize(m); C.gt.resize(m);
     for (int c = 0; c < m; ++c) { C.mu[c] = N_->mu[C.id[c]]; C.w[c] = N_->event_variance(C.mu[c]); }
-    if (M && A) {
+    if (M) {
       C.M = Eigen::Map<const Eigen::MatrixXd>(M, k_, S_);
       C.A = Eigen::Map<const Eigen::MatrixXd>(A, S_, S_);
       return;

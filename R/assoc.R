@@ -20,7 +20,8 @@
 #' Common variants: every test here is a large-sample test, meant for variants with a minor allele frequency above 0.01.
 #' Logistic and Cox models with few cases (events): a variant with a normal P value of at most `spa_p` gets that of the
 #' saddlepoint approximation of the same score; `BETA` of a logistic model is then held by an anchor (`anchor`), and `SE` is
-#' `|BETA|` over the `|Z|` of that P value, so that the three agree. Variants are not filtered here: every variant of the
+#' `|BETA|` over the `|Z|` of that P value, so that the three agree. With a kinship the distribution of the score is that of
+#' unrelated samples with the same means, scaled to the variance the kinship gives (as SAIGE, Zhou et al. 2018). Variants are not filtered here: every variant of the
 #' file is tested, in file order. To test a part of them, write that part to a file of its own first (e.g. with PLINK).
 #'
 #' The result is written to the text file `out` as the scan goes; R holds nothing of it. The file is tab-separated,
@@ -100,7 +101,8 @@ gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FA
 #'
 #' Logistic and Cox models with few cases: the saddlepoint approximation and the anchor as in [gwas()], for the marginal
 #' effect, `BETA_G` and every interaction, each by itself, and so for `P_INT` of one exposure term. `P_JOINT`, and `P_INT` of
-#' several terms, stay chi-square tests, which are too small far out when there are few cases.
+#' several terms, stay chi-square tests, which are too small far out when there are few cases. Where the carriers of a
+#' rare variant are all cases, the interaction still is a step from the null model and its size is not to be read.
 #'
 #' Common variants, as [gwas()]: use variants with a minor allele frequency above 0.01.
 #'

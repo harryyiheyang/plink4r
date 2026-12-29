@@ -292,6 +292,16 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
         M.ss[pos] = tt[q];
       }
     }
+    // the expected events of a sample: the sum over its records
+    std::vector<double> mu(N, 0.0);
+    Eigen::MatrixXd X1(n, pc + 1);
+    X1.col(0).setOnes();
+    if (pc > 0) X1.rightCols(pc) = Eigen::Map<const Eigen::MatrixXd>(Xp, n, pc);
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < nint[i]; ++j) mu[i] -= std::expm1(-std::exp(par[j] + xb[i]));
+      mu[i] = std::max(mu[i], mu_eps);
+    }
+    M.set_related_events(plink4r::NullModel::kCount, std::move(mu), X1);
   }
 
   // the baseline: cumulative hazard at the end of every interval

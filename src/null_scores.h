@@ -79,7 +79,7 @@ class NullScores {
       out[j] = {f.beta[j], std::sqrt(f.V(j, j))};
       const double z = f.beta[j] / out[j].se;
       if (!(std::fabs(z) >= z_spa_)) continue;
-      if (W.carriers.slot != s) events_.load(W, s, L.M(W.c1(s)), W.info(s), W.carriers);
+      if (W.carriers.slot != s) events_.load(W, s, N_.related ? nullptr : L.M(W.c1(s)), W.info(s), W.carriers);
       Eigen::VectorXd a = Eigen::VectorXd::Zero(L.S);
       a.head(S1) = f.V.col(j) / f.V(j, j);  // the score of coefficient j given the others is a' c, its variance 1 / V_jj
       events_.direct(W.carriers, a);
@@ -93,7 +93,7 @@ class NullScores {
     const double n = N_.n, nr = N_.K.nr;
     const double shared = 8.0 * n * (L.m1 + L.m2 + L.S + (N_.Vb.empty() ? 1.0 : 2.0) * L.k + 1.0) +
                           16.0 * (2.0 * N_.K.pairs + nr) * 3 + 8.0 * nr * L.S +
-                          (std::isfinite(z_spa_) ? EventScore::shared_bytes(N_.n, L.k) : 0.0);
+                          (std::isfinite(z_spa_) ? EventScore::shared_bytes(N_.n, 2 * L.k) : 0.0);
     const double per_thread = 8.0 * n * (1 + L.S) + 8.0 * nr * L.S + F.thread_bytes() +
                               (std::isfinite(z_spa_) ? EventScore::thread_bytes(N_.n) : 0.0);
     const int b = scan_block_size(block, mem_gb, shared, per_thread, ScoreBlock::var_bytes(L, F.dosage),

@@ -150,6 +150,9 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   if (proj) {
     M.project(Xp, yt.data(), sw.data(), 1.0);
     if (M.S.size()) std::vector<double>().swap(M.Vb);  // Q'z is not a projection
+    std::vector<double> mu(N);
+    for (int i = 0; i < n; ++i) mu[i] = std::min(1.0 - mu_eps, std::max(mu_eps, 1.0 / (1.0 + std::exp(-eta[i]))));
+    M.set_related_events(plink4r::NullModel::kBinary, std::move(mu), Eigen::Map<const Eigen::MatrixXd>(Xp, n, p));
   }
 
   return Rcpp::List::create(

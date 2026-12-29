@@ -38,9 +38,12 @@ struct NullModel : KinGls {
   std::vector<double> Dr;
   // A model of events: the outcome of sample i has mean mu_i and variance mu_i (1 - mu_i) (kBinary; logistic) or mu_i
   // (kCount; Cox, the events of the sample). event_score.h reads it, with the basis V of the covariates in these
-  // variances, Q = W V: Vb, or Ve where that is not the one (a penalised fit).
+  // variances: Vb, or Ve where that is not the one. Q = W V, except with a kinship (related), whose Q belongs to the
+  // covariance of the relatives: the distribution of a score is then taken as that of unrelated samples with the same means,
+  // scaled to its variance (as SAIGE, Zhou et al. 2018).
   enum Events { kNone, kBinary, kCount } events = kNone;
   std::vector<double> mu, Ve;
+  bool related = false;
   double event_variance(double m) const { return events == kBinary ? m * (1.0 - m) : m; }
   const double* event_basis() const { return Ve.empty() ? Vb.data() : Ve.data(); }
   int event_rank() const { return static_cast<int>((Ve.empty() ? Vb.size() : Ve.size()) / n); }
@@ -97,6 +100,24 @@ struct NullModel : KinGls {
     scale_rows(V.data(), om.data(), N, p, L1.data());
     std::copy(resid, resid + N, L1.begin() + N * p);
     Vb = std::move(V);
+  }
+
+  // The events of a model with a kinship from their means and the design X (n x q): Ve with
+  // Ve Ve' = X (X' diag(variance) X [+ S])^-1 X'.
+  void set_related_events(Events what, std::vector<double>&& means, const Eigen::Ref<const Eigen::MatrixXd>& X) {
+    events = what; mu = std::move(means); related = true;
+    const int q = static_cast<int>(X.cols());
+    Eigen::ArrayXd s(n);
+    for (int i = 0; i < n; ++i) s[i] = std::sqrt(event_variance(mu[i]));
+    const Eigen::MatrixXd sX = (X.array().colwise() * s).matrix();
+    Eigen::MatrixXd C = sX.transpose() * sX;
+    if (S.size()) C += S;
+    const Eigen::LLT<Eigen::MatrixXd> R(C);
+    if (R.info() != Eigen::Success) Rcpp::stop("the covariates are collinear at the weights of the null model");
+    Ve.resize(static_cast<std::size_t>(n) * q);
+    Eigen::Map<Eigen::MatrixXd> V(Ve.data(), n, q);
+    V = X;
+    R.matrixU().solveInPlace<Eigen::OnTheRight>(V);
   }
 
   bool ready() const { return p > 0 && L1.size() == static_cast<std::size_t>(n) * (p + 1); }
