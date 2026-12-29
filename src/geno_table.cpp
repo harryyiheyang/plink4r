@@ -21,13 +21,18 @@ SEXP geno_table_open_cpp(const std::string& path, bool bed, const std::string& v
 }
 
 // path: a bgzip VCF; index: its .tbi / .csi, or "" (one thread then reads the file from end to end); labels, beg, end:
-// the regions to take (positions 1-based, both ends included), none for the whole file. Reads the samples and the sites,
+// the regions to take (positions 1-based, both ends included), none for the whole file; filter: the values of FILTER to
+// take, none for every line; dosage: whether the genotypes to read are DS instead of GT. Reads the samples and the sites,
 // not the genotypes, and returns the table behind an external pointer; the lines of the table are the lines taken.
 // [[Rcpp::export]]
 SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, const std::vector<std::string>& labels,
-                             const std::vector<double>& beg, const std::vector<double>& end, int threads) {
+                             const std::vector<double>& beg, const std::vector<double>& end,
+                             const std::vector<std::string>& filter, bool dosage, int threads) {
   threads = plink4r::resolve_threads(threads);
-  std::vector<plink4r::VcfRegion> regions(labels.size());
+  plink4r::VcfSelect sel;
+  sel.filter = filter;
+  std::vector<plink4r::VcfRegion>& regions = sel.regions;
+  regions.resize(labels.size());
   for (std::size_t k = 0; k < labels.size(); ++k) {
     regions[k].label = labels[k];
     regions[k].code = plink4r::chr_code(labels[k].data(), labels[k].size());
@@ -37,13 +42,14 @@ SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, 
   Rcpp::XPtr<plink4r::GenoTable> t(new plink4r::GenoTable, true);
   t->path = path;
   t->vcf = true;
+  t->vcf_dosage = dosage;
   plink4r::VcfHeader h;
   {
     plink4r::BgzfCursor c(path);
     h = plink4r::vcf_header(c, path);
   }
   if (h.samples.empty()) Rcpp::stop("No sample in " + path);
-  std::vector<plink4r::VcfSites> part = plink4r::vcf_scan(path, index, h, regions, threads);
+  std::vector<plink4r::VcfSites> part = plink4r::vcf_scan(path, index, h, sel, threads);
   plink4r::VariantTableBuilder b;
   plink4r::VariantFields f;
   for (plink4r::VcfSites& p : part) {
@@ -57,7 +63,14 @@ SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, 
     p = plink4r::VcfSites();
   }
   t->variants = b.finish();
-  if (t->variants.size() == 0) Rcpp::stop("No variant in " + path + (labels.empty() ? "" : " in the region asked for"));
+  if (t->variants.size() == 0) Rcpp::stop("No variant in " + path + (labels.empty() ? "" : " in the region asked for") +
+                                           (filter.empty() ? "" : " with the FILTER asked for"));
+  bool any_ds = false;
+  for (const plink4r::VcfLine& L : t->vcf_lines) {
+    any_ds = any_ds || L.ds_field >= 0;
+    if (!dosage && L.gt_field < 0) Rcpp::stop("A line of " + path + " holds no GT.");
+  }
+  if (dosage && !any_ds) Rcpp::stop("No line taken from " + path + " holds DS: open it with field = \"GT\".");
   t->samples.fid.assign(h.samples.size(), "0");
   t->samples.iid = std::move(h.samples);
   return t;

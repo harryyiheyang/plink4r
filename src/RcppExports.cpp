@@ -379,8 +379,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // geno_table_open_vcf_cpp
-SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, const std::vector<std::string>& labels, const std::vector<double>& beg, const std::vector<double>& end, int threads);
-RcppExport SEXP _plink4r_geno_table_open_vcf_cpp(SEXP pathSEXP, SEXP indexSEXP, SEXP labelsSEXP, SEXP begSEXP, SEXP endSEXP, SEXP threadsSEXP) {
+SEXP geno_table_open_vcf_cpp(const std::string& path, const std::string& index, const std::vector<std::string>& labels, const std::vector<double>& beg, const std::vector<double>& end, const std::vector<std::string>& filter, bool dosage, int threads);
+RcppExport SEXP _plink4r_geno_table_open_vcf_cpp(SEXP pathSEXP, SEXP indexSEXP, SEXP labelsSEXP, SEXP begSEXP, SEXP endSEXP, SEXP filterSEXP, SEXP dosageSEXP, SEXP threadsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -389,8 +389,10 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const std::vector<std::string>& >::type labels(labelsSEXP);
     Rcpp::traits::input_parameter< const std::vector<double>& >::type beg(begSEXP);
     Rcpp::traits::input_parameter< const std::vector<double>& >::type end(endSEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type filter(filterSEXP);
+    Rcpp::traits::input_parameter< bool >::type dosage(dosageSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
-    rcpp_result_gen = Rcpp::wrap(geno_table_open_vcf_cpp(path, index, labels, beg, end, threads));
+    rcpp_result_gen = Rcpp::wrap(geno_table_open_vcf_cpp(path, index, labels, beg, end, filter, dosage, threads));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -890,7 +892,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_geno_open_vcf_cpp", (DL_FUNC) &_plink4r_geno_open_vcf_cpp, 4},
     {"_plink4r_geno_info_cpp", (DL_FUNC) &_plink4r_geno_info_cpp, 1},
     {"_plink4r_geno_table_open_cpp", (DL_FUNC) &_plink4r_geno_table_open_cpp, 4},
-    {"_plink4r_geno_table_open_vcf_cpp", (DL_FUNC) &_plink4r_geno_table_open_vcf_cpp, 6},
+    {"_plink4r_geno_table_open_vcf_cpp", (DL_FUNC) &_plink4r_geno_table_open_vcf_cpp, 8},
     {"_plink4r_geno_table_variants_cpp", (DL_FUNC) &_plink4r_geno_table_variants_cpp, 1},
     {"_plink4r_geno_table_samples_cpp", (DL_FUNC) &_plink4r_geno_table_samples_cpp, 1},
     {"_plink4r_geno_write_bed_cpp", (DL_FUNC) &_plink4r_geno_write_bed_cpp, 6},

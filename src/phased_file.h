@@ -15,7 +15,7 @@ class PhasedFile {
  public:
   PhasedFile(const GenoTable& gt, int threads) {
     if (gt.bed) Rcpp::stop("A BED file holds no phase: " + gt.path);
-    if (gt.vcf) vcf_.reset(new VcfFile(gt.path, gt.samples.size(), gt.vcf_lines, gt.variants.line_alleles, threads));
+    if (gt.vcf) vcf_.reset(new VcfFile(gt.path, gt.samples.size(), gt.vcf_lines, gt.variants.line_alleles, false, threads));
     else pgen_.reset(new PgenFile(gt.path, gt.samples.size(), gt.variants.line_alleles, threads));
   }
   bool read_haplotypes(std::size_t line, int thread, PgenFile::Haplotypes& out) {

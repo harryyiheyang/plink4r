@@ -18,6 +18,7 @@ struct GenoTable {
   VariantTable variants;
   SampleTable samples;
   std::vector<VcfLine> vcf_lines;  // a VCF: one per file line of `variants`
+  bool vcf_dosage = false;         // a VCF: its genotypes are the dosages DS, not GT
 };
 
 // The table behind the external pointer of a geno_file() result; an error when the pointer is not of this session.

@@ -101,8 +101,8 @@ geno_table_open_cpp <- function(path, bed, variant_text, sample_text) {
     .Call(`_plink4r_geno_table_open_cpp`, path, bed, variant_text, sample_text)
 }
 
-geno_table_open_vcf_cpp <- function(path, index, labels, beg, end, threads) {
-    .Call(`_plink4r_geno_table_open_vcf_cpp`, path, index, labels, beg, end, threads)
+geno_table_open_vcf_cpp <- function(path, index, labels, beg, end, filter, dosage, threads) {
+    .Call(`_plink4r_geno_table_open_vcf_cpp`, path, index, labels, beg, end, filter, dosage, threads)
 }
 
 geno_table_variants_cpp <- function(ptr) {

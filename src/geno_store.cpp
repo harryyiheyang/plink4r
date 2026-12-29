@@ -367,12 +367,15 @@ SEXP geno_open_vcf_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcp
                        int threads) {
   threads = resolve_threads(threads);
   const plink4r::GenoTable& gt = plink4r::geno_table(file);
-  plink4r::VcfFile vf(gt.path, gt.samples.size(), gt.vcf_lines, gt.variants.line_alleles, threads);
+  plink4r::VcfFile vf(gt.path, gt.samples.size(), gt.vcf_lines, gt.variants.line_alleles, gt.vcf_dosage, threads);
   Rcpp::XPtr<Geno> g(new Geno, true);
   const std::vector<int> rows = to_rows(samples);
   init_geno(*g, rows.size(), variants.size());
+  g->dosage = vf.dosage();
   const bool identity = plink4r::identity_samples(rows.data(), static_cast<int>(rows.size()), static_cast<int>(vf.samples()));
-  const std::size_t W = g->G.words, p = g->p;
+  const std::size_t W = g->G.words, p = g->p, n = g->n;
+  std::vector<u64> presbuf(g->dosage ? static_cast<std::size_t>(threads) * W : 0);
+  std::vector<std::uint16_t> mainbuf(g->dosage ? static_cast<std::size_t>(threads) * n : 0);
   std::vector<u64> gvbuf(static_cast<std::size_t>(threads) * 2 * W), missbuf(static_cast<std::size_t>(threads) * W);
   for (std::size_t g0 = 0; g0 < p; g0 += kGroup) {
     const std::size_t count = std::min(kGroup, p - g0);
@@ -381,16 +384,33 @@ SEXP geno_open_vcf_cpp(SEXP file, const Rcpp::IntegerVector& variants, const Rcp
     for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(count); ++k) {
       const int t = plink4r::thread_id();
       const int v = variants[g0 + k];
-      const unsigned char* row = vf.read(static_cast<std::size_t>(gt.variants.line[v]), gt.variants.alt[v], t);
-      if (!row) {
+      const std::size_t line = static_cast<std::size_t>(gt.variants.line[v]);
+      const std::uint16_t* dos = g->dosage ? vf.read_dosage(line, gt.variants.alt[v], t) : nullptr;
+      const unsigned char* row = g->dosage ? nullptr : vf.read(line, gt.variants.alt[v], t);
+      if (!row && !dos) {
         #pragma omp atomic write
         failed = gt.variants.line[v];
         continue;
       }
       u64* gv = gvbuf.data() + static_cast<std::size_t>(t) * 2 * W;
       std::memset(gv, 0, 2 * W * sizeof(u64));
-      plink4r::compact_genovec(row, rows.data(), static_cast<int>(rows.size()), identity, reinterpret_cast<unsigned char*>(gv));
-      encode_variant(*g, g0 + k, gv, nullptr, nullptr, 0, missbuf.data() + static_cast<std::size_t>(t) * W);
+      u64* miss = missbuf.data() + static_cast<std::size_t>(t) * W;
+      if (row) {
+        plink4r::compact_genovec(row, rows.data(), static_cast<int>(n), identity, reinterpret_cast<unsigned char*>(gv));
+        encode_variant(*g, g0 + k, gv, nullptr, nullptr, 0, miss);
+        continue;
+      }
+      u64* pres = presbuf.data() + static_cast<std::size_t>(t) * W;
+      std::uint16_t* mn = mainbuf.data() + static_cast<std::size_t>(t) * n;
+      std::memset(pres, 0, W * sizeof(u64));
+      std::uint32_t ct = 0;
+      for (std::size_t i = 0; i < n; ++i) {  // a whole number as its code, any other dosage as such
+        const std::uint16_t d = dos[rows[i]];
+        if (d == PgenFile::kMissing) gv[i / 32] |= u64(3) << (2 * (i % 32));
+        else if (d % 16384 == 0) gv[i / 32] |= static_cast<u64>(d / 16384) << (2 * (i % 32));
+        else { pres[i / 64] |= u64(1) << (i % 64); mn[ct++] = d; }
+      }
+      encode_variant(*g, g0 + k, gv, pres, mn, ct, miss);
     }
     if (failed >= 0) Rcpp::stop(vf.failure(static_cast<std::size_t>(failed)));
     Rcpp::checkUserInterrupt();

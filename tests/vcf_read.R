@@ -13,7 +13,9 @@ site <- data.frame(chr = rep(c("chr1", "chr2"), each = m / 2),
                    k = sample(c(1L, 1L, 1L, 2L, 3L, 12L), m, TRUE),
                    kind = sample(c("plain", "plain", "miss", "half", "unph", "hap", "GT:DS", "DS:GT"), m, TRUE))
 a <- b <- st <- matrix(0L, n, m)      # the two alleles; st: 0 phased, 1 unphased heterozygote, 2 missing
-txt <- character(m)
+txt <- filt <- character(m)
+D <- array(NA_real_, c(n, m, 12L))    # DS of each ALT allele as written; NA: none written
+haploid <- matrix(FALSE, n, m)
 for (j in seq_len(m)) {
   f <- runif(1)^3
   al <- function() ifelse(runif(n) < f, sample.int(site$k[j], n, TRUE), 0L)
@@ -23,16 +25,25 @@ for (j in seq_len(m)) {
   if (site$kind[j] == "miss") { u <- r < 0.1; g[u] <- ".|."; s[u] <- 2L }
   if (site$kind[j] == "half") { u <- r < 0.1; g[u] <- paste0(".|", y)[u]; s[u] <- 2L }
   if (site$kind[j] == "hap") { u <- r < 0.5; g[u] <- x[u]; y[u] <- x[u]; u <- r < 0.05; g[u] <- "."; s[u] <- 2L }
-  ds <- paste(rep("0.1", site$k[j]), collapse = ",")
-  if (site$kind[j] == "GT:DS") g <- paste0(g, ":", ds)
-  if (site$kind[j] == "DS:GT") g <- paste0(ds, ":", g)
+  if (grepl("DS", site$kind[j])) {
+    if (j %% 3 == 0) { u <- r < 0.2; g[u] <- x[u]; y[u] <- x[u]; haploid[u, j] <- TRUE }
+    d <- vapply(seq_len(site$k[j]), function(k) round(runif(n) * ifelse(haploid[, j], 1, 2), sample(0:4, n, TRUE)), numeric(n))
+    d[runif(length(d)) < 0.1] <- NA
+    D[, j, seq_len(site$k[j])] <- d
+    ds <- apply(d, 1L, function(z) paste(ifelse(is.na(z), ".", as.character(z)), collapse = ","))
+    if (j %% 5 == 0) { u <- r > 0.9; D[u, j, ] <- NA; ds[u] <- "" }  # the last field of a cell left out
+  }
+  if (site$kind[j] == "GT:DS") g <- paste0(g, ifelse(ds == "", "", ":"), ds)
+  if (site$kind[j] == "DS:GT") g <- paste0(ifelse(ds == "", ".", ds), ":", g)
   a[, j] <- x; b[, j] <- y; st[, j] <- s
+  filt[j] <- sample(c("PASS", ".", "q10", "q10;s50", "PASSED"), 1)
   txt[j] <- paste(c(site$chr[j], site$pos[j], paste0("v", j), "A", paste(nt[seq_len(site$k[j])], collapse = ","), ".",
-                    "PASS", paste0("X=", strrep("y", if (j %% 100 == 0) 90000 else sample(c(1, 300), 1))),
+                    filt[j], paste0("X=", strrep("y", if (j %% 100 == 0) 90000 else sample(c(1, 300), 1))),
                     if (grepl(":", site$kind[j])) site$kind[j] else "GT", g), collapse = "\t")
 }
 header <- c("##fileformat=VCFv4.2", '##INFO=<ID=X,Number=1,Type=String,Description="x">',
             '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">', '##FORMAT=<ID=DS,Number=A,Type=Float,Description="d">',
+            sprintf('##FILTER=<ID=%s,Description="f">', c("q10", "s50", "PASSED")),
             "##contig=<ID=chr1,length=248956422>", "##contig=<ID=chr2,length=242193529>",
             paste(c("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", paste0("s", 1:n)), collapse = "\t"))
 run <- function(...) stopifnot(system(paste(...)) == 0L)
@@ -88,12 +99,39 @@ for (r in 1:40) {
 }
 check(geno_file(vcffile = files[["csi"]], region = "2"), which(chr == "chr2"), seq_len(n), 2L)
 
+# FILTER: a variant is taken when it names one of the values
+for (w in list("PASS", c("PASS", "."), "s50")) {
+  k <- which(vapply(strsplit(filt, ";", fixed = TRUE), function(z) any(z %in% w), NA))
+  check(geno_file(vcffile = files[["tbi"]], filter = w), which(line %in% k), 1:20, 2L)
+}
+check(geno_file(vcffile = files[["csi"]], filter = "PASS", region = "chr1"), which(filt[line] == "PASS" & chr == "chr1"), 1:20, 2L)
+
+# DS: the number written (twice it for a haploid call) to the nearest 0.01, else the count of GT
+i <- sample.int(n, 200L)
+g <- count(all_v, seq_len(n))
+for (v in all_v) { d <- D[, line[v], alt[v]] * (1 + haploid[, line[v]]); u <- !is.na(d); g[u, v] <- (floor((floor(d[u] * 16384 + 0.5) * 100 + 8192) / 16384)) / 100 }
+for (threads in c(1L, 4L)) {
+  gd <- geno_file(vcffile = files[["tbi"]], field = "DS", threads = threads)
+  X <- geno_open(file = gd, sample_vec = i, scale = FALSE, threads = threads)
+  stopifnot(X$dosage, all(X$n_miss == colSums(is.na(g[i, ]))), all(abs(as.matrix(X) - g[i, ]) < 1e-9, na.rm = TRUE),
+            isTRUE(all.equal(unname(X$A1Freq), unname(colMeans(g[i, ], na.rm = TRUE)) / 2)))
+}
+stopifnot(identical(geno_haplotype(file = gd), geno_haplotype(file = geno_file(vcffile = files[["tbi"]]))))
+# a scan reads the same dosages as the object
+y <- data.frame(IID = paste0("s", 1:n), y = rnorm(n)); out <- file.path(dir, "scan.txt")
+gwas(y ~ 1, y, out, file = gd)
+ref <- vapply(all_v, function(v) { z <- g[, v]; z[is.na(z)] <- mean(z, na.rm = TRUE); if (var(z) < 1e-12) NA_real_ else coef(lm(y$y ~ z))[[2L]] }, 0)
+beta <- data.table::fread(out)$BETA
+stopifnot(all.equal(beta[!is.na(ref)], ref[!is.na(ref)], tolerance = 1e-6))
+
 # what must stop
 stops <- function(expr, text) {
   e <- tryCatch({ expr; "" }, error = conditionMessage)
   if (!grepl(text, e)) stop("expected '", text, "', got '", e, "'")
 }
 stops(geno_file(vcffile = files[["tbi"]], region = "chr7:1-100"), "No variant")
+stops(geno_file(vcffile = files[["tbi"]], filter = "nope"), "FILTER")
+stops(geno_file(vcffile = write_vcf("gt.vcf", txt[which(site$kind == "plain")[1:3]], ""), field = "DS"), "holds DS")
 stops(geno_file(vcffile = files[["tbi"]], region = "chr1:9-3"), "ends before")
 raw <- readBin(files[["none"]], "raw", file.size(files[["none"]]))
 cut <- file.path(dir, "cut.vcf.gz"); writeBin(raw[seq_len(length(raw) %/% 2)], cut)

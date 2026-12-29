@@ -24,7 +24,7 @@ constexpr int kScanBlockMax = 4096;   // largest automatic block per thread
 constexpr double kRowBytes = 512.0;   // text of a variant while its block is written, for the memory budget
 
 // The genotype file of a scan: an opened BED (A1 = .bim column 5 counted), PGEN (the ALT of each variant counted;
-// hard calls or dosages) or VCF (the ALT of each variant counted; GT), the variants of its table to scan (vi, 0-based) and the file rows of the analysis samples.
+// hard calls or dosages) or VCF (the ALT of each variant counted; GT or DS), the variants of its table to scan (vi, 0-based) and the file rows of the analysis samples.
 struct ScanFile {
   const GenoTable& table;
   std::unique_ptr<PgenFile> pf;
@@ -39,9 +39,9 @@ struct ScanFile {
         n_raw(static_cast<int>(table_.samples.size())), ns(static_cast<int>(sample_idx.size())) {
     ident = identity_samples(si.data(), ns, n_raw);
     if (table.bed) bf.reset(new BedFile(table.path, n_raw, table.variants.lines(), T));
-    else if (table.vcf) vf.reset(new VcfFile(table.path, n_raw, table.vcf_lines, table.variants.line_alleles, T));
+    else if (table.vcf) vf.reset(new VcfFile(table.path, n_raw, table.vcf_lines, table.variants.line_alleles, table.vcf_dosage, T));
     else pf.reset(new PgenFile(table.path, n_raw, table.variants.line_alleles, T));
-    dosage = pf && pf->dosage();
+    dosage = pf ? pf->dosage() : vf && vf->dosage();
   }
   // Every variant of the file.
   ScanFile(const GenoTable& table_, const Rcpp::IntegerVector& sample_idx, int T)
@@ -60,7 +60,7 @@ struct ScanFile {
   // Bytes of the read buffers of one thread.
   double thread_bytes() const {
     const double rawb = static_cast<double>((static_cast<std::size_t>(n_raw) + 3) / 4);
-    return (vf ? rawb + 7.0 * n_raw : dosage ? 3.0 * n_raw : rawb) + 1048576.0;  // a VCF: 4 of text, 3 decoded
+    return (vf ? rawb + (dosage ? 17.0 : 7.0) * n_raw : dosage ? 3.0 * n_raw : rawb) + 1048576.0;  // a VCF: text, decoded
   }
 };
 
@@ -138,7 +138,7 @@ struct ScanBlock {
       const long long j = j0 + s;
       double no = 0, sum = 0, sq = 0;
       if (dosage) {
-        const std::uint16_t* d = F.pf->read_dosage(F.line(j), F.alt(j), th);
+        const std::uint16_t* d = F.vf ? F.vf->read_dosage(F.line(j), F.alt(j), th) : F.pf->read_dosage(F.line(j), F.alt(j), th);
         if (!d) { failed = j; mono[s] = 1; continue; }
         std::uint16_t* o = &g16[static_cast<std::size_t>(s) * n];
         for (int i = 0; i < n; ++i) {
