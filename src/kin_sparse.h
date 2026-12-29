@@ -83,6 +83,11 @@ struct KinGls {
   // ---- scaled data
   Eigen::MatrixXd Gall, Gu, Zr, Wr, G;  // Z'Z, Z_u'Z_u ((p + 1) x (p + 1)); Z_r, L^-1 Z_r (nr x (p + 1))
 
+  // ---- a penalty b' S b / s2 on the coefficients (p x p; empty: none), of rank rank_S: X' Omega X + S takes the place of
+  // X' Omega X, which is generalised least squares with b as random effects of precision S / s2
+  Eigen::MatrixXd S;
+  int rank_S = 0;
+
   // ---- the fit at h
   Eigen::LLT<Eigen::MatrixXd> xox;      // X' S H^-1 S X = La La'
   Eigen::VectorXd beta;
@@ -168,6 +173,21 @@ struct KinGls {
     if (K.nr > 0) Gu.noalias() -= Zr.transpose() * Zr;
   }
 
+  // The penalty of a fit without kinship whose coefficients have the covariance Vp = s2 (X'WX + S)^-1, X'WX being that of
+  // the data given last (at its weights). Eigenvalues of S that are rounding errors against X'WX are taken as 0.
+  void set_penalty(const Eigen::MatrixXd& Vp, double s2, double tol = 1e-6) {
+    const Eigen::ArrayXd d = Gall.diagonal().head(p).array().sqrt(), di = d.inverse();
+    const Eigen::LLT<Eigen::MatrixXd> C(d.matrix().asDiagonal() * Vp * d.matrix().asDiagonal() / s2);
+    if (!(d > 0).all() || C.info() != Eigen::Success) throw std::runtime_error("the covariance of the coefficients of the fit is singular");
+    const Eigen::MatrixXd P = C.solve(Eigen::MatrixXd::Identity(p, p)) -
+                              di.matrix().asDiagonal() * Gall.topLeftCorner(p, p) * di.matrix().asDiagonal();
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (P + P.transpose()));
+    const Eigen::ArrayXd l = (es.eigenvalues().array() > tol).select(es.eigenvalues().array(), 0.0);
+    rank_S = static_cast<int>((l > 0).count());
+    const Eigen::MatrixXd B = d.matrix().asDiagonal() * es.eigenvectors() * l.sqrt().matrix().asDiagonal();
+    S.noalias() = B * B.transpose();
+  }
+
   // Columns of the scaled X that are not a linear combination of earlier ones.
   std::vector<int> independent(double tol) const { return independent_columns(Gall.data(), p + 1, p, nullptr, tol); }
 
@@ -180,6 +200,7 @@ struct KinGls {
       llt.matrixL().solveInPlace(Wr);
       G.noalias() += Wr.transpose() * Wr;
     }
+    if (S.size()) G.topLeftCorner(p, p) += S;
     xox.compute(G.topLeftCorner(p, p));
     if (xox.info() != Eigen::Success) return false;
     logdet_xox = 0;
@@ -205,10 +226,19 @@ inline void require_pairs(const Rcpp::IntegerVector& ki, const Rcpp::IntegerVect
 }
 
 // Leaves the aliased columns out of X (n x p; `store` holds the copy, p its columns). set() gives N the scaled data of
-// the current X; it has been called when this returns. Returns the columns kept, 0-based.
+// the current X; it has been called when this returns. Returns the columns kept, 0-based. Vp not empty: the design of a
+// penalised fit, all of whose columns are kept (the penalty tells them apart), with its penalty (set_penalty).
 template <class Set>
-std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<double>& store, double tol, Set set) {
+std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<double>& store, double tol,
+                              const Rcpp::NumericMatrix& Vp, double s2, Set set) {
   set();
+  if (Vp.nrow() > 0) {
+    if (Vp.nrow() != p || Vp.ncol() != p) Rcpp::stop("Vp does not match X");
+    N.set_penalty(Eigen::Map<const Eigen::MatrixXd>(Vp.begin(), p, p), s2);
+    std::vector<int> all(p);
+    for (int a = 0; a < p; ++a) all[a] = a;
+    return all;
+  }
   const std::vector<int> keep = N.independent(tol);
   if (static_cast<int>(keep.size()) < p) {
     X = take_columns(X, N.n, p, keep, store);
@@ -216,6 +246,11 @@ std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<d
     set();
   }
   return keep;
+}
+
+template <class Set>
+std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<double>& store, double tol, Set set) {
+  return drop_aliased(N, X, p, store, tol, Rcpp::NumericMatrix(0, 0), 1.0, set);
 }
 
 }  // namespace plink4r

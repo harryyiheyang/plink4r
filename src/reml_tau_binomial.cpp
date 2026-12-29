@@ -33,7 +33,9 @@
 // h_max: upper end of the search (or the largest h with H(h) positive definite, h_bound); tol: Brent tolerance
 // on h; max_iter: scoring steps per value of h; max_eval: evaluations per Brent search; mu_eps: fitted
 // probabilities are kept in [mu_eps, 1 - mu_eps];
-// start_iter, h_window, f_tol: as above. proj: also the null model for the association stream.
+// start_iter, h_window, f_tol: as above. eta0: the linear predictors of a fit without kinship to start from, and Vp the
+// covariance of its coefficients when it is penalised (reml_tau_gaussian_cpp); empty for none.
+// proj: also the null model for the association stream.
 // Returns h (= tau), f at h and at 0, beta, the scoring steps (iterations) and evaluations of f (evals) made,
 // keep (1-based columns of X used) and null (external pointer to the plink4r::NullModel; V^-1 = W^1/2 H^-1 W^1/2).
 // [[Rcpp::export]]
@@ -41,7 +43,8 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
                                  const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj,
                                  const Rcpp::NumericVector& kv, double kdiag, double h_max, double tol,
                                  int max_iter, int max_eval, double mu_eps, int start_iter,
-                                 double h_window, double f_tol, double rank_tol, bool proj) {
+                                 double h_window, double f_tol, double rank_tol,
+                                 const Rcpp::NumericMatrix& Vp, const Rcpp::NumericVector& eta0, bool proj) {
   const int n = y.size();
   int p = X.ncol();
   const std::size_t N = n;
@@ -60,6 +63,7 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   const double h_top = M.h_bound(h_max, tol);  // H(h) is positive definite on [0, h_top]
   const double* Xp = X.begin();
   std::vector<double> Xc, eta(N, std::log(ybar / (1 - ybar))), sw(N), yt(N), ys(N), Xs(N * p);
+  if (eta0.size() == n) std::copy(eta0.begin(), eta0.end(), eta.begin());
   double slw = 0;  // sum log w of the working data
   // working data at the current eta, scaled by S
   auto working = [&]() {
@@ -93,8 +97,8 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
     return ch;
   };
 
-  // aliased columns: the weights of the first working data are constant, so its X block is X'X up to a factor
-  const std::vector<int> keep = plink4r::drop_aliased(M, Xp, p, Xc, rank_tol, working);
+  // aliased columns: without a start the weights of the first working data are constant, and its X block X'X up to a factor
+  const std::vector<int> keep = plink4r::drop_aliased(M, Xp, p, Xc, rank_tol, Vp, 1.0, working);
   if (n <= p) Rcpp::stop("more covariates than samples");
 
   // f(h): scoring from the current eta to beta_hat(h); the fit, eta and working data are left at it
@@ -115,7 +119,8 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
     return cur;
   };
   const double f0 = f(0.0);  // logistic regression
-  if (f0 >= big || !conv) Rcpp::stop("the logistic null model cannot be fitted (separation?)");
+  if (f0 >= big || !conv) Rcpp::stop("the logistic null model cannot be fitted (a covariate level with only cases or no case? "
+                                      "give null_fit() a penalised fit of mgcv::gam())");
   // start value: steps of the alternating scheme
   double h = 0;
   for (int it = 0; it < start_iter; ++it) {
@@ -142,7 +147,10 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   fh = f(h);  // the fit at h is the one left in M
   if (h == 0.0) fh = f0;
   if (fh >= big) Rcpp::stop("the model cannot be fitted at the estimate");
-  if (proj) M.project(Xp, yt.data(), sw.data(), 1.0);
+  if (proj) {
+    M.project(Xp, yt.data(), sw.data(), 1.0);
+    if (M.S.size()) std::vector<double>().swap(M.Vb);  // Q'z is not a projection
+  }
 
   return Rcpp::List::create(
       Rcpp::Named("tau") = h, Rcpp::Named("h_bound") = h_top, Rcpp::Named("m2l") = fh, Rcpp::Named("m2l_0") = f0,

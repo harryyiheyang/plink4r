@@ -161,16 +161,16 @@ reml_tau_bernstein_cpp <- function(y, X, ki, kj, kv, kdiag, order, tail, max_ite
     .Call(`_plink4r_reml_tau_bernstein_cpp`, y, X, ki, kj, kv, kdiag, order, tail, max_iter, tol, h_max, h_tol, max_eval, rank_tol, proj)
 }
 
-reml_tau_binomial_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_iter, max_eval, mu_eps, start_iter, h_window, f_tol, rank_tol, proj) {
-    .Call(`_plink4r_reml_tau_binomial_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_iter, max_eval, mu_eps, start_iter, h_window, f_tol, rank_tol, proj)
+reml_tau_binomial_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_iter, max_eval, mu_eps, start_iter, h_window, f_tol, rank_tol, Vp, eta0, proj) {
+    .Call(`_plink4r_reml_tau_binomial_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_iter, max_eval, mu_eps, start_iter, h_window, f_tol, rank_tol, Vp, eta0, proj)
 }
 
-reml_tau_cox_cpp <- function(time, status, X, ki, kj, kv, n_interval, h_max, tol, max_iter, max_eval, mu_eps, f_tol, rank_tol, proj) {
-    .Call(`_plink4r_reml_tau_cox_cpp`, time, status, X, ki, kj, kv, n_interval, h_max, tol, max_iter, max_eval, mu_eps, f_tol, rank_tol, proj)
+reml_tau_cox_cpp <- function(time, status, X, ki, kj, kv, n_interval, h_max, tol, max_iter, max_eval, mu_eps, f_tol, rank_tol, beta0, proj) {
+    .Call(`_plink4r_reml_tau_cox_cpp`, time, status, X, ki, kj, kv, n_interval, h_max, tol, max_iter, max_eval, mu_eps, f_tol, rank_tol, beta0, proj)
 }
 
-reml_tau_gaussian_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, proj) {
-    .Call(`_plink4r_reml_tau_gaussian_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, proj)
+reml_tau_gaussian_cpp <- function(y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, Vp, s2_fit, proj) {
+    .Call(`_plink4r_reml_tau_gaussian_cpp`, y, X, ki, kj, kv, kdiag, h_max, tol, max_eval, rank_tol, Vp, s2_fit, proj)
 }
 
 sumstat_flip_cpp <- function(files, blocks, typed_index, z, thresh, delta, t_min, z_min, max_frac, threads) {

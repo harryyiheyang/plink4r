@@ -51,7 +51,8 @@
 // once), unit diagonal. n_interval: intervals of the life table (fewer when there are fewer distinct event times).
 // h_max: upper end of the search (or the largest h with H(h) positive definite, h_bound); tol: Brent tolerance
 // on h; max_iter: iterations; max_eval: evaluations per Brent search; mu_eps: the record probabilities are kept in
-// [mu_eps, 1 - mu_eps]; f_tol: as above; rank_tol: as reml_tau_gaussian_cpp. proj: also the null model for the
+// [mu_eps, 1 - mu_eps]; f_tol: as above; rank_tol: as reml_tau_gaussian_cpp. beta0: coefficients of the
+// covariates to start from (empty: 0). proj: also the null model for the
 // association stream.
 // Returns h (= tau), h_bound, the criterion at h and at 0 (same working data), beta (the J interval intercepts,
 // then the covariates), the baseline (base_time: the ends of the intervals; base_cumhaz: the cumulative baseline
@@ -62,7 +63,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
                             const Rcpp::NumericMatrix& X, const Rcpp::IntegerVector& ki,
                             const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv, int n_interval,
                             double h_max, double tol, int max_iter, int max_eval, double mu_eps, double f_tol,
-                            double rank_tol, bool proj) {
+                            double rank_tol, const Rcpp::NumericVector& beta0, bool proj) {
   const int n = time.size();
   int pc = X.ncol() - 1;  // covariates
   const std::size_t N = n;
@@ -130,6 +131,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     const double rate = std::min(1.0 - 1e-6, nev[j] / nrisk[j]);
     par[j] = std::log(-std::log1p(-rate));
   }
+  if (beta0.size() == pc) std::copy(beta0.begin(), beta0.end(), par.begin() + J);
   Eigen::MatrixXd G, Zr;
   // working data at the current alpha, beta: weights, working response, their cross-products, the related sums
   auto working = [&]() {
@@ -215,6 +217,7 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
       Xp = plink4r::take_columns(Xp, N, pc, kc, Xc);
       pc = static_cast<int>(kc.size());
       P = J + pc;
+      for (int a = 0; a < pc; ++a) par[J + a] = par[J + kc[a]];
       par.resize(P);
       working();
     }

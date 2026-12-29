@@ -3,7 +3,7 @@
 #' [gwas()] and [gxe()] test every variant against one null model: that of the phenotype on the covariates (and, for
 #' [gxe()], the exposures), without the variant. `null_model()` takes it from a fit of another package. It fits nothing: the
 #' residuals, the weights and the covariance of the coefficients are read from the fit and reduced to what a scan needs.
-#' [null_fit()] fits the null model here instead, also with a kinship.
+#' [null_fit()] fits the null model here instead, and adds a kinship to a fit.
 #'
 #' Accepted are the results of
 #' * [stats::lm()];
@@ -35,13 +35,11 @@
 #'   object is saved.
 #' @export
 null_model <- function(fit, id) {
-  P <- switch(class(fit)[1L], lm = .from_lm(fit), glm = .from_glm(fit), gam = , bam = .from_gam(fit),
-              coxph = , coxph.null = .from_coxph(fit), BoxCox = .from_boxcox(fit),
-              stop("null_model() takes a fit of lm(), glm(), gam(), bam(), coxph() or BoxCox(), not of class ",
-                   paste(class(fit), collapse = " / "), ".", call. = FALSE))
+  P <- .read_fit(fit)
   ids <- .fit_ids(P$left_out, id, P$n)
   if (P$family == "binomial") .warn_separated(P$design, P$y)
-  .new_null(ids, P$family, P$f$null, P$f$rank, P$design, est = list(beta = stats::coef(fit), n = P$n),
+  f <- P$reduce()
+  .new_null(ids, P$family, f$null, f$rank, P$design, est = list(beta = stats::coef(fit), n = P$n),
             robust = P$family %in% c("gaussian", "bernstein"))
 }
 
@@ -63,14 +61,20 @@ print.plink4r_null <- function(x, ...) {
                  design = design[c("X", "assign", "labels", "smooth")], null = null), class = "plink4r_null")
 }
 
-# ---- what null_model() reads of a fit: n, family, y (0/1 phenotypes), design, the rows left out for a missing value, and f,
-# the null model made in C++
+# ---- what is read of a fit: n, family, y (the phenotype; Cox: the time, with status), design, left_out (the rows left out
+# for a missing value), reduce(), which makes the null model in C++ as it was fitted, and for a fit with kinship from there
+# (null_fit) start (.reml_null) and, where it is not that of design, the matrix X of all columns.
+.read_fit <- function(fit)
+  switch(class(fit)[1L], lm = .from_lm(fit), glm = .from_glm(fit), gam = , bam = .from_gam(fit),
+         coxph = , coxph.null = .from_coxph(fit), BoxCox = .from_boxcox(fit),
+         stop("The null model must be a fit of lm(), glm(), gam(), bam(), coxph() or BoxCox(), not of class ",
+              paste(class(fit), collapse = " / "), ".", call. = FALSE))
 
 .from_lm <- function(fit) {
   if (!is.null(fit$weights)) stop("A fit with prior weights is not accepted.", call. = FALSE)
   D <- .fit_design(fit)
-  list(n = nrow(D$X), family = "gaussian", design = D, left_out = fit$na.action,
-       f = null_unpenalised_cpp(D$X, as.numeric(fit$residuals), numeric(0), "gaussian", .mu_min))
+  list(n = nrow(D$X), family = "gaussian", design = D, y = as.numeric(fit$fitted.values + fit$residuals), left_out = fit$na.action,
+       reduce = function() null_unpenalised_cpp(D$X, as.numeric(fit$residuals), numeric(0), "gaussian", .mu_min))
 }
 
 .from_glm <- function(fit) {
@@ -80,7 +84,8 @@ print.plink4r_null <- function(x, ...) {
   if (length(y) != nrow(D$X)) stop("The fit does not hold its phenotype (y = TRUE).", call. = FALSE)
   if (!isTRUE(fit$converged)) warning("The null model did not converge.", call. = FALSE)
   list(n = nrow(D$X), family = family, design = D, y = y, left_out = fit$na.action,
-       f = null_unpenalised_cpp(D$X, y - mu, mu, family, .mu_min))
+       start = list(eta = fit$linear.predictors),
+       reduce = function() null_unpenalised_cpp(D$X, y - mu, mu, family, .mu_min))
 }
 
 .from_gam <- function(fit) {
@@ -95,8 +100,9 @@ print.plink4r_null <- function(x, ...) {
   if (nrow(X) != length(y)) stop("The design of the fit does not match its samples.", call. = FALSE)
   D <- list(X = X[, seq_len(fit$nsdf), drop = FALSE], assign = fit$assign, labels = .gam_labels(fit),
             smooth = .smooth_variables(fit))
-  list(n = length(y), family = family, design = D, y = y, left_out = left_out,
-       f = null_penalised_cpp(X, fit$Vp, fit$sig2, y - mu, mu, family, .mu_min, sum(y * (y - mu))))
+  list(n = length(y), family = family, design = D, y = y, left_out = left_out, X = X,
+       start = list(eta = fit$linear.predictors, Vp = fit$Vp, s2 = fit$sig2),
+       reduce = function() null_penalised_cpp(X, fit$Vp, fit$sig2, y - mu, mu, family, .mu_min, sum(y * (y - mu))))
 }
 
 .from_coxph <- function(fit) {
@@ -120,8 +126,9 @@ print.plink4r_null <- function(x, ...) {
     D$assign <- c(0L, asg)
   }
   resid <- as.numeric(fit$residuals)  # martingale: status - expected events
-  list(n = n, family = "cox", design = D, y = status, left_out = fit$na.action,
-       f = null_unpenalised_cpp(D$X, resid, status - resid, "cox", .mu_min))
+  list(n = n, family = "cox", design = D, y = as.numeric(time), status = status, left_out = fit$na.action,
+       start = list(beta = if (!anyNA(fit$coefficients)) fit$coefficients),
+       reduce = function() null_unpenalised_cpp(D$X, resid, status - resid, "cox", .mu_min))
 }
 
 .from_boxcox <- function(fit) {
@@ -143,9 +150,9 @@ print.plink4r_null <- function(x, ...) {
   from <- function(A) vapply(free, function(j) rowSums(A[, (j + 1L):ncol(A), drop = FALSE]), numeric(nrow(A)))
   tm <- if (is.null(fit$terms$x)) stats::terms(~ 1) else fit$terms$x
   X <- stats::model.matrix(tm, d)
-  list(n = nrow(X), family = "bernstein", left_out = attr(d, "na.action"),
+  list(n = nrow(X), family = "bernstein", y = y, order = ncol(B) - 1L, left_out = attr(d, "na.action"),
        design = list(X = X, assign = attr(X, "assign"), labels = attr(tm, "term.labels")),
-       f = null_transformation_cpp(X, from(B), from(B1), as.numeric(delta[free])))
+       reduce = function() null_transformation_cpp(X, from(B), from(B1), as.numeric(delta[free])))
 }
 
 # The package whose methods read the fit.

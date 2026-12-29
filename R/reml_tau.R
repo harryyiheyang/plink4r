@@ -121,12 +121,14 @@ reml_tau_para <- function() {
 }
 
 # Null model of reml_tau() and of null_fit(): the estimates (est) and, with proj, the null-model object of the
-# association stream (null: external pointer, made and read in compiled code only).
-.reml_null <- function(D, kinship, family, P, proj) {
+# association stream (null: external pointer, made and read in compiled code only). start: what a fit without kinship gives
+# (.read_fit): eta or beta to start from, Vp and s2 of a penalised one.
+.reml_null <- function(D, kinship, family, P, proj, start = list()) {
+  Vp <- if (is.null(start$Vp)) matrix(0, 0, 0) else start$Vp
   kin <- .kin_prepare(kinship, D$ids, P$kin_scale)
   if (family == "gaussian") {
     f <- reml_tau_gaussian_cpp(D$y, D$X, kin$i, kin$j, kin$v, P$diag, P$h_max, P$tol, as.integer(P$max_eval),
-                               P$rank_tol, proj)
+                               P$rank_tol, Vp, if (is.null(start$s2)) 1 else start$s2, proj)
     est <- list(tau = f$tau, s2e = f$s2e, h2 = f$h, converged = TRUE, iterations = 1L)
   } else if (family == "cox" && !length(kin$i)) {  # no related pair: the Cox partial-likelihood fit
     f <- cox_null_cpp(D$y, D$status, D$X, as.integer(P$max_iter), P$mu_eps, P$f_tol, P$rank_tol, proj)
@@ -137,14 +139,15 @@ reml_tau_para <- function() {
   } else if (family == "cox") {
     if (P$diag != 1) stop("The Cox model with kinship takes diag = 1.", call. = FALSE)
     f <- reml_tau_cox_cpp(D$y, D$status, D$X, kin$i, kin$j, kin$v, as.integer(P$n_interval), P$h_max, P$tol,
-                          as.integer(P$max_iter), as.integer(P$max_eval), P$mu_eps, P$f_tol, P$rank_tol, proj)
+                          as.integer(P$max_iter), as.integer(P$max_eval), P$mu_eps, P$f_tol, P$rank_tol,
+                          as.numeric(start$beta), proj)
     if (!f$converged) warning("The Cox null model with kinship did not converge.", call. = FALSE)
     est <- list(tau = f$tau, s2e = 1 - f$tau, h2 = f$tau, converged = f$converged, iterations = f$iterations,
                 baseline = data.frame(time = f$base_time, cumhaz = f$base_cumhaz))
   } else {
     f <- reml_tau_binomial_cpp(D$y, D$X, kin$i, kin$j, kin$v, P$diag, P$h_max, P$tol,
                                as.integer(P$max_iter), as.integer(P$max_eval), P$mu_eps, as.integer(P$start_iter),
-                               P$h_window, P$f_tol, P$rank_tol, proj)
+                               P$h_window, P$f_tol, P$rank_tol, Vp, as.numeric(start$eta), proj)
     if (!f$converged) warning("The logistic null model with kinship did not converge.", call. = FALSE)
     est <- list(tau = f$tau, s2e = 1 - f$tau, h2 = f$tau, converged = f$converged, iterations = f$iterations)
   }
