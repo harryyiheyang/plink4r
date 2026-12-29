@@ -1,4 +1,4 @@
-// The P values that the association scans write beside their statistics: R's own distribution functions (Rmath),
+// The P values that the association scans write beside their statistics: R's own distribution functions (nmath/),
 // called where a row is written. They are called from several threads at once, so every argument that would make R
 // raise a warning is answered here: a missing statistic or no degree of freedom gives NaN.
 #ifndef PLINK4R_P_VALUE_H

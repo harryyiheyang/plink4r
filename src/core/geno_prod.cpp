@@ -205,7 +205,7 @@ void add_d_cross(const Geno& a, const Geno& b, double* out, int threads) {
 }
 
 // The kernels of the products, writing into caller buffers (column-major); the R functions below and the
-// C-callable entry points (geno_api.cpp) both call them.
+// C-callable entry points (the C API of the R package) both call them.
 
 
 // The dense product loop of xtwx_float_into and xtx_dense_into, into o (P x P, P = g.p). Per
