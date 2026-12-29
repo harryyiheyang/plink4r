@@ -13,19 +13,24 @@ struct PoissonCgf {
   const double* mu;
   int m;
   double n0, g0, mu0, rest;
-  Cumulants operator()(double t) const {
-    Cumulants c{0.5 * t * t * rest, t * rest, rest};
+  double value(double t) const {
+    double K = 0.5 * t * t * rest;
+    if (n0 > 0) K += n0 * mu0 * (std::expm1(t * g0) - t * g0);
+    for (int i = 0; i < m; ++i) K += mu[i] * (std::expm1(t * g[i]) - t * g[i]);
+    return K;
+  }
+  Slope slope(double t) const {
+    Slope c{t * rest, rest};
     if (n0 > 0) add(c, t, g0, n0 * mu0);
     for (int i = 0; i < m; ++i) add(c, t, g[i], mu[i]);
     return c;
   }
 
  private:
-  static void add(Cumulants& c, double t, double gi, double mi) {
-    const double a = t * gi, e = std::expm1(a);
-    c.K += mi * (e - a);
-    c.K1 += gi * mi * e;
-    c.K2 += gi * gi * mi * (e + 1.0);
+  static void add(Slope& c, double t, double gi, double mi) {
+    const double e = mi * std::exp(t * gi);
+    c.K1 += gi * (e - mi);
+    c.K2 += gi * gi * e;
   }
 };
 

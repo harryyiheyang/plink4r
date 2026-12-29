@@ -73,13 +73,11 @@ class NullScores {
   // stay those of the normal approximation. S1: as fit().
   struct Written { double beta, se; };
   void write(NullBlock& W, int s, int S1, const CoefFit& f, Written* out) const {
-    bool loaded = false;
     for (int j = 0; j < S1; ++j) {
       out[j] = {f.beta[j], std::sqrt(f.V(j, j))};
       const double z = f.beta[j] / out[j].se;
       if (!(std::fabs(z) >= z_spa_)) continue;
-      if (!loaded) events_.load(W, s, W.carriers);
-      loaded = true;
+      if (W.carriers.slot != s) events_.load(W, s, L.M(W.c1(s)), W.info(s), W.carriers);
       Eigen::VectorXd a = Eigen::VectorXd::Zero(L.S);
       a.head(S1) = f.V.col(j) / f.V(j, j);  // the score of coefficient j given the others is a' c, its variance 1 / V_jj
       events_.direct(W.carriers, a);
@@ -91,7 +89,8 @@ class NullScores {
   std::vector<NullBlock> workers(const ScanFile& F, int T, double mem_gb, int block) const {
     const double n = N_.n, nr = N_.K.nr;
     const double shared = 8.0 * n * (L.m1 + L.m2 + L.S + (N_.Vb.empty() ? 1.0 : 2.0) * L.k + 1.0) +
-                          16.0 * (2.0 * N_.K.pairs + nr) * 3 + 8.0 * nr * L.S;
+                          16.0 * (2.0 * N_.K.pairs + nr) * 3 + 8.0 * nr * L.S +
+                          (std::isfinite(z_spa_) ? EventScore::shared_bytes(N_.n, L.k) : 0.0);
     const double per_thread = 8.0 * n * (1 + L.S) + 8.0 * nr * L.S + F.thread_bytes() +
                               (std::isfinite(z_spa_) ? EventScore::thread_bytes(N_.n) : 0.0);
     const int b = scan_block_size(block, mem_gb, shared, per_thread, ScoreBlock::var_bytes(L, F.dosage),
@@ -105,6 +104,7 @@ class NullScores {
   void compute(NullBlock& W, int nb) const {
     const int S = L.S, k = L.k, nr = N_.K.nr;
     W.products(L, nb);
+    W.carriers.slot = -1;
     std::vector<double> zz(S);
     for (int s = 0; s < nb; ++s) {
       if (W.mono[s]) continue;

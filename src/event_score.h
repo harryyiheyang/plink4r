@@ -22,6 +22,7 @@ namespace plink4r {
 
 // One thread's variant.
 struct EventCarriers {
+  int slot = -1;                       // of the block
   std::vector<int> id;                 // the carriers
   std::vector<double> z, w, mu, gt;    // of each: centred genotype, weight, mean, gt
   Eigen::MatrixXd M, A;                // Q'Z (k x S); Z'WZ - M'M (S x S)
@@ -39,16 +40,20 @@ class EventScore {
     Eigen::ArrayXd w(N.n);
     for (std::size_t i = 0; i < n; ++i) w[i] = N.event_variance(N.mu[i]);
     const Eigen::MatrixXd WE = (Em.array().colwise() * w).matrix();
+    Vt_ = V.transpose();
     VWE_.noalias() = V.transpose() * WE;
     EWE_.noalias() = Em.transpose() * WE;
     mu_sum_ = 0;
     for (double m : N.mu) mu_sum_ += m;
   }
   static double thread_bytes(int n) { return 36.0 * n; }
+  static double shared_bytes(int n, int k) { return 8.0 * n * k; }
 
-  // Slot s of W: its carriers, M and A.
-  void load(const ScanBlock& W, int s, EventCarriers& C) const {
+  // Slot s of W: its carriers, with M = Q'Z and A = Z'WZ - M'M as the scan has them (nullptr: computed here, from the
+  // carriers).
+  void load(const ScanBlock& W, int s, const double* M, const double* A, EventCarriers& C) const {
     const double mean = W.mean[s], base = mean > 1.0 ? 2.0 : 0.0, b = base - mean;  // b: a sample that is not a carrier
+    C.slot = s;
     C.id.clear(); C.z.clear();
     if (W.dosage) {
       const std::uint16_t* d = &W.g16[static_cast<std::size_t>(s) * W.n];
@@ -72,18 +77,18 @@ class EventScore {
     const int m = static_cast<int>(C.id.size());
     C.w.resize(m); C.mu.resize(m); C.gt.resize(m);
     for (int c = 0; c < m; ++c) { C.mu[c] = N_->mu[C.id[c]]; C.w[c] = N_->event_variance(C.mu[c]); }
+    if (M && A) {
+      C.M = Eigen::Map<const Eigen::MatrixXd>(M, k_, S_);
+      C.A = Eigen::Map<const Eigen::MatrixXd>(A, S_, S_);
+      return;
+    }
     C.M = b * VWE_;
     C.A = b * b * EWE_;
     const std::size_t n = N_->n;
     for (int j = 0; j < S_; ++j) {
       const double* ej = E_ + j * n;
       for (int c = 0; c < m; ++c) C.gt[c] = C.w[c] * (C.z[c] - b) * ej[C.id[c]];
-      for (int a = 0; a < k_; ++a) {
-        const double* v = N_->event_basis() + a * n;
-        double t = 0;
-        for (int c = 0; c < m; ++c) t += C.gt[c] * v[C.id[c]];
-        C.M(a, j) += t;
-      }
+      for (int c = 0; c < m; ++c) C.M.col(j) += C.gt[c] * Vt_.col(C.id[c]);
       for (int l = 0; l <= j; ++l) {
         const double* el = E_ + l * n;
         double t = 0;
@@ -106,10 +111,7 @@ class EventScore {
       for (int c = 0; c < m; ++c) C.gt[c] += a[j] * C.z[c] * e[C.id[c]];
     }
     const Eigen::VectorXd Ma = C.M * a;
-    for (int q = 0; q < k_; ++q) {
-      const double* v = N_->event_basis() + q * n;
-      for (int c = 0; c < m; ++c) C.gt[c] -= Ma[q] * v[C.id[c]];
-    }
+    for (int c = 0; c < m; ++c) C.gt[c] -= Ma.dot(Vt_.col(C.id[c]));
     C.var = a.dot(C.A * a);
     // V has the intercept, so sum w gt = 0 over all samples
     double carried = 0, wg = 0, w0 = EWE_(0, 0), mu0 = mu_sum_;
@@ -145,6 +147,7 @@ class EventScore {
   const NullModel* N_ = nullptr;
   const double* E_ = nullptr;
   int S_ = 0, k_ = 0;
+  Eigen::MatrixXd Vt_;         // k x n: V by samples, as the carriers are read
   Eigen::MatrixXd VWE_, EWE_;  // V'W E (k x S), E'W E (S x S)
   double mu_sum_ = 0;
 };
