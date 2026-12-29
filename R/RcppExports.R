@@ -153,6 +153,10 @@ null_penalised_cpp <- function(X, Vp, s2, resid, w, w_min, yPy) {
     .Call(`_plink4r_null_penalised_cpp`, X, Vp, s2, resid, w, w_min, yPy)
 }
 
+null_transformation_cpp <- function(X, C, D, delta) {
+    .Call(`_plink4r_null_transformation_cpp`, X, C, D, delta)
+}
+
 reml_tau_bernstein_cpp <- function(y, X, ki, kj, kv, kdiag, order, tail, max_iter, tol, h_max, h_tol, max_eval, rank_tol, proj) {
     .Call(`_plink4r_reml_tau_bernstein_cpp`, y, X, ki, kj, kv, kdiag, order, tail, max_iter, tol, h_max, h_tol, max_eval, rank_tol, proj)
 }

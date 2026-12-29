@@ -1,7 +1,8 @@
 #' Genome-wide association of one trait
 #'
 #' Tests every variant of a PGEN or BED for association with one phenotype, against a null model that has been fitted once:
-#' [null_model()] takes it from a fit of [stats::lm()], [stats::glm()] or mgcv, [null_fit()] fits it here. Variants are
+#' [null_model()] takes it from a fit of [stats::lm()], [stats::glm()], mgcv, `survival::coxph()` or
+#' `tram::BoxCox()`, [null_fit()] fits it here. Variants are
 #' streamed from the file in blocks whose size follows from `mem_gb` and reduced in C++ to a few numbers each (the
 #' StreamBlock scheme of GEM 2: two products with fixed n x m matrices per block); the genotype matrix is never formed.
 #' Memory is about `8 n (2 k + 3)` bytes shared (`k` the rank of the covariates; `8 n (3 k + 4)` with `robust`; [gxe()]:

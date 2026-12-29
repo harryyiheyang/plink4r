@@ -87,13 +87,12 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
     const std::vector<int> fr = h_y.free_increments();
     const int q = static_cast<int>(fr.size());
     const Eigen::ArrayXd slope = (h_y.D * delta).array();
-    Eigen::MatrixXd Hf(q, q), Cf(n, q), Df(n, q);
+    Eigen::MatrixXd Cf(n, q), Df(n, q);
     for (int u = 0; u < q; ++u) {
       Cf.col(u) = Ct.col(fr[u]);
       Df.col(u) = h_y.D.col(fr[u]).array() / slope;
-      for (int v = 0; v < q; ++v) Hf(u, v) = K(fr[u], fr[v]) + h_y.J(fr[u], fr[v]);
     }
-    plink4r::add_transformation(F, Cf, Df, Hf);
+    plink4r::add_transformation(F, Cf, Df);
   }
 
   const double loglik = -h_y.f - n * (std::log(h_y.b - h_y.a) + 0.5 * std::log(2.0 * M_PI));

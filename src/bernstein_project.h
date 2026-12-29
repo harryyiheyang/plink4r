@@ -9,13 +9,12 @@
 
 namespace plink4r {
 
-// Ct (n x q): the derivatives of h in its free parameters, projected off X; Df (n x q): those of log h'; H = Ct'Ct + Df'Df.
-// L1 becomes [V | Ct R^-1 | r], H = R'R.
-inline void add_transformation(NullModel& F, const Eigen::MatrixXd& Ct, const Eigen::MatrixXd& Df,
-                               const Eigen::MatrixXd& H) {
+// Ct (n x q): the derivatives of h in its free parameters, projected off X; Df (n x q): those of log h'. L1 becomes
+// [V | Ct R^-1 | r], R'R = Ct'Ct + Df'Df.
+inline void add_transformation(NullModel& F, const Eigen::MatrixXd& Ct, const Eigen::MatrixXd& Df) {
   const std::size_t N = F.n;
   const int p = F.p, q = static_cast<int>(Ct.cols());
-  const Eigen::LLT<Eigen::MatrixXd> R(H);
+  const Eigen::LLT<Eigen::MatrixXd> R(Ct.transpose() * Ct + Df.transpose() * Df);
   if (R.info() != Eigen::Success) Rcpp::stop("the information of the transformation is singular");
   Eigen::MatrixXd Ri = Eigen::MatrixXd::Identity(q, q);
   R.matrixU().solveInPlace(Ri);

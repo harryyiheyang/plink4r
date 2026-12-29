@@ -593,6 +593,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// null_transformation_cpp
+Rcpp::List null_transformation_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericMatrix& C, const Rcpp::NumericMatrix& D, const Rcpp::NumericVector& delta);
+RcppExport SEXP _plink4r_null_transformation_cpp(SEXP XSEXP, SEXP CSEXP, SEXP DSEXP, SEXP deltaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type C(CSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type D(DSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type delta(deltaSEXP);
+    rcpp_result_gen = Rcpp::wrap(null_transformation_cpp(X, C, D, delta));
+    return rcpp_result_gen;
+END_RCPP
+}
 // reml_tau_bernstein_cpp
 Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv, double kdiag, int order, double tail, int max_iter, double tol, double h_max, double h_tol, int max_eval, double rank_tol, bool proj);
 RcppExport SEXP _plink4r_reml_tau_bernstein_cpp(SEXP ySEXP, SEXP XSEXP, SEXP kiSEXP, SEXP kjSEXP, SEXP kvSEXP, SEXP kdiagSEXP, SEXP orderSEXP, SEXP tailSEXP, SEXP max_iterSEXP, SEXP tolSEXP, SEXP h_maxSEXP, SEXP h_tolSEXP, SEXP max_evalSEXP, SEXP rank_tolSEXP, SEXP projSEXP) {
@@ -860,6 +874,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_ld_block_k_cpp", (DL_FUNC) &_plink4r_ld_block_k_cpp, 2},
     {"_plink4r_null_unpenalised_cpp", (DL_FUNC) &_plink4r_null_unpenalised_cpp, 4},
     {"_plink4r_null_penalised_cpp", (DL_FUNC) &_plink4r_null_penalised_cpp, 7},
+    {"_plink4r_null_transformation_cpp", (DL_FUNC) &_plink4r_null_transformation_cpp, 4},
     {"_plink4r_reml_tau_bernstein_cpp", (DL_FUNC) &_plink4r_reml_tau_bernstein_cpp, 15},
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 15},

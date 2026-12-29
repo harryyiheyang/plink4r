@@ -8,10 +8,14 @@
 #' Accepted are the results of
 #' * [stats::lm()];
 #' * [stats::glm()] with `gaussian()` (identity link) or `binomial()` (logit link);
-#' * `mgcv::gam()` and `mgcv::bam()` with the same two families.
+#' * `mgcv::gam()` and `mgcv::bam()` with the same two families;
+#' * `survival::coxph()` of right-censored times with `ties = "breslow"` (or no tied event times), without `strata()`,
+#'   `cluster()`, `tt()` or penalised terms;
+#' * `tram::BoxCox()` of a phenotype observed exactly (a numeric variable), without strata, scale terms or frailty: the
+#'   model of [bernstein_null()], with the basis of the fit.
 #'
 #' Anything else is an error, a fit of a class derived from these included. The phenotype of a logistic model is 0/1.
-#' Prior weights are not accepted; an `offset` is.
+#' Prior weights are not accepted; an `offset` is, except by `BoxCox()`.
 #'
 #' A `gam` enters with its smooths as they were penalised: at the smoothing parameters of the fit, the covariance `Vp` of
 #' its coefficients is that of a model with the smooths as Gaussian random effects, and a variant gets the generalised
@@ -32,18 +36,19 @@
 #' @export
 null_model <- function(fit, id) {
   P <- switch(class(fit)[1L], lm = .from_lm(fit), glm = .from_glm(fit), gam = , bam = .from_gam(fit),
-              stop("null_model() takes a fit of lm(), glm(), mgcv::gam() or mgcv::bam(), not of class ",
+              coxph = , coxph.null = .from_coxph(fit), BoxCox = .from_boxcox(fit),
+              stop("null_model() takes a fit of lm(), glm(), gam(), bam(), coxph() or BoxCox(), not of class ",
                    paste(class(fit), collapse = " / "), ".", call. = FALSE))
-  ids <- .fit_ids(fit, id, P$n)
+  ids <- .fit_ids(P$left_out, id, P$n)
   if (P$family == "binomial") .warn_separated(P$design, P$y)
   .new_null(ids, P$family, P$f$null, P$f$rank, P$design, est = list(beta = stats::coef(fit), n = P$n),
-            robust = P$family == "gaussian")
+            robust = P$family %in% c("gaussian", "bernstein"))
 }
 
 #' @export
 print.plink4r_null <- function(x, ...) {
   what <- c(gaussian = "linear", binomial = "logistic", cox = "Cox", bernstein = "transformation (Bernstein)")
-  cat("Null model:", what[[x$family]], "\n", x$n, " samples, covariates of rank ", x$rank, "\n", sep = "")
+  cat("Null model: ", what[[x$family]], "\n", x$n, " samples, covariates of rank ", x$rank, "\n", sep = "")
   if (!is.null(x$est$h2)) cat("h2 = ", format(x$est$h2), ", ", x$est$n_related, " samples with a relative\n", sep = "")
   v <- unique(c(x$design$labels, names(x$design$smooth)))
   if (length(v)) cat("Terms gxe() can take:", paste(v, collapse = ", "), "\n")
@@ -58,12 +63,13 @@ print.plink4r_null <- function(x, ...) {
                  design = design[c("X", "assign", "labels", "smooth")], null = null), class = "plink4r_null")
 }
 
-# ---- what null_model() reads of a fit: n, family, y, design and f, the null model made in C++
+# ---- what null_model() reads of a fit: n, family, y (0/1 phenotypes), design, the rows left out for a missing value, and f,
+# the null model made in C++
 
 .from_lm <- function(fit) {
   if (!is.null(fit$weights)) stop("A fit with prior weights is not accepted.", call. = FALSE)
   D <- .fit_design(fit)
-  list(n = nrow(D$X), family = "gaussian", design = D,
+  list(n = nrow(D$X), family = "gaussian", design = D, left_out = fit$na.action,
        f = null_unpenalised_cpp(D$X, as.numeric(fit$residuals), numeric(0), .w_min))
 }
 
@@ -73,7 +79,7 @@ print.plink4r_null <- function(x, ...) {
   y <- as.numeric(fit$y); mu <- as.numeric(fit$fitted.values)
   if (length(y) != nrow(D$X)) stop("The fit does not hold its phenotype (y = TRUE).", call. = FALSE)
   if (!isTRUE(fit$converged)) warning("The null model did not converge.", call. = FALSE)
-  list(n = nrow(D$X), family = family, design = D, y = y,
+  list(n = nrow(D$X), family = family, design = D, y = y, left_out = fit$na.action,
        f = null_unpenalised_cpp(D$X, y - mu, if (family == "binomial") mu * (1 - mu) else numeric(0), .w_min))
 }
 
@@ -83,14 +89,64 @@ print.plink4r_null <- function(x, ...) {
   if (!is.null(fit$AR1.rho) && fit$AR1.rho != 0) stop("A bam() fit with rho is not accepted.", call. = FALSE)
   if (!isTRUE(fit$converged) && !is.null(fit$converged)) warning("The null model did not converge.", call. = FALSE)
   y <- as.numeric(fit$y); mu <- as.numeric(fit$fitted.values)
+  left_out <- fit$na.action
   fit$na.action <- NULL  # the design of the samples of the fit, without rows for the others
   X <- stats::predict(fit, type = "lpmatrix")
   if (nrow(X) != length(y)) stop("The design of the fit does not match its samples.", call. = FALSE)
   D <- list(X = X[, seq_len(fit$nsdf), drop = FALSE], assign = fit$assign, labels = .gam_labels(fit),
             smooth = .smooth_variables(fit))
-  list(n = length(y), family = family, design = D, y = y,
+  list(n = length(y), family = family, design = D, y = y, left_out = left_out,
        f = null_penalised_cpp(X, fit$Vp, fit$sig2, y - mu, if (family == "binomial") mu * (1 - mu) else numeric(0),
                               .w_min, sum(y * (y - mu))))
+}
+
+.from_coxph <- function(fit) {
+  .need("survival")
+  no <- function(...) stop("A coxph() fit ", ..., " is not accepted.", call. = FALSE)
+  sp <- attr(fit$terms, "specials")
+  if (length(sp$strata)) no("with strata()")
+  if (length(sp$tt)) no("with tt()")
+  if (length(sp$cluster) || !is.null(fit$naive.var)) no("with cluster() or a robust variance")
+  if (!is.null(fit$weights)) no("with weights")
+  if (!identical(attr(fit$y, "type"), "right")) no("of other than right-censored times (time, status), or without y = TRUE,")
+  time <- fit$y[, "time"]; status <- as.numeric(fit$y[, "status"])
+  if (!identical(fit$method, "breslow") && anyDuplicated(time[status == 1])) no("with tied event times and ties other than \"breslow\"")
+  n <- length(status)
+  X <- if (is.null(fit$coefficients)) NULL else stats::model.matrix(fit)
+  D <- list(X = cbind("(Intercept)" = rep(1, n), X), assign = 0L, labels = attr(fit$terms, "term.labels"))
+  if (!is.null(X)) {
+    if (nrow(X) != n) stop("The design of the fit does not match its samples.", call. = FALSE)
+    asg <- attr(X, "assign")
+    if (is.list(asg)) asg <- rep(match(names(asg), D$labels), lengths(asg))[order(unlist(asg))]
+    D$assign <- c(0L, asg)
+  }
+  resid <- as.numeric(fit$residuals)  # martingale: status - expected events
+  list(n = n, family = "cox", design = D, y = status, left_out = fit$na.action,
+       f = null_unpenalised_cpp(D$X, resid, status - resid, .w_min))
+}
+
+.from_boxcox <- function(fit) {
+  .need("tram"); .need("mlt"); .need("basefun")
+  no <- function(...) stop("A BoxCox() fit ", ..., " is not accepted.", call. = FALSE)
+  if (any(fit$weights != 1)) no("with weights")
+  if (!is.null(fit$offset) && any(fit$offset != 0)) no("with an offset")
+  if (!identical(fit$todistr$name, "normal")) no("with frailty")
+  b <- fit$model$bases
+  if (!is.null(b$interacting) || !is.null(b$scaling)) no("with strata or a scale term")
+  d <- fit$data; yn <- fit$model$response; y <- d[[yn]]
+  if (!is.double(y)) no("of a phenotype that is not a numeric variable")
+  # h(y) = B(y) theta, increasing in theta_1 <= theta_2 <= ...: in the increments of theta, those above 0
+  B <- stats::model.matrix(b$response, data = d)
+  B1 <- stats::model.matrix(b$response, data = d, deriv = stats::setNames(1, yn))
+  theta <- fit$coef[seq_len(ncol(B))]
+  delta <- diff(theta)
+  free <- which(delta > 1e-6 * (theta[length(theta)] - theta[1L]))
+  from <- function(A) vapply(free, function(j) rowSums(A[, (j + 1L):ncol(A), drop = FALSE]), numeric(nrow(A)))
+  tm <- if (is.null(fit$terms$x)) stats::terms(~ 1) else fit$terms$x
+  X <- stats::model.matrix(tm, d)
+  list(n = nrow(X), family = "bernstein", left_out = attr(d, "na.action"),
+       design = list(X = X, assign = attr(X, "assign"), labels = attr(tm, "term.labels")),
+       f = null_transformation_cpp(X, from(B), from(B1), as.numeric(delta[free])))
 }
 
 # The package whose methods read the fit.
@@ -135,11 +191,10 @@ print.plink4r_null <- function(x, ...) {
                 row.names = seq_along(fit$y))
 }
 
-# The IDs of the n samples of a fit: id, or id without the rows the fit left out.
-.fit_ids <- function(fit, id, n) {
+# The IDs of the n samples of a fit: id, or id without the rows the fit left out (out).
+.fit_ids <- function(out, id, n) {
   if (missing(id)) stop("Give the sample IDs of the fit (id).", call. = FALSE)
   id <- .id_text(id)
-  out <- fit$na.action
   if (length(id) != n && length(out) && length(id) == n + length(out)) id <- id[-as.integer(out)]
   if (length(id) != n) stop("id has ", length(id), " values, the fit ", n, " samples.", call. = FALSE)
   if (anyNA(id) || anyDuplicated(id)) stop("Sample IDs missing or repeated.", call. = FALSE)
