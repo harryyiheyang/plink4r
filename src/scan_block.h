@@ -1,4 +1,4 @@
-// The reading layer of the association scans (assoc_stream.cpp, gwas_kin_stream.cpp, gxe_kin_stream.cpp,
+// The reading layer of the association scans (gwas_stream.cpp, gxe_stream.cpp,
 // xqtl_stream.cpp): the genotype file of a scan and its variants, the genotypes of one thread's block of variants in
 // compact form, and the block size that fits the memory budget. Above it: the loop over the blocks (scan_run.h) and the
 // scores of a block (score_block.h). Each scan computes its own statistics from the centred genotypes this layer hands

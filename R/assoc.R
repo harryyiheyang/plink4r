@@ -1,27 +1,25 @@
-#' Genome-wide association of one trait (linear, logistic, Cox or transformation model)
+#' Genome-wide association of one trait
 #'
-#' Tests every variant of a PGEN or BED for association with one phenotype, adjusting for covariates:
-#' `formula + g` with a linear (`family = "gaussian"`) or logistic (`"binomial"`) model. The genotype matrix is
-#' never formed: the null model `formula` is fitted once with [stats::glm()] (which calls glm.fit), and its numeric design (`x = TRUE`: factors and characters expanded by base R with the current contrasts) is the covariate matrix used below; then variants are streamed
-#' from the file in blocks whose size follows from `mem_gb` and reduced in C++ to a few numbers each (the
-#' StreamBlock scheme of GEM 2: two products with fixed n x m matrices per block), so memory is about
-#' `8 n (m1 + m2 + k + S)` bytes shared (the basis `V` and the fixed matrices `L1`, `L2`: `m1 = k S (1 + robust) + S`,
-#' `m2 = S (S + 1) / 2 (1 + robust)` columns, `k` covariate rank, `S` = 1 + interaction terms; e.g. 0.7 GB for
-#' n = 500,000, k = 20, S = 4, robust) plus, per thread, `n / 4` bytes per variant of the block (2-bit calls;
-#' `2 n` for a PGEN with dosages) and two 2048-row double chunks.
+#' Tests every variant of a PGEN or BED for association with one phenotype, against a null model that has been fitted once:
+#' [null_model()] takes it from a fit of [stats::lm()], [stats::glm()] or mgcv, [null_fit()] fits it here. Variants are
+#' streamed from the file in blocks whose size follows from `mem_gb` and reduced in C++ to a few numbers each (the
+#' StreamBlock scheme of GEM 2: two products with fixed n x m matrices per block); the genotype matrix is never formed.
+#' Memory is about `8 n (2 k + 3)` bytes shared (`k` the rank of the covariates; `8 n (3 k + 4)` with `robust`; [gxe()]:
+#' about `S` times that, `S` = 1 + interaction terms) plus, per thread, `n / 4` bytes per variant of the block (2-bit
+#' calls; `2 n` for a PGEN with dosages).
 #'
-#' Linear: `BETA`, `SE`, `T` and `P` are those of `lm(y ~ covar + g)` (t distribution, `n - k - 1` degrees of
-#' freedom, `k` the rank of the covariates with the intercept), with a missing call replaced by the variant's
-#' mean among the analysed samples. `robust = TRUE` adds `SE_ROBUST` and `P_ROBUST` (normal), the sandwich
-#' `A^-1 B A^-1` with `B` from the null-model residuals, as GEM. Logistic: one Newton step from the null model,
-#' `BETA = U / I`, `SE = I^-1/2` (`U`, `I` the score and information of `g` given the covariates), `Z` and its
-#' normal `P`; `Z^2` is the score test. No robust SE for the logistic model.
+#' With `V` the covariance of the (working) response under the null model and
+#' `P = V^-1 - V^-1 X (X' V^-1 X)^-1 X' V^-1`, a variant gets `BETA = g' P y / g' P g` and `SE = (g' P g)^-1/2`, a missing
+#' call replaced by the variant's mean among the samples. Linear model of unrelated samples: these are `BETA`, `SE`, `T` and
+#' `P` of `lm(y ~ covar + g)` (t distribution; the residual variance is that of the model with `g`). Logistic and Cox: one
+#' Newton step from the null model (`BETA` a log odds or log hazard ratio), `Z^2` is the score test. Bernstein: `BETA` is in
+#' standard deviations of the residual of `h(y)`, and the standard error accounts for the estimation of `h`. With a
+#' kinship: the exact generalised least squares, no GRAMMAR-GAMMA approximation, and the normal `P`.
 #'
-#' Common variants: every test here is a large-sample test (normal or chi-square reference), meant for variants
-#' with a minor allele frequency above 0.01. For the logistic and Cox models the reference also needs minor
-#' alleles among the cases (events), about `2 x cases x MAF >= 30`, which MAF > 0.01 gives from 1,500 cases on.
-#' Variants are not filtered here: every variant of the file is tested, in file order. To test a part of
-#' them, write that part to a file of its own first (e.g. with PLINK).
+#' Common variants: every test here is a large-sample test, meant for variants with a minor allele frequency above 0.01.
+#' For the logistic and Cox models the reference also needs minor alleles among the cases (events), about
+#' `2 x cases x MAF >= 30`, which MAF > 0.01 gives from 1,500 cases on. Variants are not filtered here: every variant of the
+#' file is tested, in file order. To test a part of them, write that part to a file of its own first (e.g. with PLINK).
 #'
 #' The result is written to the text file `out` as the scan goes; R holds nothing of it. The file is tab-separated,
 #' with one row per variant, in file order: row i of `out` is row i of [geno_file()]`$variants`. A `.pvar` line with
@@ -29,53 +27,19 @@
 #' `A1`, `A2`, the chromosome, position and alleles as they are written in the `.bim` / `.pvar` (nothing is recoded;
 #' `A1` is the counted allele, which `BETA` is per copy of: one ALT allele of a PGEN, .bim column 5 of a BED; `A2` is
 #' the other: REF of a PGEN, .bim column 6), then `A1Freq` (frequency of the counted allele), `N` (non-missing calls
-#' among the analysed samples), `BETA`, `SE`, `T` (linear) or `Z` (logistic, Cox, bernstein), `P`, and `SE_ROBUST`, `P_ROBUST`
+#' among the analysed samples), `BETA`, `SE`, `T` (linear) or `Z` (the others), `P`, and `SE_ROBUST`, `P_ROBUST`
 #' when `robust`. A variant with no variation among the analysed samples or a singular `Z'WZ` has `NA` after `N`.
 #' Numbers are written with the digits that read back as the same double.
 #'
-#' @param formula The null model, `phenotype ~ covariates`, as for [stats::glm()]: e.g. `y ~ age + sex + PC1`,
-#'   `y ~ 1` without covariates; transformations, factors and interactions among covariates as in base R. Logistic:
-#'   the phenotype is coded 0/1 (or 1/2, PLINK case/control). Every variable must be a column of `data`; `.` and
-#'   `offset()` are not accepted.
-#' @param data data.frame with one row per sample: `id_col` and the columns named in `formula`. Samples with a
-#'   missing value in any of them, or not in the genotype file, are left out. A covariate that is not finite after
-#'   its transformation (e.g. `log(0)`) in one of the analysed samples is an error.
+#' @param null The null model: a result of [null_model()] or [null_fit()]. Its samples are the analysed samples, and all of
+#'   them must be in the genotype file.
 #' @param out Path of the text file to write (replaced when it exists); read it with `data.table::fread(out)`.
 #' @param pfile PLINK2 prefix (.pgen/.pvar/.psam; .pvar may be .pvar.zst); or give `bfile`.
 #' @param bfile PLINK1 prefix (.bed/.bim/.fam).
 #' @param file A [geno_file()] result of the genotype file, used instead of reading its variant and sample tables
 #'   (then leave `pfile` and `bfile` `NULL`).
-#' @param family `"gaussian"` (linear), `"binomial"` (logistic), `"cox"` (proportional hazards) or `"bernstein"`
-#'   (linear after an estimated transformation of the phenotype). Cox: the
-#'   phenotype of `formula` is `cbind(time, status)` (or `survival::Surv(time,
-#'   status)`), `status` 1 for an event and 0 for censoring. The null model is fitted once and every variant is
-#'   then tested one step from it (`BETA` a log hazard ratio; `Z` and its normal `P`). Without `kinship` (or with
-#'   no related pair among the analysed samples) the null model is the Cox partial-likelihood fit with the Breslow
-#'   baseline cumulative hazard `Lambda0`, and a variant is tested in the Poisson model of the event indicator
-#'   with `log Lambda0(time)` as an offset. With `kinship` the null model is that of the life table of the data
-#'   (binary records of the samples in `para$n_interval` intervals, complementary log-log link, interval
-#'   intercepts as the baseline, the kinship correlation between the records of relatives; see [reml_tau()]), and
-#'   a variant is tested in that model of the records. `"bernstein"`: a linear model of a transformed phenotype,
-#'   `h(y) = covariates + g + e`, `e ~ N(0, 1)`, whose increasing transformation `h` is estimated in the null model
-#'   (see [bernstein_null()]); every variant is then tested one step from it, with the estimation of `h` accounted
-#'   for in the standard error. `BETA` is in standard deviations of the residual of `h(y)`; `Z` and its normal `P`.
-#'   With `kinship` `h(y)` follows the linear mixed model, `h` and the kinship variance estimated together. `robust = TRUE` (not with
-#'   `kinship`) adds `SE_ROBUST` and `P_ROBUST` from the sandwich variance, the estimation of `h` included.
-#' @param id_col Column of `data` with the sample IDs (.psam / .fam IID).
-#' @param robust Linear and `"bernstein"` only: add sandwich standard errors (not with `kinship`).
-#' @param kinship `NULL` (default: the samples are taken as unrelated), or the related pairs as a three-column
-#'   data.frame: ID, ID, kinship coefficient (see [reml_tau()]). With `kinship` the null model accounts for the
-#'   similarity of relatives through a sparse kinship matrix `K` and is fitted once ([reml_tau()]). Linear: the
-#'   mixed model `formula + b`, `b ~ N(0, tau K)`, by REML (as fastGWA, Jiang et al. 2019). Logistic and Cox: the
-#'   marginal model in which the Pearson residuals of relatives have correlation `h K_ij` (Cox: on the records of
-#'   the life table). With `V` the covariance of the (working) response under that null model and
-#'   `P = V^-1 - V^-1 X (X' V^-1 X)^-1 X' V^-1` every variant gets the generalised least
-#'   squares `BETA = g' P y / g' P g`, `SE = (g' P g)^-1/2` (exact, no GRAMMAR-GAMMA approximation), `T` or `Z` =
-#'   `BETA / SE` and its normal `P`. Samples without a listed relative enter as in the ordinary test; with no
-#'   related pair among the analysed samples the logistic result is that of `kinship = NULL`, and the linear one
-#'   differs only by using the null-model variance and the normal distribution. The value then also holds `tau`,
-#'   `s2e`, `h2`, `lrt`, `p_lrt`, `n_related`, `pairs`.
-#' @param para Named list overriding [reml_tau_para()] (with `kinship`) or [bernstein_para()] (`family = "bernstein"`).
+#' @param robust Linear and Bernstein models of unrelated samples only: add the sandwich `A^-1 B A^-1`, with `B` from the
+#'   residuals of the null model, as GEM.
 #' @param threads OpenMP threads; 0 takes them from [plink4r_resources()].
 #' @param mem_gb Memory budget in GB that sets the block size; 0 takes it from [plink4r_resources()].
 #' @param block Variants per thread and block; 0 = the largest that fits `mem_gb` (at most 4096). A thread expands
@@ -87,124 +51,122 @@
 #'   exposed sample carries the allele) has `NA` in all columns but those of the marginal test. Both are counted in
 #'   `singular`. This is so when, given the covariates (and, in [gxe()], the terms before it), at most `rank_tol` of the
 #'   sum of squares of the variant (or of an interaction term) is left.
-#' @return Invisibly, a list: `out` (the file), `variants` (its rows), `bytes` (size of the file), and the run:
-#'   samples, covariate rank, whether the null model converged, `df` (of the t distribution of the linear model),
+#' @return Invisibly, a list: `out` (the file), `variants` (its rows), `bytes` (size of the file), and the run: samples,
 #'   block size, threads, memory budget, SIMD set, whether dosages were read, variants recomputed by explicit
-#'   projection, and `monomorphic` and `singular` (variants without statistics).
+#'   projection, `monomorphic` and `singular` (variants without statistics), and `seconds`.
 #' @export
-gwas <- function(formula, data, out, pfile = NULL, bfile = NULL, family = c("gaussian", "binomial", "cox", "bernstein"),
-                 id_col = "IID", robust = FALSE, threads = 0L, mem_gb = 0, block = 256L,
-                 kinship = NULL, para = list(), file = NULL, rank_tol = 1e-10) {
-  family <- match.arg(family)
-  out <- .result_path(out)
-  gf <- .as_geno_file(file, bfile, pfile)
-  if (family == "bernstein")
-    return(.gwas_bernstein(formula, data, out, gf, kinship, robust, id_col, rank_tol, threads, mem_gb, block, para))
-  if (family == "cox" && is.null(kinship))  # the Cox model has one route: its null model with no related pair
-    kinship <- data.frame(ID1 = character(0), ID2 = character(0), kinship = numeric(0))
-  if (!is.null(kinship)) {
-    if (robust) stop("Robust standard errors are not available with kinship or for the Cox model.", call. = FALSE)
-    return(.gwas_kinship(formula, data, out, gf, kinship, family, id_col, rank_tol, threads, mem_gb, block, para))
-  }
-  if (length(para)) stop("para is used with kinship or family = \"bernstein\" only.", call. = FALSE)
-  nl <- .assoc_null(formula, data, gf$samples$iid, exposure = NULL, int_covar = NULL, family, id_col, robust, center = FALSE,
-                    threads, mem_gb)
-  res <- gwas_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$resid, nl$w, robust, rank_tol,
-                         nl$threads, nl$mem_gb, as.integer(block))
-  invisible(.assoc_value(out, nl, res))
+gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FALSE, threads = 0L, mem_gb = 0,
+                 block = 256L, rank_tol = 1e-10) {
+  t0 <- proc.time()[["elapsed"]]
+  R <- .scan_run(null, out, pfile, bfile, file, threads, mem_gb)
+  res <- gwas_stream_cpp(R$gf$ptr, R$out, if (null$family == "gaussian") "T" else "Z", R$rows, null$null,
+                         isTRUE(robust), rank_tol, R$threads, R$mem_gb, as.integer(block))
+  invisible(.scan_value(R, null, res, t0))
 }
 
-#' Gene-environment interaction of one trait (linear, logistic, Cox or transformation model)
+#' Gene-environment interaction of one trait
 #'
-#' For every variant fits `formula + g + g:E + g:int_covar` as GEM does, from one null-model fit
-#' (`formula`, which contains the exposures and interaction covariates) and the same streaming as [gwas()]. The
-#' null model is the one of [gwas()] called with the same `formula`, `family`, `kinship` and `para`: without
-#' `kinship` the linear or logistic fit of [stats::glm()] (design taken from the fit); with `kinship`, and for the
-#' Cox model, the null model described there, with the same kinship parameter for the association and the
-#' interaction tests. Several exposures are tested together: `exposure` may
-#' name any number of terms of `formula`, factors and character columns become indicator columns (one interaction
-#' term each), and `int_covar` names terms whose interaction with `g` is adjusted for but not tested. `center = TRUE` centres the exposures and interaction
-#' covariates (numeric ones and indicators alike), so `BETA_G` is the effect of `g` at their mean; the
-#' interaction estimates do not change.
+#' For every variant fits the null model `+ g + g:E + g:int_covar` as GEM does, from the null model of [gwas()], whatever it
+#' was fitted with, and the same streaming. The null model contains the main effects of the exposures and interaction
+#' covariates: as terms of its formula, or, from `mgcv::gam()`, inside a smooth such as `s(E)`, which keeps a non-linear main
+#' effect of `E` from passing for an interaction. Several exposures are tested together: `exposure` may name any
+#' number of terms, factors and character columns become indicator columns (one interaction term each), and `int_covar` names
+#' terms whose interaction with `g` is adjusted for but not tested. `center = TRUE` centres the exposures and interaction
+#' covariates (numeric ones and indicators alike), so `BETA_G` is the effect of `g` at their mean; the interaction estimates
+#' do not change.
 #'
-#' Written per variant to `out`, after `CHR`, `BP`, `A1`, `A2`, `A1Freq` and `N` as [gwas()] writes them: the
-#' marginal effect from the model without interactions (`BETA_MARGINAL`,
-#' `SE_MARGINAL`, `P_MARGINAL`, as [gwas()]); the main effect `BETA_G`, `SE_G` and every interaction
+#' With `P` as in [gwas()] and `Z = [g, g e_1, ..., g e_{S-1}]` (the exposure terms, then the interaction covariates), a
+#' variant gets `c = Z' P y` and `A = Z' P Z`. Written to `out`, after `CHR`, `BP`, `A1`, `A2`, `A1Freq` and `N` as [gwas()]
+#' writes them: the marginal effect from the model without interactions, `c_1 / A_11` (`BETA_MARGINAL`, `SE_MARGINAL`,
+#' `P_MARGINAL`, as [gwas()]); from `A^-1 c` with covariance `A^-1` the main effect `BETA_G`, `SE_G` and every interaction
 #' `BETA_GxE_<term>`, `SE_GxE_<term>` (terms of `exposure` and `int_covar`, after expansion); `P_INT`, the Wald test
 #' of all exposure interactions (`df` = number of exposure terms), and `P_JOINT`, of `g` and those interactions
-#' together (`df` + 1). Linear: model-based variances use the full-model residual variance (`lm`), `robust` (default
-#' `TRUE` for linear, as GEM) adds `SE_ROBUST_*`, `P_INT_ROBUST`, `P_JOINT_ROBUST` and `SE_MARGINAL_ROBUST`.
-#' Logistic: one Newton step from the null model (score-based), no robust SE. Chi-square tests throughout.
+#' together (`df` + 1). These are generalised least squares for a linear model, one step from the null model for the others.
+#' Linear model of unrelated samples: the variances use the residual variance of the full model (`lm`). `robust` adds
+#' `SE_ROBUST_*`, `P_INT_ROBUST`, `P_JOINT_ROBUST` and `SE_MARGINAL_ROBUST`. Chi-square tests throughout. The exposures of
+#' a Cox model are fixed in time.
 #'
-#' With `kinship`, and for the Cox model: with `V` the covariance of the (working) response under the null model,
-#' `P` as in [gwas()] and `Z = [g, g e_1, ..., g e_{S-1}]` (the exposure terms, then the interaction covariates), a
-#' variant gets `c = Z' P y` and `A = Z' P Z`. The marginal effect is `c_1 / A_11` with `SE = A_11^-1/2`, the test
-#' of [gwas()]; `A^-1 c` with covariance `A^-1` gives `BETA_G`, the interactions and the Wald tests `P_INT` and
-#' `P_JOINT` (generalised least squares for the linear model, one step from the null model for the logistic and
-#' Cox models; normal and chi-square references, model-based variances, no robust SE). The exposures of a Cox
-#' model are fixed in time.
-#'
-#' `family = "bernstein"`: the same with the null model of [bernstein_null()]. An interaction is then one on the scale of
-#' the transformed phenotype. One that only reflects the scale on which `y` is recorded is removed as far as the
-#' polynomial can follow the true transformation; for a strongly skewed phenotype give its logarithm (`log(y) ~ ...`)
-#' or raise `order`. `robust` adds the columns of the linear model.
+#' Bernstein: an interaction is one on the scale of the transformed phenotype. One that only reflects the scale on which `y`
+#' is recorded is removed as far as the polynomial can follow the true transformation; for a strongly skewed phenotype give
+#' its logarithm (`log(y) ~ ...`) or raise `order`.
 #'
 #' Common variants, as [gwas()]: use variants with a minor allele frequency above 0.01.
 #'
 #' @inheritParams gwas
-#' @param exposure Names of the exposures (one or more): terms of `formula` as written there, e.g. `"smoke"` for
-#'   `y ~ age + smoke`, `"log(bmi)"` for `y ~ age + log(bmi)`.
-#' @param int_covar Names of interaction covariates (adjusted for, not tested), terms of `formula`, or `NULL`.
+#' @param exposure Names of the exposures (one or more): terms of the null model as written there, e.g. `"smoke"` for
+#'   `y ~ age + smoke`, `"log(bmi)"` for `y ~ age + log(bmi)`, `"bmi"` for `y ~ age + s(bmi)`.
+#' @param int_covar Names of interaction covariates (adjusted for, not tested), terms of the null model, or `NULL`.
 #' @param center Centre the exposures and interaction covariates.
-#' @param robust Linear and `"bernstein"` models without `kinship` only: add sandwich standard errors (default `TRUE`
-#'   there). They stay valid when the residual variance differs between exposure groups, but need enough minor alleles
-#'   among the exposed: with a rare binary exposure and few of them the middle of the distribution of the robust
+#' @param robust Linear and Bernstein models of unrelated samples only: add sandwich standard errors (default, `NULL`:
+#'   for those models). They stay valid when the residual variance differs between exposure groups, but need enough minor
+#'   alleles among the exposed: with a rare binary exposure and few of them the middle of the distribution of the robust
 #'   P values is too small (genomic inflation above 1) while the small P values are too rare.
-#' @return Invisibly, a list as that of [gwas()], with `df_marginal` (of the t distribution of `P_MARGINAL`, linear
-#'   model) and the columns of the design used as `exposure_terms` and `int_covar_terms`.
+#' @return Invisibly, a list as that of [gwas()], with the columns of the design used as `exposure_terms` and
+#'   `int_covar_terms`.
 #' @export
-gxe <- function(formula, data, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL,
-                family = c("gaussian", "binomial", "cox", "bernstein"), id_col = "IID", center = TRUE, robust = NULL,
-                threads = 0L, mem_gb = 0, block = 256L, kinship = NULL, para = list(), file = NULL,
-                rank_tol = 1e-10) {
-  family <- match.arg(family)
+gxe <- function(null, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL, file = NULL, center = TRUE,
+                robust = NULL, threads = 0L, mem_gb = 0, block = 256L, rank_tol = 1e-10) {
+  t0 <- proc.time()[["elapsed"]]
   if (missing(exposure) || !length(exposure)) stop("Give at least one exposure.", call. = FALSE)
-  out <- .result_path(out)
-  gf <- .as_geno_file(file, bfile, pfile)
-  if (family == "bernstein")
-    return(.gxe_bernstein(formula, data, exposure, out, int_covar, gf, kinship, robust, id_col, center,
-                          rank_tol, threads, mem_gb, block, para))
-  if (family == "cox" && is.null(kinship))  # the Cox model has one route: its null model with no related pair
-    kinship <- data.frame(ID1 = character(0), ID2 = character(0), kinship = numeric(0))
-  if (!is.null(kinship)) {
-    if (isTRUE(robust)) stop("Robust standard errors are not available with kinship or for the Cox model.", call. = FALSE)
-    return(.gxe_kinship(formula, data, exposure, out, int_covar, gf, kinship, family, id_col, center,
-                        rank_tol, threads, mem_gb, block, para))
-  }
-  if (length(para)) stop("para is used with kinship or family = \"bernstein\" only.", call. = FALSE)
-  if (is.null(robust)) robust <- family == "gaussian"
-  nl <- .assoc_null(formula, data, gf$samples$iid, exposure, int_covar, family, id_col, robust, center, threads, mem_gb)
-  res <- gxe_stream_cpp(gf$ptr, out, nl$srow, nl$X, nl$S, nl$n_exp, nl$terms,
-                        nl$resid, nl$w, robust, rank_tol, nl$threads, nl$mem_gb, as.integer(block))
-  invisible(c(.assoc_value(out, nl, res),
-              list(df_marginal = res$df_marginal, exposure_terms = nl$terms[seq_len(nl$n_exp)],
-                   int_covar_terms = nl$terms[-seq_len(nl$n_exp)])))
+  R <- .scan_run(null, out, pfile, bfile, file, threads, mem_gb)
+  I <- .gxe_terms(null$design, exposure, int_covar, center)
+  res <- gxe_stream_cpp(R$gf$ptr, R$out, R$rows, null$null, I$E, I$n_exp,
+                        if (is.null(robust)) null$robust else isTRUE(robust), rank_tol, R$threads, R$mem_gb,
+                        as.integer(block))
+  invisible(c(.scan_value(R, null, res, t0), I[c("exposure_terms", "int_covar_terms")]))
 }
 
-# The path of the result file of gwas() / gxe(), checked.
-.result_path <- function(out) {
+# What gwas() and gxe() share before the scan: the checked path of the result, the genotype file, the 0-based file rows of
+# the samples of the null model, threads and memory.
+.scan_run <- function(null, out, pfile, bfile, file, threads, mem_gb) {
+  if (!inherits(null, "plink4r_null"))
+    stop("null must be a result of null_model() or null_fit().", call. = FALSE)
   if (missing(out) || !is.character(out) || length(out) != 1L || is.na(out) || !nzchar(out))
     stop("out must be the path of the text file to write.", call. = FALSE)
   if (!dir.exists(dirname(out))) stop("No such directory: ", dirname(out), call. = FALSE)
-  path.expand(out)
+  gf <- .as_geno_file(file, bfile, pfile)
+  rows <- match(null$ids, gf$samples$iid)
+  if (anyNA(rows))
+    stop(sum(is.na(rows)), " of the ", null$n, " samples of the null model are not in the genotype file. Fit it on the ",
+         "samples of geno_file(...)$samples$iid.", call. = FALSE)
+  threads <- .threads(threads)
+  list(out = path.expand(out), gf = gf, rows = rows - 1L, threads = threads, mem_gb = .mem_gb(mem_gb, threads))
 }
 
-# The value of gwas() / gxe() without kinship: the file and the run (nl: .assoc_null, res: the C++ stream).
-.assoc_value <- function(out, nl, res) {
-  list(out = out, variants = res$variants, bytes = res$bytes, samples = nl$n,
-       covariate_rank = res$rank, null_converged = nl$converged, df = res$df, block = res$block,
-       threads = res$threads, mem_gb = res$mem_gb, simd = res$simd, dosage = res$dosage,
-       explicit_projection = res$explicit, monomorphic = res$monomorphic, singular = res$singular)
+# The value of gwas() and gxe(): the file and the run (R: .scan_run, res: the C++ stream).
+.scan_value <- function(R, null, res, t0) {
+  list(out = R$out, variants = res$variants, bytes = res$bytes, samples = null$n, family = null$family,
+       covariate_rank = null$rank, block = res$block, threads = res$threads, mem_gb = res$mem_gb, simd = res$simd,
+       dosage = res$dosage, explicit_projection = res$explicit, monomorphic = res$monomorphic, singular = res$singular,
+       seconds = proc.time()[["elapsed"]] - t0)
+}
+
+# The interaction columns from the design D of a null model (.new_null): E, the columns of the terms `exposure` (the first
+# n_exp), then those of `int_covar`, centred or not, and their names. A name is a term of the parametric part, or else a
+# variable of a smooth.
+.gxe_terms <- function(D, exposure, int_covar, center) {
+  lab <- gsub("`", "", D$labels)
+  smooth <- names(D$smooth)
+  strip <- function(v) unique(gsub("`", "", v))
+  exposure <- strip(exposure); int_covar <- strip(int_covar)
+  nt <- setdiff(c(exposure, int_covar), c(lab, smooth))
+  if (length(nt))
+    stop("Not a term of the null model: ", paste(nt, collapse = ", "), ". Its terms: ",
+         paste(unique(c(lab, smooth)), collapse = ", "), ".", call. = FALSE)
+  if (length(intersect(exposure, int_covar)))
+    stop("A term is given both as exposure and as int_covar.", call. = FALSE)
+  cols <- function(v) {
+    X <- D$X[, D$assign %in% match(v, lab), drop = FALSE]
+    s <- setdiff(v, lab)
+    if (length(s)) cbind(X, as.matrix(D$smooth[s])) else X
+  }
+  Ee <- cols(exposure); Ei <- cols(int_covar)
+  E <- cbind(Ee, Ei)
+  if (any(apply(E, 2L, stats::var) == 0))
+    stop("An exposure or interaction covariate is constant among the analysed samples.", call. = FALSE)
+  # centring changes the parametrisation only: the null model is not touched
+  if (center) E <- sweep(E, 2L, colMeans(E))
+  list(E = E, n_exp = ncol(Ee), exposure_terms = colnames(Ee), int_covar_terms = as.character(colnames(Ei)))
 }
 
 # The analysis samples of the null model `formula` (phenotype ~ covariates): rows of d with an ID and no missing
@@ -273,49 +235,3 @@ gxe <- function(formula, data, exposure, out, int_covar = NULL, pfile = NULL, bf
   list(d = d, srow = srow, y = y, status = status)
 }
 
-# Shared part of gwas() and gxe() without kinship: the analysis samples (iid: the sample IDs of the genotype file),
-# the design and the null model, as the C++ streams take them: X (columns: intercept, exposures, interaction
-# covariates, the rest), S (1 + interaction columns), n_exp, the names of the interaction columns (terms), the
-# null residual, the weights of a logistic null, and the 0-based file rows of the samples (srow).
-.assoc_null <- function(formula, data, iid, exposure, int_covar, family, id_col, robust, center, threads, mem_gb) {
-  if (robust && family == "binomial") stop("Robust standard errors are for the linear model only.", call. = FALSE)
-  threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
-  sm <- .pheno_samples(as.data.frame(data), formula, family, id_col, iid)
-  d <- sm$d; srow <- sm$srow; y <- sm$y
-  n <- nrow(d)
-
-  # ---- null model with base glm() on the user's formula: factors and characters are expanded by R's own
-  # model.matrix (contrasts as options("contrasts")), and the numeric design is taken from the fit (x = TRUE).
-  # Columns, reordered: intercept, exposures, interaction covariates (the S interaction columns of Z), the rest.
-  d[[".plink4r_y"]] <- y  # the phenotype as analysed (transformed, 0/1)
-  fml <- stats::update(formula, .plink4r_y ~ .)
-  fam <- if (family == "gaussian") stats::gaussian() else stats::binomial()
-  fit <- stats::glm(fml, family = fam, data = d, x = TRUE)
-  if (!fit$converged) warning("The null model did not converge.", call. = FALSE)
-  X <- fit$x
-  asg <- attr(X, "assign")
-  lab <- gsub("`", "", attr(stats::terms(fit), "term.labels"))
-  nt <- setdiff(gsub("`", "", c(exposure, int_covar)), lab)
-  if (length(nt))
-    stop("Not a term of the formula: ", paste(nt, collapse = ", "), ". Its terms: ", paste(lab, collapse = ", "), ".",
-         call. = FALSE)
-  cols_of <- function(v) which(asg %in% match(gsub("`", "", v), lab))
-  ie <- cols_of(exposure); ii <- cols_of(int_covar)
-  X <- X[, c(1L, ie, ii, setdiff(seq_len(ncol(X)), c(1L, ie, ii))), drop = FALSE]
-  attr(X, "assign") <- NULL; attr(X, "contrasts") <- NULL
-  S <- 1L + length(ie) + length(ii)
-  if (S > 1L) {
-    E <- X[, 2:S, drop = FALSE]
-    if (any(apply(E, 2L, stats::var) == 0))
-      stop("An exposure or interaction covariate is constant among the analysed samples.", call. = FALSE)
-    # centring changes the parametrisation only (the null fit and its residuals are the same)
-    if (center) X[, 2:S] <- sweep(E, 2L, colMeans(E))
-  }
-  terms <- colnames(X)[seq_len(S)[-1L]]
-  mu <- fit$fitted.values
-  resid <- y - mu
-  w <- if (family == "binomial") mu * (1 - mu) else numeric(0)
-
-  list(X = X, S = S, n_exp = length(ie), terms = terms, resid = resid, w = w, srow = as.integer(srow - 1L), n = n,
-       converged = fit$converged, threads = threads, mem_gb = mem_gb)
-}

@@ -14,7 +14,7 @@
 // With n_a the number of records of sample a, D = diag(n_a) and Et = E D^-1/2 (orthonormal columns),
 //   R = (I - Et Et') + Et H Et',   H(h) = I + h D^1/2 Koff D^1/2:
 // R is the identity on the contrasts within a sample and H on the (normalised) sums over a sample. So log|R| =
-// log|H|, R^-1 = I + Et (H^-1 - I) Et', and the model is that of plink4r::KinNull (kin_sparse.h) for the kinship
+// log|H|, R^-1 = I + Et (H^-1 - I) Et', and the model is that of plink4r::NullModel (kin_sparse.h) for the kinship
 // with entries sqrt(n_a n_b) K_ab and unit diagonal, given the cross-products of the scaled records and, for the
 // related samples, their normalised sums: a search over h costs one sparse factorisation of H per value, as in
 // the logistic model, whatever J.
@@ -28,7 +28,7 @@
 // Convergence: the criterion at the chosen h changes by less than f_tol (1 + |criterion|) between two iterations.
 // h is exactly 0 when the search does not improve the criterion at 0 by more than that, and with no related pair.
 //
-// Association (gwas_kin_stream.cpp). Given h the test of a variant g is the score test of this model with g added
+// Association (gwas_stream.cpp). Given h the test of a variant g is the score test of this model with g added
 // to every record of its sample (a GEE with the working covariance above). The records collapse to the samples:
 // with W_a = sum_j w_aj, t_a = sum_j sqrt(w_aj) / sqrt(n_a),
 //   g' Omega g = sum_a (W_a - t_a^2 [a related]) g_a^2 + |L^-1 (t_r o g_r)|^2,   H = L L',
@@ -43,7 +43,7 @@
 #include "brent.h"
 #include "covariates.h"
 #include "dense_ops.h"
-#include "kin_sparse.h"
+#include "null_object.h"
 #include "la_dispatch.h"
 
 // time, status: n follow-up times and event indicators 0 / 1; X: n x p with the intercept as its first column
@@ -56,7 +56,7 @@
 // Returns h (= tau), h_bound, the criterion at h and at 0 (same working data), beta (the J interval intercepts,
 // then the covariates), the baseline (base_time: the ends of the intervals; base_cumhaz: the cumulative baseline
 // hazard there), the iterations and evaluations made, keep (1-based columns of X used, the intercept among them)
-// and null (external pointer to the plink4r::KinNull).
+// and null (external pointer to the plink4r::NullModel).
 // [[Rcpp::export]]
 Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVector& status,
                             const Rcpp::NumericMatrix& X, const Rcpp::IntegerVector& ki,
@@ -116,8 +116,8 @@ Rcpp::List reml_tau_cox_cpp(const Rcpp::NumericVector& time, const Rcpp::Numeric
     if (ki[e] < 0 || ki[e] >= n || kj[e] < 0 || kj[e] >= n) Rcpp::stop("kinship pair out of range");
     kvs[e] = kv[e] * std::sqrt(static_cast<double>(nint[ki[e]]) * nint[kj[e]]);
   }
-  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kvs.data(), ki.size(), 1.0);
-  plink4r::KinNull& M = *null;
+  Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kvs.data(), ki.size(), 1.0);
+  plink4r::NullModel& M = *null;
   const int nr = M.K.nr;
   const std::vector<int>& rel = M.K.rel;
 

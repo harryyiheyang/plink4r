@@ -28,7 +28,7 @@
 #' cross-products over all samples are formed once per scoring step). With no related pair, or at `h = 0`, the
 #' fit is ordinary least squares / logistic regression.
 #'
-#' @param formula The fixed part of the model, `phenotype ~ covariates`, as in [gwas()] (factors and characters
+#' @param formula The fixed part of the model, `phenotype ~ covariates`, as in [null_fit()] (factors and characters
 #'   expanded by `model.matrix`). Logistic: the phenotype is coded 0/1 (or 1/2). An externally estimated polygenic
 #'   score is given here as a covariate.
 #' @param data data.frame with one row per sample: `id_col` and the columns named in `formula`.
@@ -57,7 +57,7 @@ reml_tau <- function(formula, data, kinship, family = c("gaussian", "binomial", 
   c(nl$est, list(time = proc.time()[["elapsed"]] - t0))
 }
 
-#' Defaults of [reml_tau()] and of [gwas()] with `kinship`
+#' Defaults of [reml_tau()] and of [null_fit()] with `kinship`
 #'
 #' h_max 0.999 upper end of the search for h (the search stops earlier, at `h_bound`, when `(1 - h) I + h K` is
 #' not positive definite up to h_max, e.g. with a pair whose K_ij exceeds the diagonal);
@@ -79,34 +79,6 @@ reml_tau_para <- function() {
   list(h_max = 0.999, tol = 1e-6, max_iter = 50L, max_eval = 100L, mu_eps = 1e-10,
        start_iter = 2L, h_window = 0.1, f_tol = 1e-8,
        kin_scale = 2, diag = 1, rank_tol = 1e-10, n_interval = 10L)
-}
-
-# The kinship route of gwas(): the null model with the kinship matrix K is fitted once (.reml_null), then
-# variants are streamed (gwas_kin_stream_cpp) against that same null-model object. With V the covariance of the
-# (working) response under the null model and P = V^-1 - V^-1 X (X' V^-1 X)^-1 X' V^-1, a variant g gets
-# BETA = g' P y / g' P g and SE = (g' P g)^-1/2 (generalised least squares; for the logistic model on the working
-# response, one step from the null model). g' P g is exact (no GRAMMAR-GAMMA approximation). The result file has
-# the columns of the route without kinship.
-.gwas_kinship <- function(formula, data, out, gf, kinship, family, id_col, rank_tol, threads, mem_gb, block, para) {
-  t0 <- proc.time()[["elapsed"]]
-  P <- .reml_para(para)
-  threads <- .threads(threads); mem_gb <- .mem_gb(mem_gb, threads)
-  D <- .mm_design(formula, data, family, id_col, gf$samples$iid)
-  nl <- .reml_null(D, kinship, family, P, proj = TRUE)
-  t1 <- proc.time()[["elapsed"]]
-  res <- gwas_kin_stream_cpp(gf$ptr, out, if (family == "gaussian") "T" else "Z",
-                             as.integer(D$srow - 1L), nl$null, rank_tol, threads, mem_gb, as.integer(block))
-  t2 <- proc.time()[["elapsed"]]
-  invisible(c(list(out = out, variants = res$variants, bytes = res$bytes),
-              .kin_value(nl, family, res), list(time = c(null = t1 - t0, stream = t2 - t1, total = t2 - t0))))
-}
-
-# The run of a kinship route in the value of gwas() / gxe(): the null model (nl: .reml_null) and the C++ stream (res).
-.kin_value <- function(nl, family, res) {
-  c(nl$est[setdiff(names(nl$est), c("beta", "baseline"))],
-    list(samples = nl$est$n, family = family, covariate_rank = length(nl$est$beta), block = res$block,
-         threads = res$threads, mem_gb = res$mem_gb, simd = res$simd, dosage = res$dosage,
-         explicit_projection = res$explicit, monomorphic = res$monomorphic, singular = res$singular))
 }
 
 .reml_para <- function(para) .override(reml_tau_para(), para)
@@ -148,8 +120,8 @@ reml_tau_para <- function() {
   list(i = as.integer(lo[keep] - 1L), j = as.integer(hi[keep] - 1L), v = as.numeric(scale) * v[keep])
 }
 
-# Null model of reml_tau() and of gwas() with kinship: the estimates (est) and, with proj, the null-model object of
-# the association stream (null: external pointer, made and read in compiled code only).
+# Null model of reml_tau() and of null_fit(): the estimates (est) and, with proj, the null-model object of the
+# association stream (null: external pointer, made and read in compiled code only).
 .reml_null <- function(D, kinship, family, P, proj) {
   kin <- .kin_prepare(kinship, D$ids, P$kin_scale)
   if (family == "gaussian") {

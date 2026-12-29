@@ -11,14 +11,14 @@
 #include <vector>
 #include "brent.h"
 #include "covariates.h"
-#include "kin_sparse.h"
+#include "null_object.h"
 
 // y: n; X: n x p (with the intercept); ki, kj, kv: off-diagonal kinship entries (0-based samples, each pair
 // once); kdiag: the diagonal of K. h is searched on [0, h_max], or up to the largest h at which
 // H(h) is positive definite when that is smaller (h_bound). Columns of X that are a linear combination of
 // earlier ones (rank_tol) are left out. proj: also the null model for the association stream.
 // Returns s2g (= tau), s2e, h, the -2 REML log-likelihood at h and at 0 (same constant), beta, keep (1-based
-// columns of X used) and null (external pointer to the plink4r::KinNull; V^-1 = H^-1 / s2).
+// columns of X used) and null (external pointer to the plink4r::NullModel; V^-1 = H^-1 / s2).
 // [[Rcpp::export]]
 Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X,
                                  const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj,
@@ -29,8 +29,8 @@ Rcpp::List reml_tau_gaussian_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   if (X.nrow() != n) Rcpp::stop("y / X do not match");
   plink4r::require_pairs(ki, kj, kv);
   if (!(h_max > 0 && h_max < 1)) Rcpp::stop("h_max must lie in (0, 1)");
-  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
-  plink4r::KinNull& N = *null;
+  Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
+  plink4r::NullModel& N = *null;
   const double* Xp = X.begin();
   std::vector<double> Xc;
   const std::vector<int> keep =

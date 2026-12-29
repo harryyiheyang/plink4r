@@ -10,10 +10,10 @@
 // that of bernstein_null.cpp.
 //
 // K_rho costs one sparse factorisation: the columns [V | Ct] (V an orthonormal basis of X, Ct = C - V V'C) are given to
-// plink4r::KinNull as its X, whose Cholesky factor at rho, La La' = [V | Ct]' H^-1 [V | Ct], has the factor of X' H^-1 X
+// plink4r::NullModel as its X, whose Cholesky factor at rho, La La' = [V | Ct]' H^-1 [V | Ct], has the factor of X' H^-1 X
 // (up to a constant) as its leading block and that of K_rho as its trailing one, Lk Lk' = K_rho.
 //
-// For the association streams, at the estimate, over the increments that are not 0: KinNull::project gives
+// For the association streams, at the estimate, over the increments that are not 0: NullModel::project gives
 // Q = [Q1 | Q2], Q1 the columns of X and Q2 = P C Lk^-T. A variant g has the score g' r, r = P h(y) = Q2 Lk' delta, and,
 // with J = D' diag(1 / h'^2) D and K_rho + J = R'R, the information
 //   A = g' H^-1 g - |Q1' g|^2 - |(P C R^-1)' g|^2,   P C R^-1 = Q2 Lk' R^-1,
@@ -26,14 +26,14 @@
 #include "bernstein_fit.h"
 #include "brent.h"
 #include "covariates.h"
-#include "kin_sparse.h"
+#include "null_object.h"
 
 // y, X, order, tail, max_iter, tol, rank_tol: as bernstein_null_cpp; ki, kj, kv, kdiag: the kinship, h_max, h_tol and
 // max_eval: the search for rho, as reml_tau_gaussian_cpp (h_max, tol, max_eval). proj: also the null model for the
 // association streams.
 // Returns delta, support, loglik (of y at the estimates, without the REML term), h (= rho), h_bound, m2l and m2l_0
 // (2 F at rho and at 0), evals, beta, keep, iterations (Newton steps in all), converged, hy (the transformed phenotype,
-// without a constant), n_related, pairs and null (external pointer to the plink4r::KinNull).
+// without a constant), n_related, pairs and null (external pointer to the plink4r::NullModel).
 // [[Rcpp::export]]
 Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X,
                                   const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj,
@@ -49,8 +49,8 @@ Rcpp::List reml_tau_bernstein_cpp(const Rcpp::NumericVector& y, const Rcpp::Nume
   const std::vector<double> yv(y.begin(), y.end());
   plink4r::Transformation h_y(yv, order, tail);
 
-  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
-  plink4r::KinNull& F = *null;
+  Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
+  plink4r::NullModel& F = *null;
   const double* Xp = X.begin();
   std::vector<double> Xc;
   const std::vector<int> keep =

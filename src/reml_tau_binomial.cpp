@@ -27,7 +27,7 @@
 #include "brent.h"
 #include "covariates.h"
 #include "dense_ops.h"
-#include "kin_sparse.h"
+#include "null_object.h"
 
 // y: n values 0 / 1; X: n x p (with the intercept); kinship and rank_tol as reml_tau_gaussian_cpp.
 // h_max: upper end of the search (or the largest h with H(h) positive definite, h_bound); tol: Brent tolerance
@@ -35,7 +35,7 @@
 // probabilities are kept in [mu_eps, 1 - mu_eps];
 // start_iter, h_window, f_tol: as above. proj: also the null model for the association stream.
 // Returns h (= tau), f at h and at 0, beta, the scoring steps (iterations) and evaluations of f (evals) made,
-// keep (1-based columns of X used) and null (external pointer to the plink4r::KinNull; V^-1 = W^1/2 H^-1 W^1/2).
+// keep (1-based columns of X used) and null (external pointer to the plink4r::NullModel; V^-1 = W^1/2 H^-1 W^1/2).
 // [[Rcpp::export]]
 Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X,
                                  const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj,
@@ -53,8 +53,8 @@ Rcpp::List reml_tau_binomial_cpp(const Rcpp::NumericVector& y, const Rcpp::Numer
   for (int i = 0; i < n; ++i) ybar += y[i];
   ybar /= n;
   if (!(ybar > 0 && ybar < 1)) Rcpp::stop("the phenotype has one class only");
-  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
-  plink4r::KinNull& M = *null;
+  Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n, ki.begin(), kj.begin(), kv.begin(), ki.size(), kdiag);
+  plink4r::NullModel& M = *null;
 
   const double big = 1e300;
   const double h_top = M.h_bound(h_max, tol);  // H(h) is positive definite on [0, h_top]

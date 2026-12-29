@@ -1,5 +1,5 @@
 // One thread's block of variants with the score c and information A of every variant, for the scans that write a text
-// table (assoc_stream.cpp, gwas_kin_stream.cpp, gxe_kin_stream.cpp). With the matrices of scan_matrices.h:
+// table (gwas_stream.cpp, gxe_stream.cpp). With the matrices of scan_matrices.h:
 //   A = Z'WZ [+ the related samples' part] - M'M,   B = Z'R2 Z - M2'M - M'M2 + M'H M  (sandwich variance).
 #ifndef PLINK4R_SCORE_BLOCK_H
 #define PLINK4R_SCORE_BLOCK_H
