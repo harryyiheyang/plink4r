@@ -9,7 +9,7 @@
 // one step from the null model for all S coefficients (generalised least squares for the linear model; its residual
 // variance as in gwas_stream.cpp). The first entries, c_0 and A_00, are the association test of gwas_stream.cpp (the
 // marginal effect of g); the interaction test is the Wald test of the exposure coefficients of beta, the joint test that of
-// g with them. The saddlepoint approximation (spa_p) as in gwas_stream.cpp, for every coefficient by itself, and so for the
+// g with them. The saddlepoint approximation (spa_p) and the anchor as in gwas_stream.cpp, for every coefficient by itself, and so for the
 // interaction test of one exposure; the tests of several coefficients are chi-square tests in every model.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
@@ -21,14 +21,14 @@
 #include "resources.h"
 #include "scan_run.h"
 
-// file, out, sample_idx, null, robust, rank_tol, spa_p, block: as gwas_stream_cpp; the columns after A2 are gxe_columns()
+// file, out, sample_idx, null, robust, rank_tol, spa_p, anchor, block: as gwas_stream_cpp; the columns after A2 are gxe_columns()
 // (assoc_table.h), the interaction terms named by the columns of E. NA for a variant without statistics, and all but the
 // marginal test for one whose coefficients are not all identified. E: n x (S - 1), the n_exp exposures first, then the
 // interaction covariates, centred or not, with their names.
 // [[Rcpp::export]]
 Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null,
-                          Rcpp::NumericMatrix E, int n_exp, bool robust, double rank_tol, double spa_p, int threads,
-                          double mem_gb, int block) {
+                          Rcpp::NumericMatrix E, int n_exp, bool robust, double rank_tol, double spa_p, double anchor,
+                          int threads, double mem_gb, int block) {
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
   const int S = E.ncol() + 1;
@@ -36,7 +36,7 @@ Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector
   if (n_exp < 1 || n_exp > S - 1) Rcpp::stop("n_exp out of range");
   const Rcpp::List dn = E.attr("dimnames");
   if (dn.size() != 2 || Rf_isNull(dn[1])) Rcpp::stop("E has no column names");
-  const plink4r::NullScores scores(plink4r::given_null(null, sample_idx.size()), E.begin(), S, robust, rank_tol, spa_p);
+  const plink4r::NullScores scores(plink4r::given_null(null, sample_idx.size()), E.begin(), S, robust, rank_tol, spa_p, anchor);
   plink4r::ScanFile F(plink4r::geno_table(file), sample_idx, T);
   std::vector<plink4r::NullBlock> wk = scores.workers(F, T, mem_gb, block);
   return plink4r::scan_to_text(

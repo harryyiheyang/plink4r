@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "anchor.h"
 #include "cgf_binomial.h"
 #include "cgf_poisson.h"
 #include "null_object.h"
@@ -143,13 +144,21 @@ class EventScore {
     return std::isfinite(s) && s > 0 ? s : std::fabs(z);
   }
 
+  // The coefficient of a logistic model whose one-step estimate is `step`, held by an anchor of c samples (anchor.h; c < 0:
+  // the square root of the number of cases). Without an anchor (c = 0), and in the Cox model, `step`.
+  double beta(const EventCarriers& C, double step, double c) const {
+    if (c == 0 || N_->events != NullModel::kBinary || !(C.var > 0)) return step;
+    return anchored_beta(AnchoredScore{C.gt.data(), C.mu.data(), static_cast<int>(C.id.size()), C.n0, C.g0, C.mu0, C.rest,
+                                       C.var, c < 0 ? std::sqrt(mu_sum_) : c}, step);
+  }
+
  private:
   const NullModel* N_ = nullptr;
   const double* E_ = nullptr;
   int S_ = 0, k_ = 0;
   Eigen::MatrixXd Vt_;         // k x n: V by samples, as the carriers are read
   Eigen::MatrixXd VWE_, EWE_;  // V'W E (k x S), E'W E (S x S)
-  double mu_sum_ = 0;
+  double mu_sum_ = 0;  // the cases (events) of the null model, which are those of the data
 };
 
 }  // namespace plink4r

@@ -121,12 +121,12 @@ genotype_fill_ld_cpp <- function(ptr, var_idx, eigen_file, af, sign, thresh, del
     invisible(.Call(`_plink4r_genotype_fill_ld_cpp`, ptr, var_idx, eigen_file, af, sign, thresh, delta, anchor_min_miss, keep_row, threads, nb_people, mem_gb, rows, dosage_step))
 }
 
-gwas_stream_cpp <- function(file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, threads, mem_gb, block) {
-    .Call(`_plink4r_gwas_stream_cpp`, file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, threads, mem_gb, block)
+gwas_stream_cpp <- function(file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, anchor, threads, mem_gb, block) {
+    .Call(`_plink4r_gwas_stream_cpp`, file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, anchor, threads, mem_gb, block)
 }
 
-gxe_stream_cpp <- function(file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, threads, mem_gb, block) {
-    .Call(`_plink4r_gxe_stream_cpp`, file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, threads, mem_gb, block)
+gxe_stream_cpp <- function(file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, anchor, threads, mem_gb, block) {
+    .Call(`_plink4r_gxe_stream_cpp`, file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, anchor, threads, mem_gb, block)
 }
 
 hap_open_cpp <- function(file, variants, samples, threads) {

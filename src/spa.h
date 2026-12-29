@@ -8,46 +8,24 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "increasing_root.h"
 
 namespace plink4r {
 
 // A cumulant generating function K gives K(t) by value(t), and K'(t), K''(t) by slope(t).
-struct Slope { double K1, K2; };
-
-constexpr int kSpaIter = 200;       // steps of the root search
-constexpr double kSpaTol = 1e-8;   // of the root: (u - K')^2 / K''
-constexpr double kSpaFlat = 1e-12;  // K'' / K''(0) from which K' has reached its limit
 
 // The log of P(U >= u) (u > 0) or P(U <= u) (u < 0); NaN when the approximation fails.
 // var: K''(0).
 template <class Cgf>
 double spa_log_tail(const Cgf& cgf, double u, double var) {
-  const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
-  // Newton's method kept between the ends known so far; the root has the sign of u, K' increases
-  const double sign = u > 0 ? 1.0 : -1.0;
-  double lo = 0.0, hi = inf, t = std::fabs(u) / var;  // |t|
-  Slope c{0, var};
-  bool found = false;
-  for (int it = 0; it < kSpaIter && !found; ++it) {
-    c = cgf.slope(sign * t);
-    if (!std::isfinite(c.K1) || !std::isfinite(c.K2)) {
-      hi = t;
-      t = 0.5 * (lo + hi);
-      continue;
-    }
-    const double left = sign * (u - c.K1);
-    if (left * left <= kSpaTol * c.K2) { found = true; break; }
-    if (left > 0) lo = t; else hi = t;
-    // u is an end of the range of U: its point mass; beyond it, less
-    if (left > 0 && c.K2 < kSpaFlat * var) return std::min(0.0, cgf.value(sign * t) - sign * t * u);
-    double next = t + left / c.K2;
-    if (!(next > lo && next < hi)) next = std::isinf(hi) ? 2.0 * t : 0.5 * (lo + hi);
-    t = next;
-  }
-  if (!found) return nan;
-  const double w2 = 2.0 * (sign * t * u - cgf.value(sign * t));
+  const Root r = increasing_root([&](double t) { return cgf.slope(t); }, u, var);
+  // u is an end of the range of U: its point mass; beyond it, less
+  if (r.state == Root::kFlat) return std::min(0.0, cgf.value(r.t) - r.t * u);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  if (r.state == Root::kFailed) return nan;
+  const double w2 = 2.0 * (r.t * u - cgf.value(r.t));
   if (!(w2 > 1e-8)) return nan;  // u next to the mean: the normal approximation is the better one
-  const double w = std::sqrt(w2), v = t * std::sqrt(c.K2);
+  const double w = std::sqrt(w2), v = std::fabs(r.t) * std::sqrt(r.at.K2);
   return R::pnorm(w + std::log(v / w) / w, 0.0, 1.0, 0, 1);
 }
 

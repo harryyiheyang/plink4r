@@ -9,7 +9,9 @@
 // numbers of lm(). With a kinship the statistic is the exact one, not the GRAMMAR-GAMMA approximation. robust: also
 // se = B^1/2 / A.
 // A logistic or Cox model with few events: the normal distribution is not that of the score far out, and a P value of at
-// most spa_p is computed by the saddlepoint approximation (event_score.h, spa.h); se is then |beta| over its |z|.
+// most spa_p is computed by the saddlepoint approximation (event_score.h, spa.h); beta of
+// a logistic model is then held by an anchor of `anchor` samples (anchor.h; < 0: the square root of the number of cases,
+// 0: none), and se is |beta| over the |z| of P.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <cmath>
@@ -24,15 +26,15 @@
 // column 5, a PGEN the ALT allele of each variant. out: the text file to write: CHR, BP, A1, A2 of each variant, then
 // gwas_columns() (assoc_table.h) with the name `statistic` (T or Z); NA for a variant without statistics (no variation
 // among the samples, or a linear combination of the covariates: identified.h, rank_tol). sample_idx: 0-based file rows of
-// the samples of the null model, in its order. null: external pointer to the plink4r::NullModel. spa_p: see above; 0 for none.
+// the samples of the null model, in its order. null: external pointer to the plink4r::NullModel. spa_p, anchor: see above; 0 for none.
 // block: variants per thread (0 = from mem_gb).
 // [[Rcpp::export]]
 Rcpp::List gwas_stream_cpp(SEXP file, const std::string& out, const std::string& statistic,
                            Rcpp::IntegerVector sample_idx, SEXP null, bool robust, double rank_tol, double spa_p,
-                           int threads, double mem_gb, int block) {
+                           double anchor, int threads, double mem_gb, int block) {
   const int T = plink4r::resolve_threads(threads);
   mem_gb = plink4r::resolve_mem_gb(mem_gb, T);
-  const plink4r::NullScores scores(plink4r::given_null(null, sample_idx.size()), nullptr, 1, robust, rank_tol, spa_p);
+  const plink4r::NullScores scores(plink4r::given_null(null, sample_idx.size()), nullptr, 1, robust, rank_tol, spa_p, anchor);
   plink4r::ScanFile F(plink4r::geno_table(file), sample_idx, T);
   std::vector<plink4r::NullBlock> wk = scores.workers(F, T, mem_gb, block);
   return plink4r::scan_to_text(

@@ -33,9 +33,11 @@ class NullScores {
   ScanMatrices L;
 
   // E: the S - 1 interaction columns (n rows; nullptr for S = 1). robust: also B (a null model with `sandwich`).
-  // spa_p: in a model of events, a P value of at most spa_p is that of the saddlepoint approximation (0: none is).
-  NullScores(const NullModel& null, const double* E, int S, bool robust, double rank_tol, double spa_p)
-      : N_(null), tol_(rank_tol) {
+  // spa_p: in a model of events, a P value of at most spa_p is that of the saddlepoint approximation (0: none is),
+  // and the coefficient of a logistic model is then held by an anchor of `anchor` samples (event_score.h, beta()).
+  NullScores(const NullModel& null, const double* E, int S, bool robust, double rank_tol, double spa_p,
+             double anchor)
+      : N_(null), tol_(rank_tol), anchor_(anchor) {
     if (robust && !N_.sandwich)
       Rcpp::stop("Robust standard errors are for the linear and the Bernstein model of unrelated samples.");
     const std::size_t n = N_.n;
@@ -69,7 +71,7 @@ class NullScores {
   double df(int S1) const { return N_.df - S1; }
 
   // The coefficients of fit() as they are written: beta and its standard error, that with the P value of the saddlepoint
-  // approximation where it applies: |beta| / se is then the |z| of that P value. V and the tests of several coefficients
+  // approximation where it applies: beta is then the anchored one, and |beta| / se the |z| of that P value. V and the tests of several coefficients
   // stay those of the normal approximation. S1: as fit().
   struct Written { double beta, se; };
   void write(NullBlock& W, int s, int S1, const CoefFit& f, Written* out) const {
@@ -81,6 +83,7 @@ class NullScores {
       Eigen::VectorXd a = Eigen::VectorXd::Zero(L.S);
       a.head(S1) = f.V.col(j) / f.V(j, j);  // the score of coefficient j given the others is a' c, its variance 1 / V_jj
       events_.direct(W.carriers, a);
+      out[j].beta = events_.beta(W.carriers, f.beta[j], anchor_);
       out[j].se = std::fabs(out[j].beta) / events_.tail_z(W.carriers, z);
     }
   }
@@ -140,7 +143,7 @@ class NullScores {
 
   const NullModel& N_;
   Eigen::MatrixXd PhiPhi_;  // p x p: Phi'Phi
-  double tol_;
+  double tol_, anchor_;
   EventScore events_;
   double z_spa_ = std::numeric_limits<double>::infinity();  // the |z| of spa_p
   std::vector<double> E_;  // n x S: 1, e_1, ..., e_{S-1}

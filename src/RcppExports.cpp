@@ -470,8 +470,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // gwas_stream_cpp
-Rcpp::List gwas_stream_cpp(SEXP file, const std::string& out, const std::string& statistic, Rcpp::IntegerVector sample_idx, SEXP null, bool robust, double rank_tol, double spa_p, int threads, double mem_gb, int block);
-RcppExport SEXP _plink4r_gwas_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP statisticSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
+Rcpp::List gwas_stream_cpp(SEXP file, const std::string& out, const std::string& statistic, Rcpp::IntegerVector sample_idx, SEXP null, bool robust, double rank_tol, double spa_p, double anchor, int threads, double mem_gb, int block);
+RcppExport SEXP _plink4r_gwas_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP statisticSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP anchorSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -483,16 +483,17 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< bool >::type robust(robustSEXP);
     Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
     Rcpp::traits::input_parameter< double >::type spa_p(spa_pSEXP);
+    Rcpp::traits::input_parameter< double >::type anchor(anchorSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     Rcpp::traits::input_parameter< double >::type mem_gb(mem_gbSEXP);
     Rcpp::traits::input_parameter< int >::type block(blockSEXP);
-    rcpp_result_gen = Rcpp::wrap(gwas_stream_cpp(file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, threads, mem_gb, block));
+    rcpp_result_gen = Rcpp::wrap(gwas_stream_cpp(file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, anchor, threads, mem_gb, block));
     return rcpp_result_gen;
 END_RCPP
 }
 // gxe_stream_cpp
-Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null, Rcpp::NumericMatrix E, int n_exp, bool robust, double rank_tol, double spa_p, int threads, double mem_gb, int block);
-RcppExport SEXP _plink4r_gxe_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP ESEXP, SEXP n_expSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
+Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null, Rcpp::NumericMatrix E, int n_exp, bool robust, double rank_tol, double spa_p, double anchor, int threads, double mem_gb, int block);
+RcppExport SEXP _plink4r_gxe_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP ESEXP, SEXP n_expSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP anchorSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -505,10 +506,11 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< bool >::type robust(robustSEXP);
     Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
     Rcpp::traits::input_parameter< double >::type spa_p(spa_pSEXP);
+    Rcpp::traits::input_parameter< double >::type anchor(anchorSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     Rcpp::traits::input_parameter< double >::type mem_gb(mem_gbSEXP);
     Rcpp::traits::input_parameter< int >::type block(blockSEXP);
-    rcpp_result_gen = Rcpp::wrap(gxe_stream_cpp(file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, threads, mem_gb, block));
+    rcpp_result_gen = Rcpp::wrap(gxe_stream_cpp(file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, anchor, threads, mem_gb, block));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -870,8 +872,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_genotype_fill_chainD_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainD_cpp, 16},
     {"_plink4r_genotype_fill_chainL_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainL_cpp, 16},
     {"_plink4r_genotype_fill_ld_cpp", (DL_FUNC) &_plink4r_genotype_fill_ld_cpp, 14},
-    {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 11},
-    {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 12},
+    {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 12},
+    {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 13},
     {"_plink4r_hap_open_cpp", (DL_FUNC) &_plink4r_hap_open_cpp, 4},
     {"_plink4r_hap_table_cpp", (DL_FUNC) &_plink4r_hap_table_cpp, 2},
     {"_plink4r_geno_haplotype_cpp", (DL_FUNC) &_plink4r_geno_haplotype_cpp, 4},

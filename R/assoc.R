@@ -18,8 +18,9 @@
 #' kinship: the exact generalised least squares, no GRAMMAR-GAMMA approximation, and the normal `P`.
 #'
 #' Common variants: every test here is a large-sample test, meant for variants with a minor allele frequency above 0.01.
-#' For the logistic and Cox models the reference also needs minor alleles among the cases (events), about
-#' `2 x cases x MAF >= 30`, which MAF > 0.01 gives from 1,500 cases on. Variants are not filtered here: every variant of the
+#' Logistic and Cox models with few cases (events): a variant with a normal P value of at most `spa_p` gets that of the
+#' saddlepoint approximation of the same score; `BETA` of a logistic model is then held by an anchor (`anchor`), and `SE` is
+#' `|BETA|` over the `|Z|` of that P value, so that the three agree. Variants are not filtered here: every variant of the
 #' file is tested, in file order. To test a part of them, write that part to a file of its own first (e.g. with PLINK).
 #'
 #' The result is written to the text file `out` as the scan goes; R holds nothing of it. The file is tab-separated,
@@ -52,16 +53,22 @@
 #'   exposed sample carries the allele) has `NA` in all columns but those of the marginal test. Both are counted in
 #'   `singular`. This is so when, given the covariates (and, in [gxe()], the terms before it), at most `rank_tol` of the
 #'   sum of squares of the variant (or of an interaction term) is left.
+#' @param spa_p Logistic and Cox models: a P value of at most `spa_p` is computed again by the saddlepoint approximation
+#'   (as REGENIE and SAIGE do), as the normal distribution is wrong far out when there are few cases (events). 0: never.
+#' @param anchor Logistic model: the number of imaginary samples, with the risk the null model gives them, that hold
+#'   `BETA` where `spa_p` applies, so that it stays finite when the carriers are all cases or none is. `NULL`: the square root
+#'   of the number of cases; 0: none, `BETA` is the one step from the null model. The P value does not depend on it.
 #' @return Invisibly, a list: `out` (the file), `variants` (its rows), `bytes` (size of the file), and the run: samples,
 #'   block size, threads, memory budget, SIMD set, whether dosages were read, variants recomputed by explicit
 #'   projection, `monomorphic` and `singular` (variants without statistics), and `seconds`.
 #' @export
 gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FALSE, threads = 0L, mem_gb = 0,
-                 block = 256L, rank_tol = 1e-10, spa_p = 0.05) {
+                 block = 256L, rank_tol = 1e-10, spa_p = 0.05,
+                 anchor = NULL) {
   t0 <- proc.time()[["elapsed"]]
   R <- .scan_run(null, out, pfile, bfile, file, threads, mem_gb)
   res <- gwas_stream_cpp(R$gf$ptr, R$out, if (null$family == "gaussian") "T" else "Z", R$rows, null$null,
-                         isTRUE(robust), rank_tol, spa_p, R$threads, R$mem_gb, as.integer(block))
+                         isTRUE(robust), rank_tol, spa_p, .anchor(anchor), R$threads, R$mem_gb, as.integer(block))
   invisible(.scan_value(R, null, res, t0))
 }
 
@@ -91,6 +98,10 @@ gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FA
 #' is recorded is removed as far as the polynomial can follow the true transformation; for a strongly skewed phenotype give
 #' its logarithm (`log(y) ~ ...`) or raise `order`.
 #'
+#' Logistic and Cox models with few cases: the saddlepoint approximation and the anchor as in [gwas()], for the marginal
+#' effect, `BETA_G` and every interaction, each by itself, and so for `P_INT` of one exposure term. `P_JOINT`, and `P_INT` of
+#' several terms, stay chi-square tests, which are too small far out when there are few cases.
+#'
 #' Common variants, as [gwas()]: use variants with a minor allele frequency above 0.01.
 #'
 #' @inheritParams gwas
@@ -106,15 +117,24 @@ gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FA
 #'   `int_covar_terms`.
 #' @export
 gxe <- function(null, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL, file = NULL, center = TRUE,
-                robust = NULL, threads = 0L, mem_gb = 0, block = 256L, rank_tol = 1e-10, spa_p = 0.05) {
+                robust = NULL, threads = 0L, mem_gb = 0, block = 256L, rank_tol = 1e-10, spa_p = 0.05,
+                 anchor = NULL) {
   t0 <- proc.time()[["elapsed"]]
   if (missing(exposure) || !length(exposure)) stop("Give at least one exposure.", call. = FALSE)
   R <- .scan_run(null, out, pfile, bfile, file, threads, mem_gb)
   I <- .gxe_terms(null$design, exposure, int_covar, center)
   res <- gxe_stream_cpp(R$gf$ptr, R$out, R$rows, null$null, I$E, I$n_exp,
-                        if (is.null(robust)) null$robust else isTRUE(robust), rank_tol, spa_p, R$threads,
+                        if (is.null(robust)) null$robust else isTRUE(robust), rank_tol, spa_p, .anchor(anchor), R$threads,
                         R$mem_gb, as.integer(block))
   invisible(c(.scan_value(R, null, res, t0), I[c("exposure_terms", "int_covar_terms")]))
+}
+
+# The size of the anchor for C++: -1, the square root of the number of cases.
+.anchor <- function(anchor) {
+  if (is.null(anchor)) return(-1)
+  if (!is.numeric(anchor) || length(anchor) != 1L || !is.finite(anchor) || anchor < 0)
+    stop("anchor must be a number of samples, or NULL.", call. = FALSE)
+  as.numeric(anchor)
 }
 
 # What gwas() and gxe() share before the scan: the checked path of the result, the genotype file, the 0-based file rows of
