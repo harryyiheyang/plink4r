@@ -110,7 +110,12 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
     if (std::fabs(cur - prev) <= f_tol * (1.0 + std::fabs(cur))) { conv = true; break; }
     prev = cur;
   }
-  if (proj) M.project(Xp, yt.data(), sw.data(), 1.0);
+  if (proj) {
+    M.project(Xp, yt.data(), sw.data(), 1.0);
+    M.events = plink4r::NullModel::kCount;
+    M.mu.resize(N);
+    for (int i = 0; i < n; ++i) M.mu[i] = sw[i] * sw[i];
+  }
 
   // the baseline at the fit, in increasing time
   breslow();

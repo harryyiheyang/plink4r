@@ -11,6 +11,7 @@
 #include <RcppEigen.h>
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 #include "bernstein_project.h"
 #include "covariates.h"
@@ -19,10 +20,25 @@
 
 namespace {
 
-std::vector<double> bounded_weights(const Rcpp::NumericVector& w, double w_min) {
-  std::vector<double> o(w.begin(), w.end());
-  for (double& x : o) x = std::max(x, w_min);
-  return o;
+// The means of a model of events, their variances held at w_min at least.
+void set_events(plink4r::NullModel& M, plink4r::NullModel::Events events, const Rcpp::NumericVector& mu, double w_min) {
+  M.events = events;
+  M.mu.assign(mu.begin(), mu.end());
+  for (double& m : M.mu) {
+    m = std::max(m, w_min);
+    if (events == plink4r::NullModel::kBinary) m = std::min(m, 1.0 - w_min);
+  }
+}
+std::vector<double> event_weights(const plink4r::NullModel& M) {
+  std::vector<double> w(M.mu.size());
+  for (std::size_t i = 0; i < w.size(); ++i) w[i] = M.event_variance(M.mu[i]);
+  return w;
+}
+plink4r::NullModel::Events events_of(const std::string& family) {
+  if (family == "gaussian") return plink4r::NullModel::kNone;
+  if (family == "binomial") return plink4r::NullModel::kBinary;
+  if (family == "cox") return plink4r::NullModel::kCount;
+  Rcpp::stop("unknown family");
 }
 
 // X' r = 0 to rounding, where the fit stopped at its own tolerance.
@@ -40,18 +56,21 @@ Rcpp::List made(const Rcpp::XPtr<plink4r::NullModel>& null) {
 
 }  // namespace
 
-// X: n x p design; resid: y - mu; w: empty (linear) or n weights, held at w_min at least. The linear model estimates its
+// X: n x p design; resid: y - mu; mu: the means of a logistic ("binomial") or Cox ("cox") model, which give the weights
+// (mu held at mu_min at least, and at most 1 - mu_min), empty for a linear one ("gaussian"). The linear model estimates its
 // residual variance on n - rank degrees of freedom. Returns the null model and the rank of X.
 // [[Rcpp::export]]
 Rcpp::List null_unpenalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& resid,
-                                const Rcpp::NumericVector& w, double w_min) {
+                                const Rcpp::NumericVector& mu, const std::string& family, double mu_min) {
   const int n = X.nrow();
   const std::size_t N = n;
-  const bool linear = w.size() == 0;
-  if (resid.size() != n || (!linear && w.size() != n)) Rcpp::stop("X / resid / w do not match");
+  const plink4r::NullModel::Events events = events_of(family);
+  const bool linear = events == plink4r::NullModel::kNone;
+  if (resid.size() != n || (!linear && mu.size() != n)) Rcpp::stop("X / resid / mu do not match");
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);
   plink4r::NullModel& M = *null;
-  const std::vector<double> om = bounded_weights(w, w_min);
+  if (!linear) set_events(M, events, mu, mu_min);
+  const std::vector<double> om = event_weights(M);
   std::vector<double> sw(N, 1.0);
   for (std::size_t i = 0; i < om.size(); ++i) sw[i] = std::sqrt(om[i]);
   Eigen::MatrixXd A(n, X.ncol());
@@ -71,15 +90,17 @@ Rcpp::List null_unpenalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::Numeri
 }
 
 // X: n x p, the columns of all terms; Vp: p x p covariance of the coefficients; s2: the residual variance (1 for a
-// logistic model); resid, w, w_min: as above; yPy: y'(y - mu), and its degrees of freedom are yPy / s2: those on which
+// logistic model); resid, mu, family, mu_min: as above; yPy: y'(y - mu), and its degrees of freedom are yPy / s2: those on which
 // the fit itself estimated s2 (linear only).
 // [[Rcpp::export]]
 Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericMatrix& Vp, double s2,
-                              const Rcpp::NumericVector& resid, const Rcpp::NumericVector& w, double w_min, double yPy) {
+                              const Rcpp::NumericVector& resid, const Rcpp::NumericVector& mu,
+                              const std::string& family, double mu_min, double yPy) {
   const int n = X.nrow(), p = X.ncol();
-  const bool linear = w.size() == 0;
-  if (resid.size() != n || (!linear && w.size() != n) || Vp.nrow() != p || Vp.ncol() != p)
-    Rcpp::stop("X / Vp / resid / w do not match");
+  const plink4r::NullModel::Events events = events_of(family);
+  const bool linear = events == plink4r::NullModel::kNone;
+  if (resid.size() != n || (!linear && mu.size() != n) || Vp.nrow() != p || Vp.ncol() != p)
+    Rcpp::stop("X / Vp / resid / mu do not match");
   if (!(s2 > 0)) Rcpp::stop("the residual variance of the fit is not positive");
   // R = D U L^1/2 from the correlations D^-1 Vp D^-1 = U L U': the units of the columns play no part
   Eigen::MatrixXd C = Eigen::Map<const Eigen::MatrixXd>(Vp.begin(), p, p);
@@ -96,7 +117,9 @@ Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericM
   std::vector<double> V(static_cast<std::size_t>(n) * q);
   Eigen::Map<Eigen::MatrixXd>(V.data(), n, q).noalias() = Eigen::Map<const Eigen::MatrixXd>(X.begin(), n, p) * R;
   Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);
-  null->set_unrelated(std::move(V), bounded_weights(w, w_min), resid.begin());
+  if (!linear) set_events(*null, events, mu, mu_min);
+  null->set_unrelated(std::move(V), event_weights(*null), resid.begin());
+  if (!linear) null->Ve.swap(null->Vb);
   std::vector<double>().swap(null->Vb);
   if (linear) {
     null->rr = yPy;

@@ -36,6 +36,14 @@ struct NullModel : KinGls {
   // columns of Phi's second part (empty: none). Models with Omega = I only (sandwich).
   bool sandwich = false;
   std::vector<double> Dr;
+  // A model of events: the outcome of sample i has mean mu_i and variance mu_i (1 - mu_i) (kBinary; logistic) or mu_i
+  // (kCount; Cox, the events of the sample). event_score.h reads it, with the basis V of the covariates in these
+  // variances, Q = W V: Vb, or Ve where that is not the one (a penalised fit).
+  enum Events { kNone, kBinary, kCount } events = kNone;
+  std::vector<double> mu, Ve;
+  double event_variance(double m) const { return events == kBinary ? m * (1.0 - m) : m; }
+  const double* event_basis() const { return Ve.empty() ? Vb.data() : Ve.data(); }
+  int event_rank() const { return static_cast<int>((Ve.empty() ? Vb.size() : Ve.size()) / n); }
 
   // After solve(h) at the estimate: om, L1 = [Q | r], Vb for S = a diag(s0) (s0 = nullptr: 1), from the unscaled
   // X (n x p) and y. set_data must have been given diag(s0) X, diag(s0) y.

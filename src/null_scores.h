@@ -13,8 +13,10 @@
 #include <RcppEigen.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 #include "coef_fit.h"
+#include "event_score.h"
 #include "identified.h"
 #include "null_object.h"
 #include "score_block.h"
@@ -22,6 +24,7 @@
 namespace plink4r {
 
 struct NullBlock : ScoreBlock {
+  EventCarriers carriers;  // of the variant whose P value is computed sample by sample (event_score.h)
   Eigen::MatrixXd U, R;  // nr x S: the related samples' scaled columns of Z, then L^-1 of them; S x S: U'U
 };
 
@@ -30,7 +33,9 @@ class NullScores {
   ScanMatrices L;
 
   // E: the S - 1 interaction columns (n rows; nullptr for S = 1). robust: also B (a null model with `sandwich`).
-  NullScores(const NullModel& null, const double* E, int S, bool robust, double rank_tol) : N_(null), tol_(rank_tol) {
+  // spa_p: in a model of events, a P value of at most spa_p is that of the saddlepoint approximation (0: none is).
+  NullScores(const NullModel& null, const double* E, int S, bool robust, double rank_tol, double spa_p)
+      : N_(null), tol_(rank_tol) {
     if (robust && !N_.sandwich)
       Rcpp::stop("Robust standard errors are for the linear and the Bernstein model of unrelated samples.");
     const std::size_t n = N_.n;
@@ -46,6 +51,10 @@ class NullScores {
     Er_.resize(N_.K.nr, S);
     for (int q = 0; q < N_.K.nr; ++q)
       for (int j = 0; j < S; ++j) Er_(q, j) = N_.ss[q] * E_[j * n + N_.rs[q]];
+    if (N_.events != NullModel::kNone && spa_p > 0) {
+      events_.init(N_, E_.data(), S);
+      z_spa_ = -R::qnorm(0.5 * std::min(1.0, spa_p), 0.0, 1.0, 1, 0);
+    }
   }
 
   // The coefficients of the first S1 columns of Z (1: g alone; S: all) for slot s, with their variances. The variance of the
@@ -59,12 +68,32 @@ class NullScores {
   // The degrees of freedom of the t distribution of a coefficient of that model (infinite: normal).
   double df(int S1) const { return N_.df - S1; }
 
+  // The coefficients of fit() as they are written: beta and its standard error, that with the P value of the saddlepoint
+  // approximation where it applies: |beta| / se is then the |z| of that P value. V and the tests of several coefficients
+  // stay those of the normal approximation. S1: as fit().
+  struct Written { double beta, se; };
+  void write(NullBlock& W, int s, int S1, const CoefFit& f, Written* out) const {
+    bool loaded = false;
+    for (int j = 0; j < S1; ++j) {
+      out[j] = {f.beta[j], std::sqrt(f.V(j, j))};
+      const double z = f.beta[j] / out[j].se;
+      if (!(std::fabs(z) >= z_spa_)) continue;
+      if (!loaded) events_.load(W, s, W.carriers);
+      loaded = true;
+      Eigen::VectorXd a = Eigen::VectorXd::Zero(L.S);
+      a.head(S1) = f.V.col(j) / f.V(j, j);  // the score of coefficient j given the others is a' c, its variance 1 / V_jj
+      events_.direct(W.carriers, a);
+      out[j].se = std::fabs(out[j].beta) / events_.tail_z(W.carriers, z);
+    }
+  }
+
   // One worker per thread, and the variants per thread that fit the memory budget (scan_block_size).
   std::vector<NullBlock> workers(const ScanFile& F, int T, double mem_gb, int block) const {
     const double n = N_.n, nr = N_.K.nr;
     const double shared = 8.0 * n * (L.m1 + L.m2 + L.S + (N_.Vb.empty() ? 1.0 : 2.0) * L.k + 1.0) +
                           16.0 * (2.0 * N_.K.pairs + nr) * 3 + 8.0 * nr * L.S;
-    const double per_thread = 8.0 * n * (1 + L.S) + 8.0 * nr * L.S + F.thread_bytes();
+    const double per_thread = 8.0 * n * (1 + L.S) + 8.0 * nr * L.S + F.thread_bytes() +
+                              (std::isfinite(z_spa_) ? EventScore::thread_bytes(N_.n) : 0.0);
     const int b = scan_block_size(block, mem_gb, shared, per_thread, ScoreBlock::var_bytes(L, F.dosage),
                                   static_cast<int>(F.vi.size()), N_.n, T);
     std::vector<NullBlock> wk(T);
@@ -112,6 +141,8 @@ class NullScores {
   const NullModel& N_;
   Eigen::MatrixXd PhiPhi_;  // p x p: Phi'Phi
   double tol_;
+  EventScore events_;
+  double z_spa_ = std::numeric_limits<double>::infinity();  // the |z| of spa_p
   std::vector<double> E_;  // n x S: 1, e_1, ..., e_{S-1}
   Eigen::MatrixXd Er_;     // nr x S: s_q e_j of the related samples, in the order of the factor
 };

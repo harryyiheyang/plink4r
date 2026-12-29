@@ -1,0 +1,153 @@
+// The score of one coefficient of a variant in a model of events (logistic, Cox), sample by sample, for the tests whose P
+// value the normal distribution gets wrong when there are few events. With mu the means of the null model, w their
+// variances (mu (1 - mu), or mu) and V the basis with Q = W V (null_object.h), the coefficient whose weights on the columns
+// of Z are a has the score
+//   u = sum_i gt_i (y_i - mu_i),   gt = Z a - V (Q'Z a).
+// Only the carriers (samples whose genotype is not the commoner homozygote) need their gt_i, so a variant costs in
+// proportion to them. The others share their genotype and differ in gt_i by what the covariates take: they count as samples
+// that all have the mean gt and the mean mu of that group, and what is left of the variance is normal. (fastSPA, Dey et al.
+// 2017, has all of the group normal; that misses its skewness when the variant is common.)
+#ifndef PLINK4R_EVENT_SCORE_H
+#define PLINK4R_EVENT_SCORE_H
+#include <RcppEigen.h>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+#include "cgf_binomial.h"
+#include "cgf_poisson.h"
+#include "null_object.h"
+#include "scan_block.h"
+
+namespace plink4r {
+
+// One thread's variant.
+struct EventCarriers {
+  std::vector<int> id;                 // the carriers
+  std::vector<double> z, w, mu, gt;    // of each: centred genotype, weight, mean, gt
+  Eigen::MatrixXd M, A;                // Q'Z (k x S); Z'WZ - M'M (S x S)
+  double var = 0;                      // of u
+  double n0 = 0, g0 = 0, mu0 = 0, rest = 0;  // the samples that are not carriers, as in cgf_binomial.h
+};
+
+class EventScore {
+ public:
+  // E: n x S, 1 and the interaction columns.
+  void init(const NullModel& N, const double* E, int S) {
+    N_ = &N; E_ = E; S_ = S; k_ = N.event_rank();
+    const std::size_t n = N.n;
+    const Eigen::Map<const Eigen::MatrixXd> V(N.event_basis(), N.n, k_), Em(E, N.n, S);
+    Eigen::ArrayXd w(N.n);
+    for (std::size_t i = 0; i < n; ++i) w[i] = N.event_variance(N.mu[i]);
+    const Eigen::MatrixXd WE = (Em.array().colwise() * w).matrix();
+    VWE_.noalias() = V.transpose() * WE;
+    EWE_.noalias() = Em.transpose() * WE;
+    mu_sum_ = 0;
+    for (double m : N.mu) mu_sum_ += m;
+  }
+  static double thread_bytes(int n) { return 36.0 * n; }
+
+  // Slot s of W: its carriers, M and A.
+  void load(const ScanBlock& W, int s, EventCarriers& C) const {
+    const double mean = W.mean[s], base = mean > 1.0 ? 2.0 : 0.0, b = base - mean;  // b: a sample that is not a carrier
+    C.id.clear(); C.z.clear();
+    if (W.dosage) {
+      const std::uint16_t* d = &W.g16[static_cast<std::size_t>(s) * W.n];
+      const int home = static_cast<int>(100 * base);
+      for (int i = 0; i < W.n; ++i)
+        if (d[i] != home) { C.id.push_back(i); C.z.push_back(d[i] == PgenFile::kMissing ? 0.0 : d[i] * 0.01 - mean); }
+    } else {
+      const unsigned char* p = &W.g8[s * W.sb];
+      const unsigned home = base > 0 ? 2u : 0u, row = home * 0x55u;
+      const double value[4] = {-mean, 1.0 - mean, 2.0 - mean, 0.0};
+      for (std::size_t y = 0; y < W.sb; ++y) {
+        const unsigned v = p[y];
+        if (v == row) continue;
+        for (int q = 0; q < 4; ++q) {
+          const unsigned c = (v >> (2 * q)) & 3u;
+          const int i = static_cast<int>(4 * y) + q;
+          if (c != home && i < W.n) { C.id.push_back(i); C.z.push_back(value[c]); }
+        }
+      }
+    }
+    const int m = static_cast<int>(C.id.size());
+    C.w.resize(m); C.mu.resize(m); C.gt.resize(m);
+    for (int c = 0; c < m; ++c) { C.mu[c] = N_->mu[C.id[c]]; C.w[c] = N_->event_variance(C.mu[c]); }
+    C.M = b * VWE_;
+    C.A = b * b * EWE_;
+    const std::size_t n = N_->n;
+    for (int j = 0; j < S_; ++j) {
+      const double* ej = E_ + j * n;
+      for (int c = 0; c < m; ++c) C.gt[c] = C.w[c] * (C.z[c] - b) * ej[C.id[c]];
+      for (int a = 0; a < k_; ++a) {
+        const double* v = N_->event_basis() + a * n;
+        double t = 0;
+        for (int c = 0; c < m; ++c) t += C.gt[c] * v[C.id[c]];
+        C.M(a, j) += t;
+      }
+      for (int l = 0; l <= j; ++l) {
+        const double* el = E_ + l * n;
+        double t = 0;
+        for (int c = 0; c < m; ++c) t += C.gt[c] * (C.z[c] + b) * el[C.id[c]];
+        C.A(j, l) += t;
+      }
+    }
+    for (int j = 0; j < S_; ++j)
+      for (int l = 0; l <= j; ++l) C.A(j, l) = C.A(l, j) = C.A(j, l) - C.M.col(j).dot(C.M.col(l));
+  }
+
+  // gt of the coefficient with the weights a (S), and the variance of its score.
+  void direct(EventCarriers& C, const Eigen::VectorXd& a) const {
+    const std::size_t n = N_->n;
+    const int m = static_cast<int>(C.id.size());
+    std::fill(C.gt.begin(), C.gt.end(), 0.0);
+    for (int j = 0; j < S_; ++j) {
+      if (a[j] == 0) continue;
+      const double* e = E_ + j * n;
+      for (int c = 0; c < m; ++c) C.gt[c] += a[j] * C.z[c] * e[C.id[c]];
+    }
+    const Eigen::VectorXd Ma = C.M * a;
+    for (int q = 0; q < k_; ++q) {
+      const double* v = N_->event_basis() + q * n;
+      for (int c = 0; c < m; ++c) C.gt[c] -= Ma[q] * v[C.id[c]];
+    }
+    C.var = a.dot(C.A * a);
+    // V has the intercept, so sum w gt = 0 over all samples
+    double carried = 0, wg = 0, w0 = EWE_(0, 0), mu0 = mu_sum_;
+    for (int c = 0; c < m; ++c) {
+      carried += C.w[c] * C.gt[c] * C.gt[c];
+      wg += C.w[c] * C.gt[c];
+      w0 -= C.w[c];
+      mu0 -= C.mu[c];
+    }
+    C.n0 = 0;
+    if (m < N_->n && w0 > 0 && mu0 > 0) {
+      C.g0 = -wg / w0;
+      C.mu0 = mu0 / (N_->n - m);
+      C.n0 = w0 / N_->event_variance(C.mu0);
+      carried += w0 * C.g0 * C.g0;
+    }
+    C.rest = std::max(0.0, C.var - carried);
+  }
+
+  // The |z| with the P value of a score that is z standard deviations from 0, by the saddlepoint approximation; |z|
+  // itself where that fails.
+  double tail_z(const EventCarriers& C, double z) const {
+    if (!(C.var > 0)) return std::fabs(z);
+    const double u = z * std::sqrt(C.var);
+    const int m = static_cast<int>(C.id.size());
+    const double s = N_->events == NullModel::kBinary
+                         ? spa_z(BinomialCgf{C.gt.data(), C.mu.data(), m, C.n0, C.g0, C.mu0, C.rest}, u, C.var)
+                         : spa_z(PoissonCgf{C.gt.data(), C.mu.data(), m, C.n0, C.g0, C.mu0, C.rest}, u, C.var);
+    return std::isfinite(s) && s > 0 ? s : std::fabs(z);
+  }
+
+ private:
+  const NullModel* N_ = nullptr;
+  const double* E_ = nullptr;
+  int S_ = 0, k_ = 0;
+  Eigen::MatrixXd VWE_, EWE_;  // V'W E (k x S), E'W E (S x S)
+  double mu_sum_ = 0;
+};
+
+}  // namespace plink4r
+#endif

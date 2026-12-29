@@ -470,8 +470,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // gwas_stream_cpp
-Rcpp::List gwas_stream_cpp(SEXP file, const std::string& out, const std::string& statistic, Rcpp::IntegerVector sample_idx, SEXP null, bool robust, double rank_tol, int threads, double mem_gb, int block);
-RcppExport SEXP _plink4r_gwas_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP statisticSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
+Rcpp::List gwas_stream_cpp(SEXP file, const std::string& out, const std::string& statistic, Rcpp::IntegerVector sample_idx, SEXP null, bool robust, double rank_tol, double spa_p, int threads, double mem_gb, int block);
+RcppExport SEXP _plink4r_gwas_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP statisticSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -482,16 +482,17 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< SEXP >::type null(nullSEXP);
     Rcpp::traits::input_parameter< bool >::type robust(robustSEXP);
     Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
+    Rcpp::traits::input_parameter< double >::type spa_p(spa_pSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     Rcpp::traits::input_parameter< double >::type mem_gb(mem_gbSEXP);
     Rcpp::traits::input_parameter< int >::type block(blockSEXP);
-    rcpp_result_gen = Rcpp::wrap(gwas_stream_cpp(file, out, statistic, sample_idx, null, robust, rank_tol, threads, mem_gb, block));
+    rcpp_result_gen = Rcpp::wrap(gwas_stream_cpp(file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, threads, mem_gb, block));
     return rcpp_result_gen;
 END_RCPP
 }
 // gxe_stream_cpp
-Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null, Rcpp::NumericMatrix E, int n_exp, bool robust, double rank_tol, int threads, double mem_gb, int block);
-RcppExport SEXP _plink4r_gxe_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP ESEXP, SEXP n_expSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
+Rcpp::List gxe_stream_cpp(SEXP file, const std::string& out, Rcpp::IntegerVector sample_idx, SEXP null, Rcpp::NumericMatrix E, int n_exp, bool robust, double rank_tol, double spa_p, int threads, double mem_gb, int block);
+RcppExport SEXP _plink4r_gxe_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP ESEXP, SEXP n_expSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -503,10 +504,11 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type n_exp(n_expSEXP);
     Rcpp::traits::input_parameter< bool >::type robust(robustSEXP);
     Rcpp::traits::input_parameter< double >::type rank_tol(rank_tolSEXP);
+    Rcpp::traits::input_parameter< double >::type spa_p(spa_pSEXP);
     Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
     Rcpp::traits::input_parameter< double >::type mem_gb(mem_gbSEXP);
     Rcpp::traits::input_parameter< int >::type block(blockSEXP);
-    rcpp_result_gen = Rcpp::wrap(gxe_stream_cpp(file, out, sample_idx, null, E, n_exp, robust, rank_tol, threads, mem_gb, block));
+    rcpp_result_gen = Rcpp::wrap(gxe_stream_cpp(file, out, sample_idx, null, E, n_exp, robust, rank_tol, spa_p, threads, mem_gb, block));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -563,22 +565,23 @@ BEGIN_RCPP
 END_RCPP
 }
 // null_unpenalised_cpp
-Rcpp::List null_unpenalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& resid, const Rcpp::NumericVector& w, double w_min);
-RcppExport SEXP _plink4r_null_unpenalised_cpp(SEXP XSEXP, SEXP residSEXP, SEXP wSEXP, SEXP w_minSEXP) {
+Rcpp::List null_unpenalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& resid, const Rcpp::NumericVector& mu, const std::string& family, double mu_min);
+RcppExport SEXP _plink4r_null_unpenalised_cpp(SEXP XSEXP, SEXP residSEXP, SEXP muSEXP, SEXP familySEXP, SEXP mu_minSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type X(XSEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type resid(residSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type w(wSEXP);
-    Rcpp::traits::input_parameter< double >::type w_min(w_minSEXP);
-    rcpp_result_gen = Rcpp::wrap(null_unpenalised_cpp(X, resid, w, w_min));
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type family(familySEXP);
+    Rcpp::traits::input_parameter< double >::type mu_min(mu_minSEXP);
+    rcpp_result_gen = Rcpp::wrap(null_unpenalised_cpp(X, resid, mu, family, mu_min));
     return rcpp_result_gen;
 END_RCPP
 }
 // null_penalised_cpp
-Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericMatrix& Vp, double s2, const Rcpp::NumericVector& resid, const Rcpp::NumericVector& w, double w_min, double yPy);
-RcppExport SEXP _plink4r_null_penalised_cpp(SEXP XSEXP, SEXP VpSEXP, SEXP s2SEXP, SEXP residSEXP, SEXP wSEXP, SEXP w_minSEXP, SEXP yPySEXP) {
+Rcpp::List null_penalised_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericMatrix& Vp, double s2, const Rcpp::NumericVector& resid, const Rcpp::NumericVector& mu, const std::string& family, double mu_min, double yPy);
+RcppExport SEXP _plink4r_null_penalised_cpp(SEXP XSEXP, SEXP VpSEXP, SEXP s2SEXP, SEXP residSEXP, SEXP muSEXP, SEXP familySEXP, SEXP mu_minSEXP, SEXP yPySEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -586,10 +589,11 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type Vp(VpSEXP);
     Rcpp::traits::input_parameter< double >::type s2(s2SEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type resid(residSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type w(wSEXP);
-    Rcpp::traits::input_parameter< double >::type w_min(w_minSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type family(familySEXP);
+    Rcpp::traits::input_parameter< double >::type mu_min(mu_minSEXP);
     Rcpp::traits::input_parameter< double >::type yPy(yPySEXP);
-    rcpp_result_gen = Rcpp::wrap(null_penalised_cpp(X, Vp, s2, resid, w, w_min, yPy));
+    rcpp_result_gen = Rcpp::wrap(null_penalised_cpp(X, Vp, s2, resid, mu, family, mu_min, yPy));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -866,14 +870,14 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_genotype_fill_chainD_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainD_cpp, 16},
     {"_plink4r_genotype_fill_chainL_cpp", (DL_FUNC) &_plink4r_genotype_fill_chainL_cpp, 16},
     {"_plink4r_genotype_fill_ld_cpp", (DL_FUNC) &_plink4r_genotype_fill_ld_cpp, 14},
-    {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 10},
-    {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 11},
+    {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 11},
+    {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 12},
     {"_plink4r_hap_open_cpp", (DL_FUNC) &_plink4r_hap_open_cpp, 4},
     {"_plink4r_hap_table_cpp", (DL_FUNC) &_plink4r_hap_table_cpp, 2},
     {"_plink4r_geno_haplotype_cpp", (DL_FUNC) &_plink4r_geno_haplotype_cpp, 4},
     {"_plink4r_ld_block_k_cpp", (DL_FUNC) &_plink4r_ld_block_k_cpp, 2},
-    {"_plink4r_null_unpenalised_cpp", (DL_FUNC) &_plink4r_null_unpenalised_cpp, 4},
-    {"_plink4r_null_penalised_cpp", (DL_FUNC) &_plink4r_null_penalised_cpp, 7},
+    {"_plink4r_null_unpenalised_cpp", (DL_FUNC) &_plink4r_null_unpenalised_cpp, 5},
+    {"_plink4r_null_penalised_cpp", (DL_FUNC) &_plink4r_null_penalised_cpp, 8},
     {"_plink4r_null_transformation_cpp", (DL_FUNC) &_plink4r_null_transformation_cpp, 4},
     {"_plink4r_reml_tau_bernstein_cpp", (DL_FUNC) &_plink4r_reml_tau_bernstein_cpp, 15},
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 16},

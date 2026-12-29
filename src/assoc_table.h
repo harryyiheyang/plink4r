@@ -50,18 +50,20 @@ inline double* put_marginal(double* v, double beta, double se, double df, bool r
   if (robust) { *v++ = se_robust; *v++ = p_z(beta / se_robust); }
   return v;
 }
-// The coefficients, and the Wald tests of the n_exp exposure terms (P_INT) and of g with them (P_JOINT).
-inline void put_coefficients(double* v, const CoefFit& f, int n_exp, bool robust) {
-  for (int q = 0; q < f.beta.size(); ++q) {
-    *v++ = f.beta[q]; *v++ = std::sqrt(f.V(q, q));
-    if (robust) *v++ = std::sqrt(f.Vr(q, q));
-  }
-  const auto tests = [&](const Eigen::MatrixXd& V) {
-    *v++ = p_chisq(wald(f.beta, V, 1, n_exp), n_exp);
-    *v++ = p_chisq(wald(f.beta, V, 0, n_exp + 1), n_exp + 1);
-  };
-  tests(f.V);
-  if (robust) tests(f.Vr);
+// A coefficient of the model with interactions; returns where the next goes.
+inline double* put_coefficient(double* v, double beta, double se, bool robust, double se_robust) {
+  *v++ = beta; *v++ = se;
+  if (robust) *v++ = se_robust;
+  return v;
+}
+// The Wald tests of the n_exp exposure terms (P_INT) and of g with them (P_JOINT). z_int: beta / se of the first term as
+// written, whose test P_INT is when it is the only one.
+inline void put_tests(double* v, const CoefFit& f, int n_exp, double z_int, bool robust) {
+  *v++ = p_chisq(n_exp == 1 ? z_int * z_int : wald(f.beta, f.V, 1, n_exp), n_exp);
+  *v++ = p_chisq(wald(f.beta, f.V, 0, n_exp + 1), n_exp + 1);
+  if (!robust) return;
+  *v++ = p_chisq(wald(f.beta, f.Vr, 1, n_exp), n_exp);
+  *v++ = p_chisq(wald(f.beta, f.Vr, 0, n_exp + 1), n_exp + 1);
 }
 
 }  // namespace plink4r

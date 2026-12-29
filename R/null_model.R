@@ -70,7 +70,7 @@ print.plink4r_null <- function(x, ...) {
   if (!is.null(fit$weights)) stop("A fit with prior weights is not accepted.", call. = FALSE)
   D <- .fit_design(fit)
   list(n = nrow(D$X), family = "gaussian", design = D, left_out = fit$na.action,
-       f = null_unpenalised_cpp(D$X, as.numeric(fit$residuals), numeric(0), .w_min))
+       f = null_unpenalised_cpp(D$X, as.numeric(fit$residuals), numeric(0), "gaussian", .mu_min))
 }
 
 .from_glm <- function(fit) {
@@ -80,7 +80,7 @@ print.plink4r_null <- function(x, ...) {
   if (length(y) != nrow(D$X)) stop("The fit does not hold its phenotype (y = TRUE).", call. = FALSE)
   if (!isTRUE(fit$converged)) warning("The null model did not converge.", call. = FALSE)
   list(n = nrow(D$X), family = family, design = D, y = y, left_out = fit$na.action,
-       f = null_unpenalised_cpp(D$X, y - mu, if (family == "binomial") mu * (1 - mu) else numeric(0), .w_min))
+       f = null_unpenalised_cpp(D$X, y - mu, mu, family, .mu_min))
 }
 
 .from_gam <- function(fit) {
@@ -96,8 +96,7 @@ print.plink4r_null <- function(x, ...) {
   D <- list(X = X[, seq_len(fit$nsdf), drop = FALSE], assign = fit$assign, labels = .gam_labels(fit),
             smooth = .smooth_variables(fit))
   list(n = length(y), family = family, design = D, y = y, left_out = left_out,
-       f = null_penalised_cpp(X, fit$Vp, fit$sig2, y - mu, if (family == "binomial") mu * (1 - mu) else numeric(0),
-                              .w_min, sum(y * (y - mu))))
+       f = null_penalised_cpp(X, fit$Vp, fit$sig2, y - mu, mu, family, .mu_min, sum(y * (y - mu))))
 }
 
 .from_coxph <- function(fit) {
@@ -122,7 +121,7 @@ print.plink4r_null <- function(x, ...) {
   }
   resid <- as.numeric(fit$residuals)  # martingale: status - expected events
   list(n = n, family = "cox", design = D, y = status, left_out = fit$na.action,
-       f = null_unpenalised_cpp(D$X, resid, status - resid, .w_min))
+       f = null_unpenalised_cpp(D$X, resid, status - resid, "cox", .mu_min))
 }
 
 .from_boxcox <- function(fit) {
@@ -153,8 +152,8 @@ print.plink4r_null <- function(x, ...) {
 .need <- function(pkg) if (!requireNamespace(pkg, quietly = TRUE))
   stop("Package ", pkg, " is needed to read this fit.", call. = FALSE)
 
-# The least weight mu (1 - mu) of a sample: that of a probability within 1e-10 of 0 or 1 (mu_eps of reml_tau_para()).
-.w_min <- 1e-10
+# Fitted probabilities are held this far from 0 and 1, expected events from 0 (as mu_eps of reml_tau_para()).
+.mu_min <- 1e-10
 
 # "gaussian" or "binomial" of a glm() or gam() fit with 0/1 phenotype and no prior weights.
 .fit_family <- function(fit) {

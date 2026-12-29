@@ -52,7 +52,7 @@ null_fit <- function(formula, data, family = c("gaussian", "binomial", "cox", "b
     stats::glm.fit(D$X, D$y, family = stats::binomial()))
   if (family == "binomial" && !fit$converged) warning("The null model did not converge.", call. = FALSE)
   mu <- fit$fitted.values
-  f <- null_unpenalised_cpp(D$X, D$y - mu, if (family == "binomial") mu * (1 - mu) else numeric(0), .w_min)
+  f <- null_unpenalised_cpp(D$X, D$y - mu, mu, family, .mu_min)
   b <- stats::coef(fit)
   if (anyNA(b)) warning("Aliased covariate column(s) dropped: ", paste(names(b)[is.na(b)], collapse = ", "), call. = FALSE)
   list(est = list(beta = b[!is.na(b)], n = length(D$y), converged = family == "gaussian" || fit$converged), null = f$null)

@@ -57,11 +57,11 @@
 #'   projection, `monomorphic` and `singular` (variants without statistics), and `seconds`.
 #' @export
 gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FALSE, threads = 0L, mem_gb = 0,
-                 block = 256L, rank_tol = 1e-10) {
+                 block = 256L, rank_tol = 1e-10, spa_p = 0.05) {
   t0 <- proc.time()[["elapsed"]]
   R <- .scan_run(null, out, pfile, bfile, file, threads, mem_gb)
   res <- gwas_stream_cpp(R$gf$ptr, R$out, if (null$family == "gaussian") "T" else "Z", R$rows, null$null,
-                         isTRUE(robust), rank_tol, R$threads, R$mem_gb, as.integer(block))
+                         isTRUE(robust), rank_tol, spa_p, R$threads, R$mem_gb, as.integer(block))
   invisible(.scan_value(R, null, res, t0))
 }
 
@@ -106,14 +106,14 @@ gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FA
 #'   `int_covar_terms`.
 #' @export
 gxe <- function(null, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL, file = NULL, center = TRUE,
-                robust = NULL, threads = 0L, mem_gb = 0, block = 256L, rank_tol = 1e-10) {
+                robust = NULL, threads = 0L, mem_gb = 0, block = 256L, rank_tol = 1e-10, spa_p = 0.05) {
   t0 <- proc.time()[["elapsed"]]
   if (missing(exposure) || !length(exposure)) stop("Give at least one exposure.", call. = FALSE)
   R <- .scan_run(null, out, pfile, bfile, file, threads, mem_gb)
   I <- .gxe_terms(null$design, exposure, int_covar, center)
   res <- gxe_stream_cpp(R$gf$ptr, R$out, R$rows, null$null, I$E, I$n_exp,
-                        if (is.null(robust)) null$robust else isTRUE(robust), rank_tol, R$threads, R$mem_gb,
-                        as.integer(block))
+                        if (is.null(robust)) null$robust else isTRUE(robust), rank_tol, spa_p, R$threads,
+                        R$mem_gb, as.integer(block))
   invisible(c(.scan_value(R, null, res, t0), I[c("exposure_terms", "int_covar_terms")]))
 }
 
