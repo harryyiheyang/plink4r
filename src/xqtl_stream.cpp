@@ -2,7 +2,7 @@
 // expression, protein, methylation ...), streamed in blocks and written to a Parquet file as the scan goes; neither
 // the genotype matrix nor a table of the pairs is formed in memory.
 //
-// The linear test of assoc_stream.cpp (S = 1) for q traits that share their samples and covariates. With V a basis of
+// The linear test of gwas_stream.cpp for q traits that share their samples and covariates. With V a basis of
 // span(X), V'V = I (column_basis of the covariates, covariates.h), R = Y - V V'Y the
 // residual traits (n x q) and g the centred genotypes of a variant (missing call = mean, i.e. 0 after centring):
 //   A_j  = g'g - m'm,  m = V'g                 one number per variant, the same for every trait

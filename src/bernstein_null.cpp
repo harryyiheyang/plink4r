@@ -17,33 +17,34 @@
 // J = D' diag(1 / h'^2) D and K + J = R'R (over those increments), the information of g is
 //   A = g'g - |V'g|^2 - |(Ct R^-1)'g|^2      (V an orthonormal basis of X),
 // the last term being what the estimation of the transformation costs, and its score is c = g'r. This is the form
-// of plink4r::KinNull with no related sample, om = 1 and Q = [V | Ct R^-1], so the variants are streamed by
-// gwas_kin_stream.cpp / gxe_kin_stream.cpp. Vb stays empty: (Ct R^-1) is not orthonormal, A is not the square of a
+// of plink4r::NullModel with no related sample, om = 1 and Q = [V | Ct R^-1], so the variants are streamed by
+// gwas_stream.cpp / gxe_stream.cpp. Vb stays empty: (Ct R^-1) is not orthonormal, A is not the square of a
 // projected g.
 //
-// Sandwich variance of the score (robust), for residuals whose variance or shape is not that of the model: sample i
+// Sandwich variance of the score, for residuals whose variance or shape is not that of the model: sample i
 // adds r_i x_i to the score of beta and d_i - r_i Ct_i to that of delta, d_i = D_i / h'_i, so it adds
 //   u_i = r_i (g_i - V_i V'g - Ct_i R^-1 a) + d_i R^-1 a,   a = (Ct R^-1)'g,
 // to c given the nuisance parameters, u_i = r_i g_i - Phi_i Q'g with Phi_i = [r_i V_i | r_i Ct_i R^-1 - d_i R^-1].
-// B = sum_i u_i^2 and Var(beta) = B / A^2: the form of the linear model (assoc_stream.cpp), where Phi = r o V.
+// B = sum_i u_i^2 and Var(beta) = B / A^2: the form of the linear model, where Phi = r o V.
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
 #include <algorithm>
 #include <cmath>
 #include <vector>
 #include "bernstein_fit.h"
+#include "bernstein_project.h"
 #include "covariates.h"
-#include "kin_sparse.h"
+#include "null_object.h"
 
 // y: n phenotypes; X: n x p covariates with the intercept as the first column; order: the degree M; tail: a and b are
 // the quantiles tail and 1 - tail of y; max_iter: Newton steps; tol: the fit has converged when the next step is
 // expected to raise the log-likelihood by less than tol; rank_tol: as reml_tau_gaussian_cpp. proj: also the null model
-// for the association stream; robust: with what the sandwich variance needs.
+// for the association stream.
 // Returns delta, support (a, b), loglik (of y), beta, keep (1-based columns of X used), iterations, converged, hy (the
-// transformed phenotype, without a constant) and null (external pointer to the plink4r::KinNull).
+// transformed phenotype, without a constant) and null (external pointer to the plink4r::NullModel).
 // [[Rcpp::export]]
 Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericMatrix& X, int order, double tail,
-                              int max_iter, double tol, double rank_tol, bool proj, bool robust) {
+                              int max_iter, double tol, double rank_tol, bool proj) {
   const int n = y.size(), M = order;
   int p = X.ncol();
   const std::size_t N = n;
@@ -53,8 +54,8 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
   plink4r::Transformation h_y(yv, order, tail);
 
   // an orthonormal basis V of the covariates
-  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n);  // no related sample
-  plink4r::KinNull& F = *null;
+  Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);  // no related sample
+  plink4r::NullModel& F = *null;
   const double* Xp = X.begin();
   std::vector<double> Xc;
   const std::vector<int> keep =
@@ -85,36 +86,14 @@ Rcpp::List bernstein_null_cpp(const Rcpp::NumericVector& y, const Rcpp::NumericM
     F.project(Xp, h.data(), nullptr, 1.0);
     const std::vector<int> fr = h_y.free_increments();
     const int q = static_cast<int>(fr.size());
-    Eigen::MatrixXd Hf(q, q), Cf(n, q);
+    const Eigen::ArrayXd slope = (h_y.D * delta).array();
+    Eigen::MatrixXd Cf(n, q), Df(n, q);
     for (int u = 0; u < q; ++u) {
       Cf.col(u) = Ct.col(fr[u]);
-      for (int v = 0; v < q; ++v) Hf(u, v) = K(fr[u], fr[v]) + h_y.J(fr[u], fr[v]);
+      Df.col(u) = h_y.D.col(fr[u]).array() / slope;
     }
-    const Eigen::LLT<Eigen::MatrixXd> R(Hf);
-    if (R.info() != Eigen::Success) Rcpp::stop("the information of the transformation is singular");
-    Eigen::MatrixXd Ri = Eigen::MatrixXd::Identity(q, q);
-    R.matrixU().solveInPlace(Ri);
-    // L1 = [V | r]  ->  [V | Ct R^-1 | r]
-    F.L1.resize(N * (p + q + 1));
-    std::copy(F.L1.begin() + p * N, F.L1.begin() + (p + 1) * N, F.L1.begin() + (p + q) * N);
-    Eigen::Map<Eigen::MatrixXd>(F.L1.data() + p * N, n, q).noalias() = Cf * Ri;
-    F.p = p + q;
-    if (robust) {  // L1 = [V | Ct R^-1 | r | r o Phi]
-      F.robust = true;
-      F.L1.resize(N * (2 * F.p + 1));
-      const Eigen::Map<const Eigen::MatrixXd> Q(F.L1.data(), n, F.p);
-      const Eigen::Map<const Eigen::ArrayXd> r(F.L1.data() + F.p * N, n);
-      Eigen::Map<Eigen::MatrixXd> Phi(F.L1.data() + (F.p + 1) * N, n, F.p);
-      Phi = Q.array().colwise() * r;
-      const Eigen::ArrayXd slope = (h_y.D * delta).array();
-      Eigen::MatrixXd Df(n, q);
-      for (int u = 0; u < q; ++u) Df.col(u) = h_y.D.col(fr[u]).array() / slope;
-      Phi.rightCols(q).noalias() -= Df * Ri;
-      F.PhiPhi.noalias() = Phi.transpose() * Phi;
-      Phi.array().colwise() *= r;
-    }
+    plink4r::add_transformation(F, Cf, Df);
   }
-  std::vector<double>().swap(F.Vb);
 
   const double loglik = -h_y.f - n * (std::log(h_y.b - h_y.a) + 0.5 * std::log(2.0 * M_PI));
   return Rcpp::List::create(

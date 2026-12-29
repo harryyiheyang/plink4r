@@ -11,7 +11,7 @@
 //   f = sum log mu + log|X1' W X1| + sum (d - mu)^2 / mu   (X1 = [1 | X], W = diag(mu))
 // changes by less than f_tol (1 + |f|).
 // The association stream then tests every variant in the Poisson model with the offset log Lambda0_hat and the
-// intercept (gwas_kin_stream.cpp, with a null-model object that has no related sample).
+// intercept (gwas_stream.cpp, with a null-model object that has no related sample).
 // A sample that leaves before the first event has Lambda0 = 0, hence mu = 0: it is in no risk set and carries no
 // information (its mu is held at the lower bound mu_eps, as every mu).
 // [[Rcpp::depends(RcppEigen)]]
@@ -22,7 +22,7 @@
 #include <vector>
 #include "covariates.h"
 #include "dense_ops.h"
-#include "kin_sparse.h"
+#include "null_object.h"
 
 // time, status: n follow-up times and event indicators 0 / 1; X: n x p with the intercept as its first column.
 // max_iter: scoring steps; mu_eps: lower bound of the expected events mu; f_tol: as above; rank_tol: as
@@ -30,7 +30,7 @@
 // Returns beta (the intercept first: the log of the factor by which the Poisson fit rescales the baseline), the
 // baseline (base_time: distinct event times, increasing; base_cumhaz: Lambda0 there), the criterion (m2l), the
 // scoring steps made (iterations), keep (1-based columns of X used) and null (external pointer to the
-// plink4r::KinNull; V^-1 = W).
+// plink4r::NullModel; V^-1 = W).
 // [[Rcpp::export]]
 Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVector& status,
                         const Rcpp::NumericMatrix& X, int max_iter, double mu_eps, double f_tol, double rank_tol,
@@ -54,8 +54,8 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
   }
   const int ng = static_cast<int>(gend.size());
   if (ng < 1) Rcpp::stop("no event");
-  Rcpp::XPtr<plink4r::KinNull> null = plink4r::kin_null(n);  // no related sample
-  plink4r::KinNull& M = *null;
+  Rcpp::XPtr<plink4r::NullModel> null = plink4r::new_null(n);  // no related sample
+  plink4r::NullModel& M = *null;
 
   const double* Xp = X.begin();
   std::vector<double> Xc, eta(N, 0.0), we(N), jump(ng), sw(N), yt(N), ys(N), Xs(N * p);
@@ -110,7 +110,12 @@ Rcpp::List cox_null_cpp(const Rcpp::NumericVector& time, const Rcpp::NumericVect
     if (std::fabs(cur - prev) <= f_tol * (1.0 + std::fabs(cur))) { conv = true; break; }
     prev = cur;
   }
-  if (proj) M.project(Xp, yt.data(), sw.data(), 1.0);
+  if (proj) {
+    M.project(Xp, yt.data(), sw.data(), 1.0);
+    M.events = plink4r::NullModel::kCount;
+    M.mu.resize(N);
+    for (int i = 0; i < n; ++i) M.mu[i] = sw[i] * sw[i];
+  }
 
   // the baseline at the fit, in increasing time
   breslow();

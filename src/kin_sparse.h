@@ -1,4 +1,4 @@
-// The null model with a sparse kinship K over n samples, in the one form all families use:
+// Generalised least squares with a sparse kinship K over n samples, in the one form all families use:
 //   Omega = V^-1 = S H(h)^-1 S,   H(h) = (1 - h) I + h K,   S = diag(s)
 // (linear model: s = 1 / sigma; logistic model: s_i = sqrt(w_i) of the working response; Cox model: the same on
 // the records of the life table, summed over the records of a sample, see reml_tau_cox.cpp).
@@ -13,14 +13,8 @@
 // and at any h (solve), with c = 1 / (1 - h + h kd) and H_rr = L L':
 //   Z' H^-1 Z = c Gu + |L^-1 Zr|^2  ->  X' Omega X, X' Omega y, y' Omega y  ->  beta, y' P y, log|X' Omega X|,
 //   log|H| = (n - nr) log(1 - h + h kd) + 2 sum log L_ii.
-// project() then writes, once, what the association streams read (gwas_kin_stream.cpp, gxe_kin_stream.cpp), with
-// X' Omega X = La La':
-//   Vb = X La^-T,  L1 = [Q | r],  Q = Omega Vb,  r = Omega (y - X beta) = P y,  om_i = s_i^2 c (0 if related),
-// so that for any g:  g' P g = sum om_i g_i^2 + |L^-1 (s_r o g_r)|^2 - |Q' g|^2.
-// One KinNull is made by a null-model estimator (reml_tau_gaussian.cpp, reml_tau_binomial.cpp, reml_tau_cox.cpp,
-// cox_null.cpp) and handed to a stream by external pointer: the kinship is built once and its factor at the
-// estimate is the one the stream uses. A stream reads om, L1 = [Q | r], rs, ss, the factor and, when the estimator
-// has one, Vb (empty: no sample-level basis of the projected columns; see reml_tau_cox.cpp).
+// This is the working part of an estimator (reml_tau_*.cpp, cox_null.cpp, bernstein_null.cpp); what a scan reads of the
+// fitted model is made of it by plink4r::NullModel (null_object.h).
 #ifndef PLINK4R_KIN_SPARSE_H
 #define PLINK4R_KIN_SPARSE_H
 
@@ -76,7 +70,7 @@ inline Kin build_kin(int n, const int* ki, const int* kj, const double* kv, std:
   return K;
 }
 
-struct KinNull {
+struct KinGls {
   Kin K;
   int n = 0, p = 0;
 
@@ -89,19 +83,15 @@ struct KinNull {
   // ---- scaled data
   Eigen::MatrixXd Gall, Gu, Zr, Wr, G;  // Z'Z, Z_u'Z_u ((p + 1) x (p + 1)); Z_r, L^-1 Z_r (nr x (p + 1))
 
+  // ---- a penalty b' S b / s2 on the coefficients (p x p; empty: none), of rank rank_S: X' Omega X + S takes the place of
+  // X' Omega X, which is generalised least squares with b as random effects of precision S / s2
+  Eigen::MatrixXd S;
+  int rank_S = 0;
+
   // ---- the fit at h
   Eigen::LLT<Eigen::MatrixXd> xox;      // X' S H^-1 S X = La La'
   Eigen::VectorXd beta;
   double quad = 0, logdet_xox = 0;      // (S y)' P_H (S y); log|X' S H^-1 S X|
-
-  // ---- for the association stream
-  std::vector<double> om, L1, Vb;       // n; n x (p + 1): Q, r; n x p
-  // Sandwich variance (robust; no related sample): sample i adds u_i = r_i g_i - Phi_i Q'g to the score of g, and
-  // L1 goes on with the p columns r o Phi. PhiPhi = Phi' Phi (p x p).
-  bool robust = false;
-  Eigen::MatrixXd PhiPhi;
-  std::vector<int> rs;                  // related samples in the order of the factor
-  std::vector<double> ss;               // their scale s
 
   void init(Kin&& kin) {
     K = std::move(kin);
@@ -183,6 +173,21 @@ struct KinNull {
     if (K.nr > 0) Gu.noalias() -= Zr.transpose() * Zr;
   }
 
+  // The penalty of a fit without kinship whose coefficients have the covariance Vp = s2 (X'WX + S)^-1, X'WX being that of
+  // the data given last (at its weights). Eigenvalues of S that are rounding errors against X'WX are taken as 0.
+  void set_penalty(const Eigen::MatrixXd& Vp, double s2, double tol = 1e-6) {
+    const Eigen::ArrayXd d = Gall.diagonal().head(p).array().sqrt(), di = d.inverse();
+    const Eigen::LLT<Eigen::MatrixXd> C(d.matrix().asDiagonal() * Vp * d.matrix().asDiagonal() / s2);
+    if (!(d > 0).all() || C.info() != Eigen::Success) throw std::runtime_error("the covariance of the coefficients of the fit is singular");
+    const Eigen::MatrixXd P = C.solve(Eigen::MatrixXd::Identity(p, p)) -
+                              di.matrix().asDiagonal() * Gall.topLeftCorner(p, p) * di.matrix().asDiagonal();
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (P + P.transpose()));
+    const Eigen::ArrayXd l = (es.eigenvalues().array() > tol).select(es.eigenvalues().array(), 0.0);
+    rank_S = static_cast<int>((l > 0).count());
+    const Eigen::MatrixXd B = d.matrix().asDiagonal() * es.eigenvectors() * l.sqrt().matrix().asDiagonal();
+    S.noalias() = B * B.transpose();
+  }
+
   // Columns of the scaled X that are not a linear combination of earlier ones.
   std::vector<int> independent(double tol) const { return independent_columns(Gall.data(), p + 1, p, nullptr, tol); }
 
@@ -195,6 +200,7 @@ struct KinNull {
       llt.matrixL().solveInPlace(Wr);
       G.noalias() += Wr.transpose() * Wr;
     }
+    if (S.size()) G.topLeftCorner(p, p) += S;
     xox.compute(G.topLeftCorner(p, p));
     if (xox.info() != Eigen::Success) return false;
     logdet_xox = 0;
@@ -208,83 +214,31 @@ struct KinNull {
     return true;
   }
 
-  // After solve(h) at the estimate: om, L1 = [Q | r], Vb for S = a diag(s0) (s0 = nullptr: 1), from the unscaled
-  // X (n x p) and y. set_data must have been given diag(s0) X, diag(s0) y.
-  void project(const double* X, const double* y, const double* s0, double a) {
-    const int nr = K.nr, m = p + 1;
-    const std::size_t N = n;
-    om.resize(N);
-    for (int i = 0; i < n; ++i) om[i] = a * a * c * (s0 ? s0[i] * s0[i] : 1.0);
-    rs.resize(nr);
-    ss.resize(nr);
-    for (int q = 0; q < nr; ++q) {
-      const int pos = llt.permutationP().indices()[q];
-      rs[pos] = K.rel[q];
-      ss[pos] = a * (s0 ? s0[K.rel[q]] : 1.0);
-    }
-    Vb.resize(N * p);
-    L1.resize(N * m);
-    Eigen::Map<const Eigen::MatrixXd> Xm(X, n, p);
-    Eigen::Map<const Eigen::VectorXd> yv(y, n);
-    Eigen::Map<Eigen::MatrixXd> Vm(Vb.data(), n, p), Lm(L1.data(), n, m);
-    Eigen::MatrixXd Li = Eigen::MatrixXd::Identity(p, p);
-    xox.matrixL().solveInPlace(Li);
-    Vm.noalias() = Xm * (Li.transpose() / a);
-    Lm.leftCols(p) = Vm;
-    Lm.col(p) = yv;
-    Lm.col(p).noalias() -= Xm * beta;
-    // Omega applied to the columns of L1
-    Eigen::MatrixXd T(nr, m);
-    for (int cc = 0; cc < m; ++cc) {
-      double* col = L1.data() + cc * N;
-      for (int q = 0; q < nr; ++q) T(q, cc) = ss[q] * col[rs[q]];
-      for (std::size_t i = 0; i < N; ++i) col[i] *= om[i];
-    }
-    if (nr > 0) {
-      llt.matrixL().solveInPlace(T);
-      llt.matrixU().solveInPlace(T);
-    }
-    for (int cc = 0; cc < m; ++cc) {
-      double* col = L1.data() + cc * N;
-      for (int q = 0; q < nr; ++q) col[rs[q]] = ss[q] * T(q, cc);
-    }
-    for (int q = 0; q < nr; ++q) om[rs[q]] = 0.0;
-  }
-
-  // What a stream reads of L1; r_phi: nullptr unless robust. projected(): the null model has been given to project().
-  bool projected() const { return p > 0 && L1.size() == static_cast<std::size_t>(n) * (robust ? 2 * p + 1 : p + 1); }
-  const double* Q() const { return L1.data(); }
-  const double* r() const { return L1.data() + static_cast<std::size_t>(n) * p; }
-  const double* r_phi() const { return robust ? r() + n : nullptr; }
-
-  // R = U'U of U := L^-1 U, U the related samples' scaled values (in the order of rs), one column per vector.
+  // R = U'U of U := L^-1 U, U the related samples' scaled values (in the order of the factor), one column per vector.
   void related_cross(Eigen::MatrixXd& U, Eigen::MatrixXd& R) const {
     llt.matrixL().solveInPlace(U);
     R.noalias() = U.transpose() * U;
   }
 };
 
-// The null model object every estimator starts from: n samples and the kinship pairs (ki, kj, kv), diagonal kd.
-inline Rcpp::XPtr<KinNull> kin_null(int n, const int* ki, const int* kj, const double* kv, std::size_t pairs,
-                                    double kd) {
-  Rcpp::XPtr<KinNull> null(new KinNull, true);
-  try {
-    null->init(build_kin(n, ki, kj, kv, pairs, kd));
-  } catch (const std::exception& e) { Rcpp::stop(e.what()); }
-  return null;
-}
-// Without a related sample.
-inline Rcpp::XPtr<KinNull> kin_null(int n) { return kin_null(n, nullptr, nullptr, nullptr, 0, 1.0); }
-
 inline void require_pairs(const Rcpp::IntegerVector& ki, const Rcpp::IntegerVector& kj, const Rcpp::NumericVector& kv) {
   if (ki.size() != kj.size() || ki.size() != kv.size()) Rcpp::stop("kinship triplets do not match");
 }
 
 // Leaves the aliased columns out of X (n x p; `store` holds the copy, p its columns). set() gives N the scaled data of
-// the current X; it has been called when this returns. Returns the columns kept, 0-based.
+// the current X; it has been called when this returns. Returns the columns kept, 0-based. Vp not empty: the design of a
+// penalised fit, all of whose columns are kept (the penalty tells them apart), with its penalty (set_penalty).
 template <class Set>
-std::vector<int> drop_aliased(KinNull& N, const double*& X, int& p, std::vector<double>& store, double tol, Set set) {
+std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<double>& store, double tol,
+                              const Rcpp::NumericMatrix& Vp, double s2, Set set) {
   set();
+  if (Vp.nrow() > 0) {
+    if (Vp.nrow() != p || Vp.ncol() != p) Rcpp::stop("Vp does not match X");
+    N.set_penalty(Eigen::Map<const Eigen::MatrixXd>(Vp.begin(), p, p), s2);
+    std::vector<int> all(p);
+    for (int a = 0; a < p; ++a) all[a] = a;
+    return all;
+  }
   const std::vector<int> keep = N.independent(tol);
   if (static_cast<int>(keep.size()) < p) {
     X = take_columns(X, N.n, p, keep, store);
@@ -292,6 +246,11 @@ std::vector<int> drop_aliased(KinNull& N, const double*& X, int& p, std::vector<
     set();
   }
   return keep;
+}
+
+template <class Set>
+std::vector<int> drop_aliased(KinGls& N, const double*& X, int& p, std::vector<double>& store, double tol, Set set) {
+  return drop_aliased(N, X, p, store, tol, Rcpp::NumericMatrix(0, 0), 1.0, set);
 }
 
 }  // namespace plink4r

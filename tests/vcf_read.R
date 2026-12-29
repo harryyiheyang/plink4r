@@ -119,7 +119,7 @@ for (threads in c(1L, 4L)) {
 stopifnot(identical(geno_haplotype(file = gd), geno_haplotype(file = geno_file(vcffile = files[["tbi"]]))))
 # a scan reads the same dosages as the object
 y <- data.frame(IID = paste0("s", 1:n), y = rnorm(n)); out <- file.path(dir, "scan.txt")
-gwas(y ~ 1, y, out, file = gd)
+gwas(null_fit(y ~ 1, y), out, file = gd)
 ref <- vapply(all_v, function(v) { z <- g[, v]; z[is.na(z)] <- mean(z, na.rm = TRUE); if (var(z) < 1e-12) NA_real_ else coef(lm(y$y ~ z))[[2L]] }, 0)
 beta <- data.table::fread(out)$BETA
 stopifnot(all.equal(beta[!is.na(ref)], ref[!is.na(ref)], tolerance = 1e-6))
