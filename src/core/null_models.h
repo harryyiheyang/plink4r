@@ -38,25 +38,6 @@ NullPtr null_penalised(const MatrixView<double>& X, const MatrixView<double>& Vp
 NullPtr null_transformation(const MatrixView<double>& X, const MatrixView<double>& C, const MatrixView<double>& D,
                             const View<double>& delta, int& rank);
 
-// ---- linear_null.cpp: least squares of unrelated samples, the residual variance estimated on n - rank degrees of freedom.
-struct LinearFit {
-  std::vector<double> beta;
-  std::vector<int> keep;
-  NullPtr null;
-};
-LinearFit linear_null(const View<double>& y, const MatrixView<double>& X);
-
-// ---- logistic_null.cpp: logistic regression of unrelated samples. y: 0 / 1; max_iter: iterations; tol: relative change of
-// the deviance at which they end; mu_min: as null_unpenalised().
-struct LogisticFit {
-  int iterations = 0;
-  bool converged = false;
-  std::vector<double> beta;
-  std::vector<int> keep;
-  NullPtr null;
-};
-LogisticFit logistic_null(const View<double>& y, const MatrixView<double>& X, int max_iter, double tol, double mu_min);
-
 // ---- cox_null.cpp
 // beta: the intercept first (the log of the factor by which the Poisson fit rescales the baseline); base_time: the distinct
 // event times, increasing; base_cumhaz: the cumulative baseline hazard there; iterations: scoring steps made.

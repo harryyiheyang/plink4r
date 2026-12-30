@@ -1,5 +1,0 @@
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
-find_package(pybind11 CONFIG REQUIRED)
-pybind11_add_module(_core src/module.cpp src/py_geno.cpp src/py_hap.cpp src/py_null.cpp src/py_scan.cpp)
-target_link_libraries(_core PRIVATE plink4r_core)
-install(TARGETS _core DESTINATION plink4py)

@@ -4,6 +4,3 @@ src/*.dll
 src/core/**/*.o
 .Rhistory
 .Rproj.user
-build/
-dist/
-__pycache__/

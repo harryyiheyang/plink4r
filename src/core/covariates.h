@@ -16,7 +16,6 @@ constexpr double kRankTol = 1.4901161193847656e-08;  // sqrt(DBL_EPSILON): what 
 struct Basis {
   int k = 0;              // rank
   std::vector<double> V;  // n x k, orthonormal
-  std::vector<int> keep;  // the k columns (0-based) it was made from
 };
 
 // An orthonormal basis of the columns of A: every column is scaled to length 1, so the unit a covariate is measured in
@@ -36,7 +35,6 @@ inline Basis column_basis(Eigen::MatrixXd A) {
     const double left = a.squaredNorm();
     if (aliased(left, 1.0, kRankTol * kRankTol)) continue;
     A.col(b.k++) = a / std::sqrt(left);
-    b.keep.push_back(static_cast<int>(j));
   }
   if (b.k == 0) plink4r::stop("The covariate matrix is zero.");
   b.V.assign(A.data(), A.data() + static_cast<std::size_t>(A.rows()) * b.k);
