@@ -19,10 +19,13 @@ inline bool ill_conditioned(double left, double zz) { return !(left > zz / kKapp
 
 // The columns of Z (0-based) that are not a linear combination of earlier ones, from G = Z'Z (p x p, column-major,
 // leading dimension ld): what is left of a column is its pivot in the Cholesky factorisation over the columns kept.
-// zz: the sums of squares the pivots are held against (nullptr: the diagonal of G).
+// zz: when G is what a projection left of columns whose sums of squares were zz (nullptr: it is not). The rounding errors
+// of G are then in proportion to zz, and those of the pivot of column j to (sum_a |c_a| sqrt(zz_a))^2, with c the
+// combination z_j - sum_a c_a z_a that it is the square of: the pivot is held against that. (Held against zz_j, the
+// errors pass when an earlier pivot is small and c large, e.g. three carriers and four columns.)
 inline std::vector<int> independent_columns(const double* G, int ld, int p, const double* zz, double tol) {
   std::vector<int> keep;
-  std::vector<double> L(static_cast<std::size_t>(p) * p, 0.0), v(p);
+  std::vector<double> L(static_cast<std::size_t>(p) * p, 0.0), v(p), c(p);
   for (int j = 0; j < p; ++j) {
     const int m = static_cast<int>(keep.size());
     const double* g = G + static_cast<std::size_t>(j) * ld;
@@ -33,7 +36,18 @@ inline std::vector<int> independent_columns(const double* G, int ld, int p, cons
       v[a] = s / L[a + static_cast<std::size_t>(a) * p];
       d -= v[a] * v[a];
     }
-    if (aliased(d, zz ? zz[j] : g[j], tol)) continue;
+    double whole = g[j];
+    if (zz) {
+      double root = std::sqrt(zz[j]);
+      for (int a = m - 1; a >= 0; --a) {  // c = L^-T v
+        double s = v[a];
+        for (int b = a + 1; b < m; ++b) s -= L[b + static_cast<std::size_t>(a) * p] * c[b];
+        c[a] = s / L[a + static_cast<std::size_t>(a) * p];
+        root += std::fabs(c[a]) * std::sqrt(zz[keep[a]]);
+      }
+      whole = root * root;
+    }
+    if (aliased(d, whole, tol)) continue;
     for (int a = 0; a < m; ++a) L[m + static_cast<std::size_t>(a) * p] = v[a];
     L[m + static_cast<std::size_t>(m) * p] = std::sqrt(d);
     keep.push_back(j);

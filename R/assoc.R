@@ -53,7 +53,7 @@
 #'   statistics; in [gxe()] one whose interactions cannot be told apart from its main effect or from one another (e.g. no
 #'   exposed sample carries the allele) has `NA` in all columns but those of the marginal test. Both are counted in
 #'   `singular`. This is so when, given the covariates (and, in [gxe()], the terms before it), at most `rank_tol` of the
-#'   sum of squares of the variant (or of an interaction term) is left.
+#'   sum of squares of the variant is left, or, for an interaction term, of the terms that are combined to explain it.
 #' @param spa_p Logistic and Cox models: a P value of at most `spa_p` is computed again by the saddlepoint approximation
 #'   (as REGENIE and SAIGE do), as the normal distribution is wrong far out when there are few cases (events). 0: never.
 #' @param anchor Logistic model: the number of imaginary samples, with the risk the null model gives them, that hold
