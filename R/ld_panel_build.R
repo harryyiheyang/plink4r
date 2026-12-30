@@ -17,7 +17,8 @@
 #'    whose counted allele (ALT for PGEN, bim column 5 for BED) is `A1` keeps
 #'    its sign, one whose counted allele is `A2` is flipped (not one ALT
 #'    allele of several at a position, which is matched by its own `A1` only:
-#'    see [geno_file()]). The LD of the panel counts `A1`.
+#'    see [geno_file()]; and not a nonSNV, which is matched only as written:
+#'    see [variant_class()]). The LD of the panel counts `A1`.
 #' 2. A variant is placed in the block of `blocks` with start <= position < end. Blocks
 #'    without variants are dropped; a block with fewer than `min_snp` variants
 #'    is merged into its neighbour on the same chromosome with fewer variants,
@@ -226,7 +227,7 @@ ld_blocks_default <- function(build = 38) {
   same[, sgn := 1L]
   v <- v[!v$several]  # one ALT allele of several is matched in its own orientation only
   data.table::setnames(same, c("cnt", "oth"), c("A1", "A2"))
-  swap <- v[ref, on = .(CHR, BP, cnt = A2, oth = A1), nomatch = NULL]
+  swap <- v[ref[.is_snv(A1, A2)], on = .(CHR, BP, cnt = A2, oth = A1), nomatch = NULL]  # a nonSNV only as written
   swap[, sgn := -1L]
   data.table::setnames(swap, c("cnt", "oth"), c("A2", "A1"))
   m <- data.table::rbindlist(list(same, swap), use.names = TRUE)[, several := NULL]

@@ -7,8 +7,8 @@
 #                       Index (0-based eigen row inside the block)
 #   ldminfo.bed         one header line, then row N = block N: chr, start, end (a block holds the SNPs with
 #                       start <= position < end), then any further columns
-#   block<N>.eigen.bin  the eigen factor of the LD of block N (src/eigen_bin.h)
-#   H_<t-1>_<t>.bin     optional: the cross-block LD of consecutive blocks t - 1, t (src/ld_cross_bin.h). Blocks joined by
+#   block<N>.eigen.bin  the eigen factor of the LD of block N (src/core/eigen_bin.h)
+#   H_<t-1>_<t>.bin     optional: the cross-block LD of consecutive blocks t - 1, t (src/core/ld_cross_bin.h). Blocks joined by
 #                       these files form a run (.ld_runs); blocks of different runs are independent. Read by
 #                       genotype_fill() when a window spans several blocks of a run
 # A user's file need not share the panel's allele order, IDs or build: .ld_align() matches every panel SNP to
@@ -76,7 +76,8 @@
 
 # Adds vi (0-based variant of the file) and sign (+1 / -1) to the panel rows found in the file; the others are
 # dropped. variants: CHR (chromosome code), BP, A1 (the counted allele), A2, row, as geno_file()$variants. A panel
-# SNP is matched by chromosome, position and allele pair, in either orientation; a variant that shares its CHR, BP
+# SNP is matched by chromosome, position and allele pair, a SNV in either orientation and a nonSNV as written
+# (.is_snv()); a variant that shares its CHR, BP
 # and A2 with another (one ALT allele of several, .several()) only in its own orientation. The position column is
 # the panel's only build column (BP37 or BP38: the file must be on that build); with both, every panel row on the
 # file's chromosomes is matched on each build and the build that places more SNPs is taken. A row without a
@@ -92,7 +93,8 @@
   hits <- function(b) {
     qb <- data.table::copy(q)[, POS := panel[[b]][i]][!is.na(POS)]
     same <- pv[qb, on = .(CHR, POS, REF = A2, ALT = A1), nomatch = NULL, .(i = i.i, row = x.row, s = 1L)]
-    swap <- pv[several == FALSE][qb, on = .(CHR, POS, REF = A1, ALT = A2), nomatch = NULL, .(i = i.i, row = x.row, s = -1L)]
+    swap <- pv[several == FALSE][qb[.is_snv(A1, A2)], on = .(CHR, POS, REF = A1, ALT = A2), nomatch = NULL,
+                                 .(i = i.i, row = x.row, s = -1L)]
     h <- rbind(same, swap)
     h[!duplicated(i) & !duplicated(row)]
   }

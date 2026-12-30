@@ -1,4 +1,4 @@
-#' Read the two haplotypes of every sample from a phased PGEN file
+#' Read the two haplotypes of every sample from a phased PGEN or VCF file
 #'
 #' For the variants and samples asked for, returns two 0 / 1 matrices (samples by variants): `h1` is 1 where the
 #' first haplotype of the sample carries `A1` of the variant, `h2` the same for the second. Stacked, they are the
@@ -16,7 +16,7 @@
 #'   all.
 #' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
 #' @param file A [geno_file()] result of the same file, used instead of reading the variant and sample tables
-#'   (then leave `pgenfile` `NULL`).
+#'   (then leave `pgenfile` `NULL`); for a VCF, `geno_file(vcffile = , region = )`.
 #' @return A list: `h1`, `h2` (integer matrices, rows named by IID, columns `CHR:BP:A1:A2`; 1 = `A1`, `NA` =
 #'   missing call or heterozygote of unknown phase); `n_unphased` and `n_missing` (per variant, the samples of each
 #'   kind of `NA`); `phased` (`TRUE` when no heterozygote asked for lacks its phase, i.e. `all(n_unphased == 0)`);
@@ -26,7 +26,7 @@
 geno_haplotype <- function(pgenfile = NULL, snp_vec = NULL, sample_vec = NULL, threads = 4L, file = NULL) {
   threads <- .threads(threads)
   gf <- .as_geno_file(file, NULL, pgenfile)
-  if (gf$type != "pgen") stop("geno_haplotype() reads PGEN files; a BED file holds no phase.", call. = FALSE)
+  if (gf$type == "bed") stop("geno_haplotype() reads PGEN and VCF files; a BED file holds no phase.", call. = FALSE)
   v <- gf$variants
   s <- gf$samples
   vidx <- .geno_variants(gf, snp_vec)

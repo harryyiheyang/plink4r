@@ -1,4 +1,4 @@
-#' Open the haplotypes of a phased PGEN file as bits
+#' Open the haplotypes of a phased PGEN or VCF file as bits
 #'
 #' Reads, for the variants and samples asked for, the two haplotypes of every sample into two bit vectors per
 #' variant behind an external pointer: `H` = the haplotypes that carry `A1`, `K` = the haplotypes whose allele is
@@ -14,7 +14,8 @@
 #'   order wanted; `NULL` takes all.
 #' @param sample_vec Samples, as IIDs (or `FID_IID`) or 1-based file rows, in the row order wanted; `NULL` takes all.
 #' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
-#' @param file A [geno_file()] result of the same file, used instead of reading its tables (then `pgenfile = NULL`).
+#' @param file A [geno_file()] result of the same file, used instead of reading its tables (then `pgenfile = NULL`);
+#'   for a VCF, `geno_file(vcffile = , region = )`.
 #' @return A `hap` object: `ptr`, `n_hap` (2 x samples), `p`, per variant `snp`, `CHR`, `BP`, `A1` (the allele
 #'   counted), `A2`, `row` (of [geno_file()]`$variants`), `n_unphased`, `n_missing`; per sample `sample`, `fid`;
 #'   `file`. The pointer is valid in this R session only (not after saving or sending to another process).
@@ -22,7 +23,7 @@
 hap_open <- function(pgenfile = NULL, snp_vec = NULL, sample_vec = NULL, threads = 4L, file = NULL) {
   threads <- .threads(threads)
   gf <- .as_geno_file(file, NULL, pgenfile)
-  if (gf$type != "pgen") stop("hap_open() reads PGEN files; a BED file holds no phase.", call. = FALSE)
+  if (gf$type == "bed") stop("hap_open() reads PGEN and VCF files; a BED file holds no phase.", call. = FALSE)
   v <- gf$variants
   s <- gf$samples
   vidx <- .geno_variants(gf, snp_vec)
@@ -31,7 +32,7 @@ hap_open <- function(pgenfile = NULL, snp_vec = NULL, sample_vec = NULL, threads
   structure(list(ptr = out$ptr, n_hap = out$n_hap, p = out$p, snp = .geno_vid(v[vidx]), CHR = v$CHR[vidx],
                  BP = v$BP[vidx], A1 = v$A1[vidx], A2 = v$A2[vidx], row = vidx, n_unphased = out$n_unphased,
                  n_missing = out$n_missing, sample = s$iid[sidx], fid = s$fid[sidx],
-                 file = list(type = "pgen", path = gf$path)),
+                 file = list(type = gf$type, path = gf$path)),
             class = "hap")
 }
 

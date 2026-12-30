@@ -22,7 +22,8 @@
 #'
 #' The LD fill works on the panel SNPs that are columns of `x` (panel SNPs absent from `x` are not carried). The
 #' panel need not share the object's allele orientation or build: SNPs are aligned by chromosome, position
-#' and allele pair, and a swapped pair enters with a negative sign.
+#' and allele pair, and a swapped pair of a SNV enters with a negative sign (a nonSNV is aligned only as written,
+#' [variant_class()]).
 #' Stage 1 (OpenMP over people): z_M = R_MO (R_OO + delta I)^{-1} z_O per person on the working set S,
 #' standardized with the anchor AF (`af`, else the panel's A1Freq in the object's orientation), from
 #' C_S = I - delta (R_SS + delta I)^{-1}, built by Woodbury in the k eigenpairs or directly in |S|, whichever is
