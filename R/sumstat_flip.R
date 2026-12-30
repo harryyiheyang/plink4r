@@ -29,6 +29,7 @@
 #' @param z_min a candidate has |z| > `z_min`.
 #' @param max_frac largest fraction of the typed SNPs of a block that is dropped (blocks stopped by it are
 #'   `capped` in `block_log`).
+#' @param threads OpenMP threads.
 #' @param output optional output path (.parquet or text).
 #' @return `tidy` without the dropped rows (rows with `INFO < 1` are passed through unchecked), by Block and
 #'   Index. Attribute `dropped`: the dropped rows with `Zhat`, `T` (when dropped) and `order` (rank in their

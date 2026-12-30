@@ -62,6 +62,16 @@
 #' @return Invisibly, a list: `out` (the file), `variants` (its rows), `bytes` (size of the file), and the run: samples,
 #'   block size, threads, memory budget, SIMD set, whether dosages were read, variants recomputed by explicit
 #'   projection, `monomorphic` and `singular` (variants without statistics), and `seconds`.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' d <- data.frame(IID = X$sample, y = rnorm(200), age = rnorm(200, 50, 10), smoke = rbinom(200, 1, 0.3))
+#' null <- null_fit(y ~ age + smoke, d)
+#' out <- file.path(tempdir(), "y.txt")
+#' gwas(null, out, pfile = f)
+#' head(data.table::fread(out))
 #' @export
 gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FALSE, threads = 0L, mem_gb = 0,
                  block = 256L, rank_tol = 1e-10, spa_p = 0.05,
@@ -118,6 +128,16 @@ gwas <- function(null, out, pfile = NULL, bfile = NULL, file = NULL, robust = FA
 #'   P values is too small (genomic inflation above 1) while the small P values are too rare.
 #' @return Invisibly, a list as that of [gwas()], with the columns of the design used as `exposure_terms` and
 #'   `int_covar_terms`.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' d <- data.frame(IID = X$sample, y = rnorm(200), age = rnorm(200, 50, 10), smoke = rbinom(200, 1, 0.3))
+#' null <- null_fit(y ~ age + smoke, d)
+#' out <- file.path(tempdir(), "y_smoke.txt")
+#' gxe(null, "smoke", out, pfile = f)
+#' head(data.table::fread(out))
 #' @export
 gxe <- function(null, exposure, out, int_covar = NULL, pfile = NULL, bfile = NULL, file = NULL, center = TRUE,
                 robust = NULL, threads = 0L, mem_gb = 0, block = 256L, rank_tol = 1e-10, spa_p = 0.05,

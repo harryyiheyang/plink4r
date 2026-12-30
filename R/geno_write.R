@@ -15,7 +15,7 @@
 #'
 #' Hard calls (`hard_call` = t): a value x is called k = round(x) in 0, 1, 2 when |x - k| <= t, else missing, the rule
 #' of plink2 `--hard-call-threshold t` (t = 0.1: the call k holds at least 0.9 of the dosage). Dosages
-#' (`dosage = TRUE`): x itself, clipped to [0, 2].
+#' (`dosage = TRUE`): x itself, clipped to `[0, 2]`.
 #' - `"pgen"`: `<out>.pgen`, `.pvar`, `.psam`, written by pgenlib's own writer (the one plink2 uses): a standard
 #'   compressed PGEN, with dosages (1/16384 steps) stored only for the cells whose value is not a whole genotype. A
 #'   dosage PGEN also stores a hard call per cell: by `hard_call`, or by `pgen_hard_call` when it is `NULL`.
@@ -41,6 +41,12 @@
 #' @param block Variants whose records are computed in parallel at a time (then written in order).
 #' @return Invisibly, a list: `files` (the paths written); `n_miss_call` and `n_miss_dosage`, per column the cells
 #'   written as missing hard calls and as missing dosages (`NULL` when that kind is not written).
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' list.files(tempdir(), "^toy")
 #' @export
 geno_write <- function(X, out, format = c("pgen", "bed", "vcf"), hard_call = NULL, dosage = is.null(hard_call),
                        fill = c("ld", "all", "none"), id = NULL, threads = X$threads, level = 6L,

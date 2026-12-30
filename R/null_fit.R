@@ -35,6 +35,12 @@
 #'   themselves, as in [null_model()].
 #' @param para Named list overriding [reml_tau_para()] (with `kinship`, and for the Cox model) or [bernstein_para()].
 #' @return As [null_model()]; `est` holds the estimates as [reml_tau()] and [bernstein_null()] return them.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' d <- data.frame(IID = X$sample, y = rnorm(200), age = rnorm(200, 50, 10), smoke = rbinom(200, 1, 0.3))
+#' null <- null_fit(y ~ age + smoke, d)
+#' null
 #' @export
 null_fit <- function(model, data, family = c("gaussian", "binomial", "cox", "bernstein"), kinship = NULL, id = "IID",
                      para = list()) {

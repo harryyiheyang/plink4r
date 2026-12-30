@@ -55,6 +55,16 @@
 #'   budget, SIMD set, `active` (per block of variants the number of outcomes it met), `products` (outcome-variant
 #'   products computed; at least `pairs`), `waiting_most` (the most pairs held in memory at once), monomorphic and
 #'   singular variants, and outcomes not tested.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' y <- data.frame(IID = X$sample, gene1 = rnorm(200), gene2 = rnorm(200))
+#' where <- data.frame(Outcome = c("gene1", "gene2"), CHR = 1, Start = c(10, 30), End = c(12, 40))
+#' out <- file.path(tempdir(), "cis.parquet")
+#' xqtl(y, where, out = out, pfile = f, window = 5)
+#' head(arrow::read_parquet(out))
 #' @export
 xqtl <- function(outcome, position, covariate = NULL, out, pfile = NULL, bfile = NULL, window = 1e6, threads = 0L,
                  mem_gb = 0, block = 256L, file = NULL) {

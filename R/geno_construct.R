@@ -19,6 +19,11 @@
 #' @param threads Number of OpenMP threads; 0 takes them from [plink4r_resources()].
 #' @param hard_call Hard-call threshold of the records (plink2's `--hard-call-threshold`).
 #' @return An object of class `geno` with the fields of [geno_open()]; `row` is 1..k and `file` is `NULL`.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' X
+#' geno_cor(X)[1:3, 1:3]
 #' @export
 geno_construct <- function(M, snp, sample, fid = NULL, scale = TRUE, threads = 4L, hard_call = 0.1) {
   threads <- .threads(threads)

@@ -10,7 +10,7 @@
 #'
 #' Imputation quality: `INFO` is 1 for a typed SNP and, for an imputed SNP, the null variance of its imputed Z
 #' relative to the SNP's own: INFO = w' R_OO w / R_jj with w = (R_OO + delta I)^{-1} R_Oj, in [0, 1) (0 in a block
-#' without typed SNPs, where Z = 0). The imputed Z is the conditional mean E[z_j | z_O]: it is consistent with the
+#' without typed SNPs, where Z = 0). The imputed Z is the conditional mean `E[z_j | z_O]`: it is consistent with the
 #' panel LD and is not rescaled, so under the null it is distributed as sqrt(INFO) * N(0, 1). For a per-SNP use
 #' (P values, LDSC, instrument selection) Z / sqrt(INFO) has unit null variance, with INFO * N as its sample size.
 #' Only rows of `tidy` with `INFO == 1` (or without an `INFO` column) are used as typed, so re-running on an imputed
@@ -27,6 +27,7 @@
 #' @param thresh eigenvalue variance kept (SBayesRC default 0.995); <= 0 keeps every stored pair.
 #' @param delta diagonal added to R; must be > 0. Default 0.01 (SBayesRC uses 0.1): with a panel of hundreds of thousands
 #'   and the eigen truncation already regularising, the smaller delta imputes closer to the true Z.
+#' @param threads OpenMP threads.
 #' @param output optional output path (.parquet or text).
 #' @param flip_detect drop allele-flipped typed SNPs before the imputation (see above).
 #' @param flip_para list of the values of [sumstat_flip_para()] to change (`delta`, `t_min`, `z_min`, `max_frac`

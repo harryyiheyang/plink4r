@@ -26,6 +26,10 @@
 #' @return A `geno` object. `scale` is that of the first object, `impute` and `file` those of the objects
 #'   when they agree (else `"mixed"` and `NULL`), the column fields of a variant those of the first object
 #'   holding it, and `uncovered` the number of cells per column that no object held.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' geno_merge(geno_subset(X, 1:100), geno_subset(X, 101:200))
 #' @export
 geno_merge <- function(..., sample = NULL, threads = 4L) {
   X <- list(...)
