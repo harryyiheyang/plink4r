@@ -918,10 +918,12 @@ float plane_dot(const float* col, const unsigned char* het, const unsigned char*
 #endif
 }
 
+#include "sbayesrc_kernel.h"
+
 }  // namespace
 
 #define PLINK4R_LA_TABLE PLINK4R_CAT(plink4r_la_, PLINK4R_LA_ISA)
 #define PLINK4R_STR2(x) #x
 #define PLINK4R_STR(x) PLINK4R_STR2(x)
 extern const plink4r::LaFns PLINK4R_LA_TABLE;
-const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, build_C_chainD, PLINK4R_LA_CHAINL, sgemm_nn, sumstat_block, flip_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, PLINK4R_STR(PLINK4R_LA_ISA)};
+const plink4r::LaFns PLINK4R_LA_TABLE = {build_C, build_C_chainD, PLINK4R_LA_CHAINL, sgemm_nn, sumstat_block, flip_block, cond_weight_block, plane_dot, dgemm_tn, igemm_pack, igemm_tn, IGEMM_RPW, kIgemmFracXtx, kIgemmFracXty, sb_anno_eta, sb_anno_add, sb_floats, sb_scale, sb_dot, sb_update, kSbLanes, PLINK4R_STR(PLINK4R_LA_ISA)};

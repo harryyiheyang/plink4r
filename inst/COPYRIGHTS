@@ -10,3 +10,6 @@ src/core/nmath/*.c, dpq.h: the distribution functions of R 4.3.3 (src/nmath), un
   Copyright (c) the R Core Team, the R Foundation, Ross Ihaka and the authors named in each file.
 
 sumstat_impute(): ported from SBayesRC.QC2.
+
+sbayesrc() (src/core/sbayesrc.cpp, sbayesrc_anno.h, sbayesrc_kernel.h, sbayesrc_math.h): ported from SBayesRC 0.2.6 by
+  Zhili Zheng and Jian Zeng, GPL-3 or later.

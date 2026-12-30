@@ -750,6 +750,24 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// sbayesrc_cpp
+Rcpp::List sbayesrc_cpp(Rcpp::CharacterVector files, Rcpp::IntegerVector m, Rcpp::NumericMatrix Z, Rcpp::NumericMatrix N, Rcpp::List anno, Rcpp::List control, int threads, bool verbose);
+RcppExport SEXP _plink4r_sbayesrc_cpp(SEXP filesSEXP, SEXP mSEXP, SEXP ZSEXP, SEXP NSEXP, SEXP annoSEXP, SEXP controlSEXP, SEXP threadsSEXP, SEXP verboseSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::CharacterVector >::type files(filesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type m(mSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type N(NSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type anno(annoSEXP);
+    Rcpp::traits::input_parameter< Rcpp::List >::type control(controlSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    Rcpp::traits::input_parameter< bool >::type verbose(verboseSEXP);
+    rcpp_result_gen = Rcpp::wrap(sbayesrc_cpp(files, m, Z, N, anno, control, threads, verbose));
+    return rcpp_result_gen;
+END_RCPP
+}
 // gwas_stream_cpp
 Rcpp::List gwas_stream_cpp(SEXP file, const std::string& out, const std::string& statistic, Rcpp::IntegerVector sample_idx, SEXP null, bool robust, double rank_tol, double spa_p, double anchor, int threads, double mem_gb, int block);
 RcppExport SEXP _plink4r_gwas_stream_cpp(SEXP fileSEXP, SEXP outSEXP, SEXP statisticSEXP, SEXP sample_idxSEXP, SEXP nullSEXP, SEXP robustSEXP, SEXP rank_tolSEXP, SEXP spa_pSEXP, SEXP anchorSEXP, SEXP threadsSEXP, SEXP mem_gbSEXP, SEXP blockSEXP) {
@@ -924,6 +942,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_plink4r_reml_tau_binomial_cpp", (DL_FUNC) &_plink4r_reml_tau_binomial_cpp, 18},
     {"_plink4r_reml_tau_cox_cpp", (DL_FUNC) &_plink4r_reml_tau_cox_cpp, 16},
     {"_plink4r_reml_tau_bernstein_cpp", (DL_FUNC) &_plink4r_reml_tau_bernstein_cpp, 15},
+    {"_plink4r_sbayesrc_cpp", (DL_FUNC) &_plink4r_sbayesrc_cpp, 8},
     {"_plink4r_gwas_stream_cpp", (DL_FUNC) &_plink4r_gwas_stream_cpp, 12},
     {"_plink4r_gxe_stream_cpp", (DL_FUNC) &_plink4r_gxe_stream_cpp, 13},
     {"_plink4r_xqtl_stream_cpp", (DL_FUNC) &_plink4r_xqtl_stream_cpp, 16},

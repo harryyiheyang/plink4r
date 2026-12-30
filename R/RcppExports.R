@@ -181,6 +181,10 @@ reml_tau_bernstein_cpp <- function(y, X, ki, kj, kv, kdiag, order, tail, max_ite
     .Call(`_plink4r_reml_tau_bernstein_cpp`, y, X, ki, kj, kv, kdiag, order, tail, max_iter, tol, h_max, h_tol, max_eval, rank_tol, proj)
 }
 
+sbayesrc_cpp <- function(files, m, Z, N, anno, control, threads, verbose) {
+    .Call(`_plink4r_sbayesrc_cpp`, files, m, Z, N, anno, control, threads, verbose)
+}
+
 gwas_stream_cpp <- function(file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, anchor, threads, mem_gb, block) {
     .Call(`_plink4r_gwas_stream_cpp`, file, out, statistic, sample_idx, null, robust, rank_tol, spa_p, anchor, threads, mem_gb, block)
 }
