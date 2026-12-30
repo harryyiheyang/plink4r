@@ -40,6 +40,13 @@
 #'   24 = Y, 26 = MT, `NA` for any other label, and `row` the place of the variant in this table; and `samples` =
 #'   data.table(row, fid, iid). Select windows by row, e.g. `gf$variants[CHR == 16 & BP >= lo & BP <= hi, row]`,
 #'   and pass them as `snp_vec`.
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' g <- geno_file(pgenfile = f)
+#' g$variants[1:3, ]
 #' @export
 geno_file <- function(bedfile = NULL, pgenfile = NULL, vcffile = NULL, region = NULL, field = c("GT", "DS"),
                       filter = NULL, threads = 4L) {

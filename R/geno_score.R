@@ -18,7 +18,7 @@
 #'
 #' Missing calls (`impute`):
 #' * `"anchor"` (default): the fill of [genotype_fill()]. With an A1 frequency `p` in `weights[[freq_col]]`
-#'   the missing calls of a variant take the constant `c = (2 n p - sum_obs) / n_miss` (clipped to [0, 2]),
+#'   the missing calls of a variant take the constant `c = (2 n p - sum_obs) / n_miss` (clipped to `[0, 2]`),
 #'   so observed + filled allele count equals `2 n p`; without one, `c` is the observed mean, plink2's default
 #'   mean imputation. With `ld`, a variant of the LD panel that has missing calls takes the LD fill of
 #'   [genotype_fill()] instead (per-cell LD conditional mean, stage 2 anchored to `p` or to the panel's A1Freq):
@@ -57,6 +57,13 @@
 #'   ld_blocks = data.table(block, m (panel SNPs opened), scored, cells (LD-filled cells of the scored
 #'   variants), sec), simd (instruction set picked at run time for the SIMD kernels: avx512vnni, avx512, avx2 or generic;
 #'   environment variable PLINK4R_SIMD caps it), resources, time).
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' w <- data.frame(CHR = 1, BP = 1:50, A1 = "A", A2 = "G", weight = rnorm(50))
+#' head(geno_score(f, w)$sum)
 #' @export
 geno_score <- function(pfile = NULL, weights, score_cols = NULL, freq_col = "A1Freq",
                        impute = c("anchor", "none"), ld = NULL, transform = c("none", "center", "standardize"),

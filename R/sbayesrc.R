@@ -24,6 +24,7 @@
 #' @param annot NULL, or the annotations (data.table or file): Block and Index of the panel and one numeric column per
 #'   annotation, any finite values, without an intercept. Panel SNPs without a row, and missing values, get 0.
 #' @param para list of the values of [sbayesrc_para()] to change.
+#' @param threads OpenMP threads.
 #' @param verbose print the progress.
 #' @return A data.table: CHR, BP37, BP38, A1, A2, A1Freq, Block, Index, BETA (per A1 allele, phenotype in SD), SE (posterior
 #'   SD), PIP, BETA_LAST (last sample). With a list as `sumstat`, a named list of such tables. A trait for which no cutoff can

@@ -141,8 +141,11 @@ ld_panel_build <- function(geno, ref, out_dir, blocks = NULL, build = 38, sample
 
 #' Eigen-decompose an LD matrix, truncate at `thresh` of the positive eigenvalue sum, write plink4r eigen.bin
 #'
-#' Layout: int32 m; int32 k; float64 sumPos; float32 cutoff; float64 lam[k]; float32 scale[k]; int16 U[m*k]
+#' Layout: int32 m; int32 k; float64 sumPos; float32 cutoff; `float64 lam[k]; float32 scale[k]; int16 U[m*k]`
 #' (column-major, u = q * scale, scale_j = max|U_j| / 32767).
+#' @param R LD matrix.
+#' @param path file to write.
+#' @param thresh part of the sum of the positive eigenvalues to keep.
 #' @return list(m, k, sumpos) invisibly
 #' @export
 write_eigen_bin <- function(R, path, thresh = 0.999) {

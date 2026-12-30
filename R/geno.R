@@ -60,6 +60,14 @@
 #'   [geno_missing()]). It holds an
 #'   external pointer, so it is valid only in the current R session (it cannot
 #'   be saved with `saveRDS` or sent to parallel workers).
+#' @examples
+#' G <- matrix(rbinom(200 * 50, 2, 0.3), 200)
+#' X <- geno_construct(G, paste0("1:", 1:50, ":A:G"), paste0("s", 1:200))
+#' f <- file.path(tempdir(), "toy")
+#' geno_write(X, f, "pgen", hard_call = 0.1)
+#' X <- geno_open(pgenfile = f, snp_vec = 1:10)
+#' dim(X)
+#' geno_crossprod(X)[1:3, 1:3]
 #' @export
 geno_open <- function(bedfile = NULL, pgenfile = NULL, snp_vec = NULL, sample_vec = NULL, scale = TRUE,
                       threads = 4L, file = NULL) {
@@ -225,6 +233,23 @@ geno_multiply <- function(X, B, threads = X$threads) {
 # crossprod(X, X * w) and crossprod(X, M) (of the standardized matrix when X$scale), all in C++:
 # X'WX by 256 x 256 tiles over blocks of 4096 samples (float products, double sums; geno_xtwx_cpp), X'M by
 # geno_crossprod().
+#' Weighted cross products of a genotype matrix
+#'
+#' `geno_wcrossprod()` gives `crossprod(X, X * w)` and `crossprod(X, M)`, of the standardized matrix when the object
+#' has `scale = TRUE`. `geno_wcrossprod_bin()` gives the first with binned weights: the samples are sorted by `w` and
+#' every 64 of them share the mean of their weights, which makes the product of hard calls much faster. When more than
+#' 1% of the cells are not whole counts it uses `w` itself.
+#'
+#' @param X A `geno` object.
+#' @param w One weight per sample.
+#' @param M NULL, or a matrix with one row per sample.
+#' @param threads OpenMP threads.
+#' @return `geno_wcrossprod()`: a list, `XtWX` and `XtM`. `geno_wcrossprod_bin()`: a list, `XtWX` and `w`, the weights that
+#'   it used.
+#' @examples
+#' G <- geno_construct(matrix(rbinom(400, 2, 0.3), 100), paste0("1:", 1:4, ":A:G"), 1:100)
+#' geno_wcrossprod(G, w = runif(100))$XtWX
+#' @export
 geno_wcrossprod <- function(X, w, M = NULL, threads = X$threads) {
   w <- as.numeric(w)
   if (length(w) != X$n) stop("w must have one value per sample.", call. = FALSE)
@@ -240,6 +265,8 @@ geno_wcrossprod <- function(X, w, M = NULL, threads = X$threads) {
 # bin times the bin weight (geno_xtwx_bin_cpp). When more than 1% of the cells have a nonzero D (dosages,
 # mean-filled missing calls) the popcounts do not pay: wq = w and the product is
 # geno_wcrossprod's. Returns the matrix and wq, the weights it corresponds to.
+#' @rdname geno_wcrossprod
+#' @export
 geno_wcrossprod_bin <- function(X, w, threads = X$threads) {
   w <- as.numeric(w)
   if (length(w) != X$n) stop("w must have one value per sample.", call. = FALSE)

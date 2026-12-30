@@ -14,7 +14,7 @@ Description: A toolkit for PLINK BED / PGEN genotypes and phased VCF files (bgzi
     to a text file as chromosome, position and alleles of each variant followed by its statistics, the association of many traits
     each with the variants of its own window, written to Parquet (xqtl), and scores (geno_score). Missing genotype cells and missing GWAS summary statistics are imputed from blockwise
     eigen LD (SBayesRC or plink4r eigen.bin layout), with OpenMP parallelism. Summary-statistics imputation is
-    ported from SBayesRC.QC2.
+    ported from SBayesRC.QC2. sbayesrc() fits SBayesRC to the summary statistics of one or several traits.
 License: GPL (>= 3)
 Encoding: UTF-8
 Imports: data.table, arrow, Rcpp, stats, utils
@@ -23,3 +23,5 @@ Copyright: See the file inst/COPYRIGHTS for the third-party code in src/core.
 LinkingTo: Rcpp, RcppEigen
 NeedsCompilation: yes
 SystemRequirements: GNU make
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.1

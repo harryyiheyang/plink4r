@@ -24,6 +24,8 @@
 #' @param ref the LD panel: its folder (`snpinfo.parquet` is read), a parquet path, or a data.frame with CHR,
 #'   BP37 and/or BP38, A1, A2, A1Freq, Block, Index.
 #' @param build 37 or 38; the panel must carry that build's position column.
+#' @param freq_thresh a SNP whose A1 frequency in the GWAS and in the panel differ by more than this is dropped.
+#' @param N_sd_range a SNP whose N is further than this many standard deviations from the mean N is dropped.
 #' @param output optional output path (.parquet or text).
 #' @return data.table, one row per aligned panel SNP, by Block and Index: CHR, BP37, BP38, A1, A2 (the panel's),
 #'   A1Freq (of the GWAS, for the panel's A1), Z, N, INFO, Block, Index.
