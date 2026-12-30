@@ -1,3 +1,8 @@
 ^\.git$
 ^\.gitignore$
 ^tests$
+^python$
+^pyproject\.toml$
+^CMakeLists\.txt$
+^build$
+^dist$

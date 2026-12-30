@@ -20,7 +20,7 @@ endif
 CORE_OBJECTS = core/bernstein_null.o core/cox_null.o core/geno_access.o core/geno_construct.o core/geno_edit.o \
   core/geno_prod.o core/geno_store.o core/geno_table.o core/geno_write_bed.o core/geno_write_pgen.o \
   core/geno_write_vcf.o core/genotype_fill_chainD.o core/genotype_fill_chainL.o core/genotype_fill_ld.o \
-  core/gwas_stream.o core/gxe_stream.o core/haplotype.o core/ld_block_k.o core/null_from_fit.o \
+  core/gwas_stream.o core/gxe_stream.o core/haplotype.o core/ld_block_k.o core/linear_null.o core/logistic_null.o core/null_from_fit.o \
   core/reml_tau_bernstein.o core/reml_tau_binomial.o core/reml_tau_cox.o core/reml_tau_gaussian.o \
   core/sumstat_flip.o core/sumstat_flip_impute.o core/sumstat_impute.o core/weight_condition.o \
   core/xqtl_stream.o

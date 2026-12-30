@@ -1,0 +1,29 @@
+# The Python package plink4py. It stands at the root because it is built from src/core, which it shares with R.
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "plink4py"
+version = "1.1.0"
+description = "Fast computation on PLINK BED / PGEN and phased VCF genotypes, on the C++ core of plink4r"
+readme = "python/README.md"
+license = "GPL-3.0-or-later"
+license-files = ["inst/COPYRIGHTS", "src/core/pgenlib/COPYING*", "src/core/simde/COPYING"]
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22", "pandas>=1.4"]
+
+[project.optional-dependencies]
+fits = ["statsmodels"]
+test = ["pytest", "statsmodels"]
+
+[tool.scikit-build]
+minimum-version = "0.10"
+cmake.version = ">=3.18"
+wheel.packages = ["python/plink4py"]
+sdist.include = ["CMakeLists.txt", "python", "src/core"]
+sdist.exclude = ["R", "tests", "inst/extdata", "inst/include", "src/*.cpp", "src/*.h", "src/Makevars", "*.o", "*.so", "__pycache__", "NAMESPACE",
+                 "DESCRIPTION", ".Rbuildignore"]
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]
