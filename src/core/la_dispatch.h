@@ -53,6 +53,14 @@ struct LaFns {
   // Sum of the D nonzero fractions of the two sides above which the integer grid kernel (igemm_tn) beats popcounts
   // plus the sparse D terms (geno_prod.cpp: grid_pays), for X'X and for A'B; measured per instruction set (la_kernel.cpp).
   double igemm_frac_xtx, igemm_frac_xty;
+  // The inner loops of the SBayesRC sampler (sbayesrc_kernel.h); sb_lanes: chains per instruction.
+  void (*sb_anno_eta)(const std::int16_t* x, const float* A, int n_anno, int nc, float* out);
+  void (*sb_anno_add)(const std::int16_t* x, int n_anno, const double* l, int nl, double* acc);
+  void (*sb_floats)(const std::int16_t* q, float* qf, int n);
+  void (*sb_scale)(const float* qf, const float* c2, float* cq, int n);
+  void (*sb_dot)(const float* qf, const float* W, int k, float* out);
+  void (*sb_update)(const float* cq, float* W, int i0, int i1, const float* D);
+  int sb_lanes;
   const char* isa;
 };
 
@@ -83,6 +91,15 @@ inline const LaFns& pick_la() {
   return plink4r_la_generic;
 }
 inline const LaFns& la() { static const LaFns& t = pick_la(); return t; }
+
+// The table whose sb_dot / sb_update serve n chains: up to 8 chains take the 8-lane kernels also on AVX-512, where half of a
+// 16-lane residual would be empty lanes to load. Same results.
+inline const LaFns& la_lanes(int n) {
+#if defined(PLINK4R_LA_X86)
+  if (n <= 8 && la().sb_lanes > 8) return plink4r_la_avx2;
+#endif
+  return la();
+}
 
 }  // namespace plink4r
 #endif
